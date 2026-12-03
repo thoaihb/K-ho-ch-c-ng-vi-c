@@ -3,10 +3,16 @@ import {
   AlertCircle,
   Check,
   Circle,
+  FileSpreadsheet,
+  FileText,
+  HardDrive,
+  Image as ImageIcon,
+  Layers,
   Paperclip,
   Pencil,
   Plus,
   Trash2,
+  ExternalLink,
 } from 'lucide-react';
 import {
   AttachmentItem,
@@ -24,6 +30,13 @@ import {
   getInitials,
   getTaskAssignees,
 } from '../utils/rbac';
+import {
+  isCadFile,
+  isExcelFile,
+  isImageFile,
+  isPdfFile,
+  isWordFile,
+} from '../utils/imageCompressor';
 import { ProgressControl } from './ProgressControl';
 
 interface WorkplanTableProps {
@@ -37,6 +50,8 @@ interface WorkplanTableProps {
   onEditTask: (task: WorkTask) => void;
   onDeleteTask: (task: WorkTask) => void;
   onPreviewAttachment: (attachment: AttachmentItem) => void;
+  onPreviewImageGroup?: (images: AttachmentItem[], initialIndex: number) => void;
+  onDeleteAttachment?: (taskId: string, attachmentId: string) => void;
   onOpenMachineDetail: (machine: MachineProject) => void;
   onOpenAddModal: () => void;
   onResetFilter: () => void;
@@ -66,6 +81,8 @@ export function WorkplanTable({
   onEditTask,
   onDeleteTask,
   onPreviewAttachment,
+  onPreviewImageGroup,
+  onDeleteAttachment,
   onOpenMachineDetail,
   onOpenAddModal,
   onResetFilter,
@@ -326,29 +343,118 @@ export function WorkplanTable({
                       <span className="text-xs text-slate-400">Không có</span>
                     ) : (
                       <ul className="space-y-1.5">
-                        {task.attachments.map((att) => (
-                          <li key={att.id}>
-                            <button
-                              type="button"
-                              onClick={() => onPreviewAttachment(att)}
-                              className="w-full text-left inline-flex items-start gap-1 text-xs text-blue-700 hover:text-blue-900 hover:underline cursor-pointer"
-                              title={`${att.name} (${formatFileSize(att.size)})`}
+                        {task.attachments.map((att) => {
+                          const isImg = isImageFile(att.name, att.mimeType);
+                          const isCad = isCadFile(att.name);
+                          const isPdf = isPdfFile(att.name, att.mimeType);
+                          const isXls = isExcelFile(att.name, att.mimeType);
+                          const isDoc = isWordFile(att.name);
+                          const driveLink = att.externalUrl || att.viewUrl;
+
+                          const imgList = task.attachments.filter((a) =>
+                            isImageFile(a.name, a.mimeType)
+                          );
+                          const imgIdx = imgList.findIndex((a) => a.id === att.id);
+
+                          return (
+                            <li
+                              key={att.id}
+                              className="group flex items-center justify-between gap-1 p-1 -mx-1 rounded-md hover:bg-slate-100/80 transition-colors"
                             >
-                              <Paperclip
-                                className="w-3 h-3 mt-0.5 shrink-0 text-slate-400"
-                                aria-hidden="true"
-                              />
-                              <span className="min-w-0 flex flex-col">
-                                <span className="break-all leading-snug">
-                                  {att.name}
-                                </span>
-                                <span className="text-[11px] font-mono text-slate-400 whitespace-nowrap">
-                                  {formatFileSize(att.size)}
-                                </span>
-                              </span>
-                            </button>
-                          </li>
-                        ))}
+                              {isImg ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onPreviewImageGroup
+                                      ? onPreviewImageGroup(imgList, Math.max(0, imgIdx))
+                                      : onPreviewAttachment(att)
+                                  }
+                                  className="min-w-0 flex-1 text-left inline-flex items-start gap-1.5 text-xs text-blue-700 hover:text-blue-900 cursor-pointer"
+                                  title={`${att.name} (${formatFileSize(att.size)}) - Nhấn để xem trước phóng to`}
+                                >
+                                  <ImageIcon
+                                    className="w-3.5 h-3.5 mt-0.5 shrink-0 text-blue-600"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="min-w-0 flex flex-col">
+                                    <span className="truncate max-w-[130px] font-medium leading-tight">
+                                      {att.name}
+                                    </span>
+                                    <span className="text-[10px] font-mono text-slate-500 flex items-center gap-1">
+                                      {formatFileSize(att.size)}
+                                      <span className="px-1 py-0.2 bg-blue-50 text-blue-700 font-sans font-semibold rounded text-[9px]">
+                                        Ảnh
+                                      </span>
+                                    </span>
+                                  </span>
+                                </button>
+                              ) : (
+                                <a
+                                  href={driveLink || '#'}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="min-w-0 flex-1 text-left inline-flex items-start gap-1.5 text-xs text-slate-700 hover:text-blue-700 cursor-pointer"
+                                  title={`${att.name} (${formatFileSize(att.size)}) - Mở trên Google Drive`}
+                                >
+                                  {isCad ? (
+                                    <Layers className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-600" />
+                                  ) : isPdf ? (
+                                    <FileText className="w-3.5 h-3.5 mt-0.5 shrink-0 text-rose-600" />
+                                  ) : isXls ? (
+                                    <FileSpreadsheet className="w-3.5 h-3.5 mt-0.5 shrink-0 text-emerald-600" />
+                                  ) : isDoc ? (
+                                    <FileText className="w-3.5 h-3.5 mt-0.5 shrink-0 text-blue-600" />
+                                  ) : (
+                                    <Paperclip className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-500" />
+                                  )}
+                                  <span className="min-w-0 flex flex-col">
+                                    <span className="truncate max-w-[130px] font-medium leading-tight">
+                                      {att.name}
+                                    </span>
+                                    <span className="text-[10px] font-mono text-slate-500 flex items-center gap-1">
+                                      {formatFileSize(att.size)}
+                                      {isCad && (
+                                        <span className="px-1 py-0.2 bg-amber-50 text-amber-700 font-sans font-semibold rounded text-[9px]">
+                                          CAD
+                                        </span>
+                                      )}
+                                      {isPdf && (
+                                        <span className="px-1 py-0.2 bg-rose-50 text-rose-700 font-sans font-semibold rounded text-[9px]">
+                                          PDF
+                                        </span>
+                                      )}
+                                      {isXls && (
+                                        <span className="px-1 py-0.2 bg-emerald-50 text-emerald-700 font-sans font-semibold rounded text-[9px]">
+                                          Excel
+                                        </span>
+                                      )}
+                                    </span>
+                                  </span>
+                                </a>
+                              )}
+
+                              {canEdit && onDeleteAttachment && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (
+                                      window.confirm(
+                                        `Bạn có chắc muốn xoá file "${att.name}" khỏi hạng mục này?`
+                                      )
+                                    ) {
+                                      onDeleteAttachment(task.id, att.id);
+                                    }
+                                  }}
+                                  title={`Xoá file "${att.name}"`}
+                                  className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-all cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </li>
+                          );
+                        })}
                       </ul>
                     )}
                   </td>
@@ -580,20 +686,61 @@ export function WorkplanTable({
               </div>
 
               {task.attachments.length > 0 && (
-                <div className="space-y-1">
-                  <span className="text-xs text-slate-500 block">File đính kèm</span>
+                <div className="space-y-1.5 pt-1 border-t border-slate-100">
+                  <span className="text-xs font-semibold text-slate-600 flex items-center gap-1">
+                    <Paperclip className="w-3 h-3" />
+                    <span>File đính kèm ({task.attachments.length})</span>
+                  </span>
                   <div className="flex flex-wrap gap-2">
-                    {task.attachments.map((att) => (
-                      <button
-                        key={att.id}
-                        type="button"
-                        onClick={() => onPreviewAttachment(att)}
-                        className="inline-flex items-center gap-1 text-xs text-blue-700 underline"
-                      >
-                        <Paperclip className="w-3 h-3" aria-hidden="true" />
-                        <span>{att.name}</span>
-                      </button>
-                    ))}
+                    {task.attachments.map((att) => {
+                      const isImg = isImageFile(att.name, att.mimeType);
+                      const driveLink = att.externalUrl || att.viewUrl;
+                      const imgList = task.attachments.filter((a) =>
+                        isImageFile(a.name, a.mimeType)
+                      );
+                      const imgIdx = imgList.findIndex((a) => a.id === att.id);
+
+                      if (isImg) {
+                        return (
+                          <button
+                            key={att.id}
+                            type="button"
+                            onClick={() =>
+                              onPreviewImageGroup
+                                ? onPreviewImageGroup(imgList, Math.max(0, imgIdx))
+                                : onPreviewAttachment(att)
+                            }
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50 border border-blue-200 text-blue-800 rounded-lg text-xs hover:bg-blue-100 transition-colors cursor-pointer"
+                          >
+                            <ImageIcon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                            <span className="truncate max-w-[140px] font-medium">
+                              {att.name}
+                            </span>
+                            <span className="text-[10px] text-blue-600 font-mono">
+                              ({formatFileSize(att.size)})
+                            </span>
+                          </button>
+                        );
+                      }
+
+                      return (
+                        <a
+                          key={att.id}
+                          href={driveLink || '#'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 border border-slate-200 text-slate-800 rounded-lg text-xs hover:bg-slate-200 transition-colors cursor-pointer"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                          <span className="truncate max-w-[140px] font-medium">
+                            {att.name}
+                          </span>
+                          <span className="text-[10px] text-slate-500 font-mono">
+                            ({formatFileSize(att.size)})
+                          </span>
+                        </a>
+                      );
+                    })}
                   </div>
                 </div>
               )}

@@ -195,14 +195,12 @@ export function mapMachineToRow(
 
 export function mapAttachmentFromRow(row: AttachmentRow): AttachmentItem {
   const externalUrl = sanitizeSafeExternalUrl(row.external_url);
-  const dataUrl = sanitizeSafeDataUrl(row.data_url);
   return {
     id: row.id,
     name: row.name,
     size: Number(row.size_bytes) || 0,
     mimeType: row.mime_type || 'application/octet-stream',
-    ...(externalUrl ? { externalUrl } : {}),
-    ...(dataUrl ? { dataUrl } : {}),
+    ...(externalUrl ? { externalUrl, viewUrl: externalUrl } : {}),
     addedAt: toIsoDateOnly(row.added_at, getTodayIsoDate()),
   };
 }
@@ -212,6 +210,7 @@ export function mapAttachmentToRow(
   parent: { taskId?: string; incidentId?: string }
 ): AttachmentRow {
   const today = getTodayIsoDate();
+  const safeExtUrl = sanitizeSafeExternalUrl(att.externalUrl || att.viewUrl);
   return {
     id: att.id,
     task_id: parent.taskId ?? null,
@@ -219,8 +218,8 @@ export function mapAttachmentToRow(
     name: att.name.trim() || 'file',
     size_bytes: Math.max(0, Math.round(Number(att.size) || 0)),
     mime_type: att.mimeType || 'application/octet-stream',
-    external_url: sanitizeSafeExternalUrl(att.externalUrl) ?? null,
-    data_url: sanitizeSafeDataUrl(att.dataUrl) ?? null,
+    external_url: safeExtUrl ?? null,
+    data_url: null, // Tuyệt đối không lưu Base64 nặng vào Supabase Database
     added_at: toIsoDateOnly(att.addedAt, today),
   };
 }

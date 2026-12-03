@@ -6,7 +6,9 @@ import { AuditLogView } from './components/AuditLogView';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { DriveView } from './components/DriveView';
 import { FilterToolbar } from './components/FilterToolbar';
+import { GoogleDriveWebhookModal } from './components/GoogleDriveWebhookModal';
 import { Header } from './components/Header';
+import { ImageLightboxModal } from './components/ImageLightboxModal';
 import { IncidentFormModal } from './components/IncidentFormModal';
 import { IncidentsView } from './components/IncidentsView';
 import { MachineDetailModal } from './components/MachineDetailModal';
@@ -24,6 +26,7 @@ import { TaskFormModal } from './components/TaskFormModal';
 import { TeamModal } from './components/TeamModal';
 import { UserSwitchModal } from './components/UserSwitchModal';
 import { WorkplanTable } from './components/WorkplanTable';
+import { isImageFile } from './utils/imageCompressor';
 import {
   clearAccessToken,
   googleSignIn,
@@ -183,6 +186,10 @@ export default function App() {
   const [deletingTask, setDeletingTask] = useState<WorkTask | null>(null);
   const [previewAttachment, setPreviewAttachment] =
     useState<AttachmentItem | null>(null);
+  const [isDriveWebhookModalOpen, setIsDriveWebhookModalOpen] = useState(false);
+  const [lightboxImages, setLightboxImages] = useState<AttachmentItem[]>([]);
+  const [lightboxInitialIndex, setLightboxInitialIndex] = useState(0);
+  const [isLightboxOpen, setIsLightboxOpen] = useState(false);
 
   const AUTH_SESSION_KEY = 'automation_auth_session_user_id_v2';
 
@@ -913,6 +920,60 @@ export default function App() {
     enqueueSupabaseSync(() => syncDeleteTask(taskId));
   };
 
+  const handlePreviewImageGroup = (
+    images: AttachmentItem[],
+    initialIndex = 0
+  ) => {
+    setLightboxImages(images);
+    setLightboxInitialIndex(initialIndex);
+    setIsLightboxOpen(true);
+  };
+
+  const handleOpenAttachment = (attachment: AttachmentItem) => {
+    if (isImageFile(attachment.name, attachment.mimeType)) {
+      setLightboxImages([attachment]);
+      setLightboxInitialIndex(0);
+      setIsLightboxOpen(true);
+    } else if (attachment.viewUrl || attachment.externalUrl) {
+      window.open(
+        attachment.viewUrl || attachment.externalUrl,
+        '_blank',
+        'noopener,noreferrer'
+      );
+    } else {
+      setPreviewAttachment(attachment);
+    }
+  };
+
+  const handleDeleteTaskAttachment = (taskId: string, attachmentId: string) => {
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target) return;
+    const deletedAtt = target.attachments.find((a) => a.id === attachmentId);
+    const updatedTask: WorkTask = {
+      ...target,
+      attachments: target.attachments.filter((a) => a.id !== attachmentId),
+    };
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? updatedTask : t)));
+    enqueueSupabaseSync(() => syncUpsertTask(updatedTask));
+
+    const machine = machines.find(
+      (m) => m.id === target.machineId || m.name === target.mainContent
+    );
+    logAudit(
+      'delete',
+      'task',
+      taskId,
+      target.mainContent,
+      `Xoá file đính kèm "${deletedAtt?.name || attachmentId}" khỏi công việc "${target.mainContent}"`,
+      machine?.code,
+      machine?.name
+    );
+    setPushToast({
+      isError: false,
+      message: `Đã xoá file đính kèm "${deletedAtt?.name || 'file'}" khỏi công việc.`,
+    });
+  };
+
   const handleUpdateMembers = (nextMembers: TeamMember[]) => {
     const previousMembers = members;
     setMembers(nextMembers);
@@ -1245,6 +1306,7 @@ export default function App() {
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
           onOpenTeamModal={() => setIsTeamModalOpen(true)}
           onOpenUserSwitchModal={() => setIsUserSwitchModalOpen(true)}
+          onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
           onManualPushSupabase={handleManualPushSupabase}
           onQuickAdd={handleQuickAdd}
           onLogout={handleLogout}
@@ -1339,7 +1401,9 @@ export default function App() {
                 onProgressChange={handleInlineProgressChange}
                 onEditTask={handleOpenEditModal}
                 onDeleteTask={setDeletingTask}
-                onPreviewAttachment={setPreviewAttachment}
+                onPreviewAttachment={handleOpenAttachment}
+                onPreviewImageGroup={handlePreviewImageGroup}
+                onDeleteAttachment={handleDeleteTaskAttachment}
                 onOpenMachineDetail={(machine) => setDetailMachineId(machine.id)}
                 onOpenAddModal={() => handleOpenAddModal()}
                 onResetFilter={handleResetFilter}
@@ -1400,7 +1464,7 @@ export default function App() {
               }}
               onStatusChange={handleIncidentStatusChange}
               onDeleteEntry={handleDeleteIncident}
-              onPreviewAttachment={setPreviewAttachment}
+              onPreviewAttachment={handleOpenAttachment}
               onOpenMachineDetail={(machine) => setDetailMachineId(machine.id)}
             />
           )}
@@ -1477,7 +1541,7 @@ export default function App() {
           setIncidentDefaultMachineId(machine.id);
           setIsIncidentModalOpen(true);
         }}
-        onPreviewAttachment={setPreviewAttachment}
+        onPreviewAttachment={handleOpenAttachment}
       />
 
       <MachineFormModal
@@ -1505,6 +1569,7 @@ export default function App() {
         }}
         onQuickCreateMachine={handleQuickCreateMachine}
         onSave={handleSaveTask}
+        onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
       />
 
       <MaterialFormModal
@@ -1535,6 +1600,7 @@ export default function App() {
         }}
         onQuickCreateMachine={handleQuickCreateMachine}
         onSave={handleSaveIncident}
+        onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
       />
 
       <TeamModal
@@ -1554,6 +1620,24 @@ export default function App() {
       <AttachmentPreviewModal
         attachment={previewAttachment}
         onClose={() => setPreviewAttachment(null)}
+      />
+
+      <ImageLightboxModal
+        isOpen={isLightboxOpen}
+        images={lightboxImages}
+        initialIndex={lightboxInitialIndex}
+        onClose={() => setIsLightboxOpen(false)}
+      />
+
+      <GoogleDriveWebhookModal
+        isOpen={isDriveWebhookModalOpen}
+        onClose={() => setIsDriveWebhookModalOpen(false)}
+        onWebhookUpdated={() =>
+          setPushToast({
+            isError: false,
+            message: 'Đã lưu và kết nối cấu hình Google Drive Webhook thành công!',
+          })
+        }
       />
 
       <UserSwitchModal

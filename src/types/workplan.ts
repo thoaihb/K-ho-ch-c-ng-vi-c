@@ -15,6 +15,11 @@ export interface AttachmentItem {
   mimeType: string;
   dataUrl?: string;
   externalUrl?: string;
+  viewUrl?: string;
+  downloadUrl?: string;
+  driveFileId?: string;
+  originalSize?: number;
+  compressedSize?: number;
   addedAt: string;
 }
 

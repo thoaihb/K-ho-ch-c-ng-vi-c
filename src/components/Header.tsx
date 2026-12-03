@@ -1,4 +1,4 @@
-import { CloudUpload, LogOut, Menu, Plus, Users } from 'lucide-react';
+import { CloudUpload, HardDrive, LogOut, Menu, Plus, Users } from 'lucide-react';
 import { AppSection, TeamMember } from '../types/workplan';
 import { getInitials, hasPermission } from '../utils/rbac';
 
@@ -11,6 +11,7 @@ interface HeaderProps {
   onOpenMobileMenu: () => void;
   onOpenTeamModal: () => void;
   onOpenUserSwitchModal?: () => void;
+  onOpenDriveWebhookModal?: () => void;
   onManualPushSupabase?: () => void;
   onQuickAdd: () => void;
   onLogout?: () => void;
@@ -36,6 +37,7 @@ export function Header({
   onOpenMobileMenu,
   onOpenTeamModal,
   onOpenUserSwitchModal,
+  onOpenDriveWebhookModal,
   onManualPushSupabase,
   onQuickAdd,
   onLogout,
@@ -88,6 +90,19 @@ export function Header({
               <span className="md:hidden">
                 {isPushingSupabase ? 'Đang đẩy' : 'Supabase'}
               </span>
+            </button>
+          )}
+
+          {onOpenDriveWebhookModal && (
+            <button
+              type="button"
+              onClick={onOpenDriveWebhookModal}
+              title="Cấu hình Google Drive Webhook để lưu trữ file đính kèm"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <HardDrive className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
+              <span className="hidden md:inline">Drive Webhook</span>
+              <span className="md:hidden">Drive</span>
             </button>
           )}
 
