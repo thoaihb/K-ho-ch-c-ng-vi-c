@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowDownRight,
+  ArrowUpRight,
   BarChart3,
   Calendar,
   CheckCircle2,
@@ -17,6 +19,7 @@ import {
 import { OvertimeDayType, OvertimeEntry, TeamMember } from '../types/workplan';
 import {
   DailyOvertimeReport,
+  getEffectiveMemberHours,
   isBuiVanThoai,
 } from '../types/overtimeReport';
 import {
@@ -112,7 +115,12 @@ export function OvertimeStatsDashboard({
     memberName: string;
     isLeave: boolean;
     isFullTime: boolean;
-    hours: number;
+    registeredHours: number; // Giờ đăng ký ban đầu
+    actualHours: number; // Giờ thực tế (hoặc fallback đăng ký)
+    hasActualUpdated: boolean;
+    variance: number; // actualHours - registeredHours
+    actualEndTime?: string;
+    actualVarianceReason?: string;
     weightedHours: number;
     dayType: OvertimeDayType;
     content: string;
@@ -142,13 +150,32 @@ export function OvertimeStatsDashboard({
       rep.members.forEach((mItem) => {
         if (!mItem.isAttending && !mItem.isLeave) return;
 
-        const effectiveHours = (!mItem.isFullTime && !mItem.isLeave && mItem.startTime && mItem.endTime)
+        // Registered hours
+        const regHours = (!mItem.isFullTime && !mItem.isLeave && mItem.startTime && mItem.endTime)
           ? calculateElapsedHours(mItem.startTime, mItem.endTime)
           : mItem.hours;
 
+        // Has actual been updated?
+        const hasActual = Boolean(
+          !mItem.isFullTime &&
+            !mItem.isLeave &&
+            mItem.actualEndTime &&
+            mItem.actualEndTime.trim().length > 0 &&
+            typeof mItem.actualHours === 'number'
+        );
+
+        // Effective actual hours
+        const actHours = mItem.isLeave || mItem.isFullTime
+          ? 0
+          : hasActual
+          ? mItem.actualHours!
+          : regHours;
+
+        const variance = hasActual ? actHours - regHours : 0;
+
         const weighted = mItem.isLeave || mItem.isFullTime
           ? 0
-          : calculateWeightedHours(effectiveHours, rep.dayType);
+          : calculateWeightedHours(actHours, rep.dayType);
 
         items.push({
           id: `rep-${rep.date}-${mItem.memberId}`,
@@ -157,7 +184,12 @@ export function OvertimeStatsDashboard({
           memberName: mItem.memberName,
           isLeave: mItem.isLeave,
           isFullTime: mItem.isFullTime,
-          hours: effectiveHours,
+          registeredHours: mItem.isLeave || mItem.isFullTime ? 0 : regHours,
+          actualHours: actHours,
+          hasActualUpdated: hasActual,
+          variance,
+          actualEndTime: mItem.actualEndTime,
+          actualVarianceReason: mItem.actualVarianceReason,
           weightedHours: weighted,
           dayType: rep.dayType,
           content: rep.reason || 'Báo cáo tăng ca ngày',
@@ -193,7 +225,10 @@ export function OvertimeStatsDashboard({
         memberName: member ? member.name : 'Không xác định',
         isLeave: false,
         isFullTime: isThoai,
-        hours: isThoai ? 0 : e.hours,
+        registeredHours: isThoai ? 0 : e.hours,
+        actualHours: isThoai ? 0 : e.hours,
+        hasActualUpdated: false,
+        variance: 0,
         weightedHours: weighted,
         dayType: e.dayType,
         content: e.content,
@@ -214,7 +249,7 @@ export function OvertimeStatsDashboard({
       }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
-        const text = `${item.memberName} ${item.content} ${item.notes} ${item.date}`.toLowerCase();
+        const text = `${item.memberName} ${item.content} ${item.notes} ${item.date} ${item.actualVarianceReason || ''}`.toLowerCase();
         if (!text.includes(q)) return false;
       }
       return true;
@@ -223,7 +258,8 @@ export function OvertimeStatsDashboard({
 
   // Aggregate KPI stats
   const kpiStats = useMemo(() => {
-    let totalHours = 0;
+    let totalActualHours = 0;
+    let totalRegisteredHours = 0;
     let totalWeightedHours = 0;
     let shiftsCount = 0;
     let fullTimeDays = 0;
@@ -235,15 +271,22 @@ export function OvertimeStatsDashboard({
       } else if (item.isFullTime) {
         fullTimeDays += 1;
         shiftsCount += 1;
-      } else if (item.hours > 0) {
-        totalHours += item.hours;
+      } else {
+        totalActualHours += item.actualHours;
+        totalRegisteredHours += item.registeredHours;
         totalWeightedHours += item.weightedHours;
-        shiftsCount += 1;
+        if (item.actualHours > 0 || item.registeredHours > 0) {
+          shiftsCount += 1;
+        }
       }
     });
 
+    const totalVariance = totalActualHours - totalRegisteredHours;
+
     return {
-      totalHours: roundHours(totalHours),
+      totalActualHours: roundHours(totalActualHours),
+      totalRegisteredHours: roundHours(totalRegisteredHours),
+      totalVariance: roundHours(totalVariance),
       totalWeightedHours: roundHours(totalWeightedHours),
       shiftsCount,
       fullTimeDays,
@@ -266,7 +309,8 @@ export function OvertimeStatsDashboard({
       const isThoai = isBuiVanThoai(member.name);
       const mItems = periodItems.filter((i) => i.memberId === member.id);
 
-      let totalHours = 0;
+      let totalActualHours = 0;
+      let totalRegisteredHours = 0;
       let weightedHours = 0;
       let shifts = 0;
       let ftDays = 0;
@@ -278,17 +322,24 @@ export function OvertimeStatsDashboard({
         } else if (i.isFullTime) {
           ftDays += 1;
           shifts += 1;
-        } else if (i.hours > 0) {
-          totalHours += i.hours;
+        } else {
+          totalActualHours += i.actualHours;
+          totalRegisteredHours += i.registeredHours;
           weightedHours += i.weightedHours;
-          shifts += 1;
+          if (i.actualHours > 0 || i.registeredHours > 0) {
+            shifts += 1;
+          }
         }
       });
+
+      const variance = roundHours(totalActualHours - totalRegisteredHours);
 
       return {
         member,
         isThoai,
-        totalHours: roundHours(totalHours),
+        totalActualHours: roundHours(totalActualHours),
+        totalRegisteredHours: roundHours(totalRegisteredHours),
+        variance,
         weightedHours: roundHours(weightedHours),
         shifts,
         ftDays,
@@ -297,7 +348,7 @@ export function OvertimeStatsDashboard({
     });
   }, [members, periodItems]);
 
-  // Export CSV summary
+  // Export CSV summary with registered vs actual comparison
   const handleExportSummaryCsv = () => {
     const periodLabel =
       filterMode === 'month' ? `Thang_${selectedMonth}` : `Tuan_${selectedWeek}`;
@@ -306,8 +357,10 @@ export function OvertimeStatsDashboard({
       'Thành viên',
       'Vai trò',
       'Số ca tăng ca',
-      'Giờ thực tế',
-      'Giờ quy đổi',
+      'Giờ đăng ký (h)',
+      'Giờ thực tế (h)',
+      'Chênh lệch (+/-)',
+      'Giờ quy đổi (h)',
       'Số ngày Full time',
       'Số ngày nghỉ',
     ];
@@ -317,7 +370,9 @@ export function OvertimeStatsDashboard({
       `"${row.member.name}"`,
       `"${row.member.role}"`,
       row.shifts,
-      row.totalHours,
+      row.totalRegisteredHours,
+      row.totalActualHours,
+      row.variance > 0 ? `+${row.variance}` : row.variance,
       row.weightedHours,
       row.ftDays,
       row.leaveDays,
@@ -327,7 +382,7 @@ export function OvertimeStatsDashboard({
       '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
 
     triggerTextDownload(
-      `Tong_hop_tang_ca_${periodLabel}.csv`,
+      `Tong_hop_tang_ca_thuc_te_${periodLabel}.csv`,
       csvContent,
       'text/csv;charset=utf-8;'
     );
@@ -428,27 +483,69 @@ export function OvertimeStatsDashboard({
             type="button"
             onClick={handleExportSummaryCsv}
             className="px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-xl transition-colors inline-flex items-center gap-2 cursor-pointer shadow-2xs"
-            title="Xuất bảng tổng hợp số liệu nhân sự ra file CSV"
+            title="Xuất bảng đối chiếu giờ đăng ký & thực tế ra CSV"
           >
             <Download className="w-4 h-4 text-slate-600" />
-            <span>Xuất báo cáo tổng hợp (.csv)</span>
+            <span>Xuất đối chiếu (.csv)</span>
           </button>
         </div>
       </div>
 
       {/* KPI Cards Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
-        {/* Total Overtime Hours */}
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+        {/* Total Actual Overtime Hours (Priority) */}
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-emerald-200 bg-emerald-50/20 shadow-2xs">
+          <div className="flex items-center justify-between text-xs font-semibold text-emerald-800">
             <span>Tổng giờ thực tế</span>
             <Clock className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="mt-2 text-2xl sm:text-3xl font-black text-emerald-700 font-mono">
-            {formatHours(kpiStats.totalHours)}
+            {formatHours(kpiStats.totalActualHours)}
+          </div>
+          <div className="mt-1 text-[11px] text-emerald-700 font-medium">
+            Ưu tiên thực tế (Đã trừ 0.5h ăn tối nếu &ge; 3.5h)
+          </div>
+        </div>
+
+        {/* Total Registered Overtime Hours */}
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>Tổng giờ đăng ký</span>
+            <Calendar className="w-4 h-4 text-slate-500" />
+          </div>
+          <div className="mt-2 text-2xl sm:text-3xl font-black text-slate-700 font-mono">
+            {formatHours(kpiStats.totalRegisteredHours)}
           </div>
           <div className="mt-1 text-[11px] text-slate-400">
-            Đã trừ 0.5h ăn tối nếu ca &ge; 3.5h
+            Kế hoạch Admin duyệt ban đầu
+          </div>
+        </div>
+
+        {/* Variance (+/-) */}
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>Chênh lệch giờ công</span>
+            {kpiStats.totalVariance > 0 ? (
+              <ArrowUpRight className="w-4 h-4 text-blue-600" />
+            ) : kpiStats.totalVariance < 0 ? (
+              <ArrowDownRight className="w-4 h-4 text-amber-600" />
+            ) : (
+              <TrendingUp className="w-4 h-4 text-slate-400" />
+            )}
+          </div>
+          <div
+            className={`mt-2 text-2xl sm:text-3xl font-black font-mono ${
+              kpiStats.totalVariance > 0
+                ? 'text-blue-700'
+                : kpiStats.totalVariance < 0
+                ? 'text-amber-700'
+                : 'text-slate-700'
+            }`}
+          >
+            {kpiStats.totalVariance > 0 ? `+${kpiStats.totalVariance}` : kpiStats.totalVariance}h
+          </div>
+          <div className="mt-1 text-[11px] text-slate-400">
+            {kpiStats.totalVariance > 0 ? 'Làm thêm so với đăng ký' : kpiStats.totalVariance < 0 ? 'Về sớm so với đăng ký' : 'Khớp đúng đăng ký'}
           </div>
         </div>
 
@@ -462,61 +559,40 @@ export function OvertimeStatsDashboard({
             {formatHours(kpiStats.totalWeightedHours)}
           </div>
           <div className="mt-1 text-[11px] text-slate-400">
-            Theo hệ số 1.5x / 2.0x / 3.0x
+            Tính trên giờ thực tế (1.5x / 2.0x / 3.0x)
           </div>
         </div>
 
-        {/* Total Shifts */}
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>Tổng lượt tăng ca</span>
-            <Users className="w-4 h-4 text-indigo-600" />
-          </div>
-          <div className="mt-2 text-2xl sm:text-3xl font-black text-indigo-700 font-mono">
-            {kpiStats.shiftsCount} <span className="text-xs font-normal text-slate-400">lượt</span>
-          </div>
-          <div className="mt-1 text-[11px] text-slate-400">
-            Bao gồm cả Full time
-          </div>
-        </div>
-
-        {/* Full-Time Days */}
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>Số ngày Full time</span>
-            <UserCheck className="w-4 h-4 text-purple-600" />
-          </div>
-          <div className="mt-2 text-2xl sm:text-3xl font-black text-purple-700 font-mono">
-            {kpiStats.fullTimeDays} <span className="text-xs font-normal text-slate-400">ngày</span>
-          </div>
-          <div className="mt-1 text-[11px] text-slate-400">
-            Trạng thái quản lý theo ca
-          </div>
-        </div>
-
-        {/* Leave Days */}
+        {/* Total Shifts / Full Time / Leave */}
         <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs col-span-2 lg:col-span-1">
           <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>Báo nghỉ trong kỳ</span>
-            <UserX className="w-4 h-4 text-rose-600" />
+            <span>Ca làm &amp; Nghỉ</span>
+            <Users className="w-4 h-4 text-indigo-600" />
           </div>
-          <div className="mt-2 text-2xl sm:text-3xl font-black text-rose-700 font-mono">
-            {kpiStats.leaveDays} <span className="text-xs font-normal text-slate-400">ngày</span>
+          <div className="mt-2 text-xl sm:text-2xl font-black text-slate-900 font-mono flex items-baseline gap-2">
+            <span className="text-indigo-700">{kpiStats.shiftsCount} <span className="text-xs font-normal text-slate-500">ca</span></span>
+            <span className="text-slate-300">/</span>
+            <span className="text-rose-600">{kpiStats.leaveDays} <span className="text-xs font-normal text-slate-500">nghỉ</span></span>
           </div>
           <div className="mt-1 text-[11px] text-slate-400">
-            Số ngày ghi nhận nghỉ phép
+            FT: {kpiStats.fullTimeDays} ngày Full time
           </div>
         </div>
       </div>
 
-      {/* Member Breakdown Table */}
+      {/* Member Breakdown Table with Both Registered & Actual Columns */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-blue-600" />
-            <span>Bảng tổng hợp chi tiết theo từng nhân sự ({memberBreakdown.length} thành viên)</span>
-          </h3>
-          <span className="text-xs text-slate-500 font-medium">
+        <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-blue-600" />
+              <span>Bảng đối chiếu Giờ đăng ký vs Giờ thực tế theo nhân sự ({memberBreakdown.length} thành viên)</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Hệ thống ưu tiên giờ thực tế để thanh toán; hiển thị chi tiết chênh lệch để kiểm soát
+            </p>
+          </div>
+          <span className="text-xs text-slate-500 font-semibold bg-slate-100 px-3 py-1 rounded-lg self-start sm:self-auto">
             Kỳ: {filterMode === 'month' ? `Tháng ${selectedMonth}` : `Tuần ${selectedWeek}`}
           </span>
         </div>
@@ -527,13 +603,15 @@ export function OvertimeStatsDashboard({
               <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
                 <th className="py-3 px-3 w-12 text-center">STT</th>
                 <th className="py-3 px-4 min-w-[180px]">Thành viên</th>
-                <th className="py-3 px-3 text-center w-28">Chức vụ / Vai trò</th>
-                <th className="py-3 px-3 text-center w-24">Số ca làm</th>
-                <th className="py-3 px-3 text-right w-28">Giờ thực tế</th>
-                <th className="py-3 px-3 text-right w-28">Giờ quy đổi</th>
-                <th className="py-3 px-3 text-center w-24">Full time</th>
-                <th className="py-3 px-3 text-center w-24">Báo nghỉ</th>
-                <th className="py-3 px-4 min-w-[160px]">Tỷ lệ / Trạng thái</th>
+                <th className="py-3 px-3 text-center w-28">Chức vụ</th>
+                <th className="py-3 px-3 text-center w-20">Số ca</th>
+                <th className="py-3 px-3 text-right w-24 bg-slate-200/50">Giờ ĐK</th>
+                <th className="py-3 px-3 text-right w-28 bg-emerald-50 text-emerald-900">Giờ thực tế</th>
+                <th className="py-3 px-3 text-center w-24">Chênh lệch</th>
+                <th className="py-3 px-3 text-right w-24">Giờ quy đổi</th>
+                <th className="py-3 px-3 text-center w-20">Full time</th>
+                <th className="py-3 px-3 text-center w-20">Nghỉ</th>
+                <th className="py-3 px-4 min-w-[150px]">Đánh giá / Trạng thái</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -565,31 +643,67 @@ export function OvertimeStatsDashboard({
                   <td className="py-3 px-3 text-center font-mono font-bold text-slate-800">
                     {row.shifts} ca
                   </td>
-                  <td className="py-3 px-3 text-right font-mono font-bold text-emerald-700">
-                    {row.isThoai && row.totalHours === 0 ? (
+
+                  {/* Registered Hours */}
+                  <td className="py-3 px-3 text-right font-mono font-semibold text-slate-600 bg-slate-50/60">
+                    {row.isThoai ? '—' : formatHours(row.totalRegisteredHours)}
+                  </td>
+
+                  {/* Actual Hours (Priority) */}
+                  <td className="py-3 px-3 text-right font-mono font-extrabold text-emerald-700 bg-emerald-50/30">
+                    {row.isThoai && row.totalActualHours === 0 ? (
                       <span className="text-indigo-700 font-semibold text-xs">Full time</span>
                     ) : (
-                      formatHours(row.totalHours)
+                      formatHours(row.totalActualHours)
                     )}
                   </td>
+
+                  {/* Variance (+/-) */}
+                  <td className="py-3 px-3 text-center font-mono">
+                    {row.isThoai ? (
+                      <span className="text-slate-400">—</span>
+                    ) : row.variance === 0 ? (
+                      <span className="text-slate-500 font-semibold text-xs">0h</span>
+                    ) : row.variance > 0 ? (
+                      <span className="text-blue-700 font-bold text-xs bg-blue-100/70 px-1.5 py-0.5 rounded border border-blue-200">
+                        +{row.variance.toFixed(1)}h
+                      </span>
+                    ) : (
+                      <span className="text-amber-800 font-bold text-xs bg-amber-100/80 px-1.5 py-0.5 rounded border border-amber-200">
+                        {row.variance.toFixed(1)}h
+                      </span>
+                    )}
+                  </td>
+
+                  {/* Weighted Hours */}
                   <td className="py-3 px-3 text-right font-mono font-bold text-blue-700">
                     {row.isThoai ? '—' : formatHours(row.weightedHours)}
                   </td>
+
                   <td className="py-3 px-3 text-center font-mono font-bold text-indigo-700">
-                    {row.ftDays > 0 ? `${row.ftDays} ngày` : '—'}
+                    {row.ftDays > 0 ? `${row.ftDays}d` : '—'}
                   </td>
                   <td className="py-3 px-3 text-center font-mono font-bold text-rose-700">
-                    {row.leaveDays > 0 ? `${row.leaveDays} ngày` : '—'}
+                    {row.leaveDays > 0 ? `${row.leaveDays}d` : '—'}
                   </td>
+
                   <td className="py-3 px-4">
                     {row.isThoai ? (
                       <span className="text-indigo-700 text-xs font-semibold">
                         Theo dõi toàn thời gian
                       </span>
+                    ) : row.variance < 0 ? (
+                      <span className="text-amber-700 text-xs font-medium inline-flex items-center gap-1">
+                        Có ca về sớm (-{Math.abs(row.variance).toFixed(1)}h)
+                      </span>
+                    ) : row.variance > 0 ? (
+                      <span className="text-blue-700 text-xs font-semibold inline-flex items-center gap-1">
+                        Làm thêm (+{row.variance.toFixed(1)}h)
+                      </span>
                     ) : row.shifts > 0 ? (
                       <span className="text-emerald-700 text-xs font-semibold inline-flex items-center gap-1">
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        Đang hoạt động tích cực
+                        Khớp chuẩn đăng ký
                       </span>
                     ) : row.leaveDays > 0 ? (
                       <span className="text-rose-600 text-xs font-medium">Báo nghỉ phép</span>
@@ -604,7 +718,7 @@ export function OvertimeStatsDashboard({
         </div>
       </div>
 
-      {/* Detailed Shifts List */}
+      {/* Detailed Shifts List with Both Registered & Actual Values */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -613,7 +727,7 @@ export function OvertimeStatsDashboard({
               <span>Chi tiết các lượt tăng ca &amp; điểm danh trong kỳ ({filteredItems.length} bản ghi)</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Bấm vào hàng để nhảy nhanh đến biểu mẫu ngày tương ứng
+              Bấm vào hàng để mở biểu mẫu và xem chi tiết ca làm việc của ngày đó
             </p>
           </div>
 
@@ -640,13 +754,15 @@ export function OvertimeStatsDashboard({
                 <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
                   <th className="py-3 px-3 w-12 text-center">STT</th>
                   <th className="py-3 px-3 w-28">Ngày</th>
-                  <th className="py-3 px-4 min-w-[160px]">Thành viên</th>
-                  <th className="py-3 px-3 w-28 text-center">Loại ngày</th>
-                  <th className="py-3 px-3 text-right w-24">Số giờ</th>
-                  <th className="py-3 px-3 text-right w-24">Giờ quy đổi</th>
-                  <th className="py-3 px-4 min-w-[240px]">Nội dung / Lý do tăng ca</th>
-                  <th className="py-3 px-4 min-w-[140px]">Ghi chú</th>
-                  <th className="py-3 px-3 w-24 text-center">Nguồn</th>
+                  <th className="py-3 px-4 min-w-[150px]">Thành viên</th>
+                  <th className="py-3 px-3 w-24 text-center">Loại ngày</th>
+                  <th className="py-3 px-3 text-right w-20">Giờ ĐK</th>
+                  <th className="py-3 px-3 text-right w-24 bg-emerald-50 text-emerald-900">Giờ thực tế</th>
+                  <th className="py-3 px-3 text-center w-20">Chênh lệch</th>
+                  <th className="py-3 px-3 text-right w-20">Giờ quy đổi</th>
+                  <th className="py-3 px-4 min-w-[200px]">Nội dung / Lý do tăng ca</th>
+                  <th className="py-3 px-4 min-w-[170px]">Lý do chênh lệch / Ghi chú</th>
+                  <th className="py-3 px-3 w-20 text-center">Nguồn</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -682,24 +798,67 @@ export function OvertimeStatsDashboard({
                         {item.dayType}
                       </span>
                     </td>
-                    <td className="py-3 px-3 text-right font-mono font-bold">
+
+                    {/* Registered hours */}
+                    <td className="py-3 px-3 text-right font-mono font-semibold text-slate-600">
+                      {item.isLeave ? '—' : item.isFullTime ? 'FT' : `${item.registeredHours}h`}
+                    </td>
+
+                    {/* Actual hours */}
+                    <td className="py-3 px-3 text-right font-mono font-extrabold bg-emerald-50/40">
                       {item.isLeave ? (
                         <span className="text-rose-600 font-bold">Nghỉ</span>
                       ) : item.isFullTime ? (
                         <span className="text-indigo-700 font-bold">Full time</span>
                       ) : (
-                        <span className="text-emerald-700">{formatHours(item.hours)}</span>
+                        <span className="text-emerald-700">{formatHours(item.actualHours)}</span>
                       )}
                     </td>
+
+                    {/* Variance */}
+                    <td className="py-3 px-3 text-center font-mono">
+                      {item.isLeave || item.isFullTime ? (
+                        <span className="text-slate-400">—</span>
+                      ) : item.hasActualUpdated && item.variance !== 0 ? (
+                        item.variance > 0 ? (
+                          <span className="text-blue-700 font-bold text-[11px] bg-blue-100 px-1 py-0.5 rounded">
+                            +{item.variance.toFixed(1)}h
+                          </span>
+                        ) : (
+                          <span className="text-amber-800 font-bold text-[11px] bg-amber-100 px-1 py-0.5 rounded">
+                            {item.variance.toFixed(1)}h
+                          </span>
+                        )
+                      ) : (
+                        <span className="text-slate-400 text-xs">—</span>
+                      )}
+                    </td>
+
+                    {/* Weighted */}
                     <td className="py-3 px-3 text-right font-mono font-bold text-blue-700">
                       {item.isLeave || item.isFullTime ? '—' : formatHours(item.weightedHours)}
                     </td>
-                    <td className="py-3 px-4 text-slate-700 whitespace-pre-line max-w-sm truncate">
+
+                    {/* Content */}
+                    <td className="py-3 px-4 text-slate-700 whitespace-pre-line max-w-xs truncate">
                       {item.content}
                     </td>
-                    <td className="py-3 px-4 text-slate-500">
-                      {item.notes || '—'}
+
+                    {/* Notes & Variance reason */}
+                    <td className="py-3 px-4 text-xs">
+                      {item.actualVarianceReason ? (
+                        <div>
+                          <span className="font-semibold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                            TT: {item.actualVarianceReason}
+                          </span>
+                          {item.notes && <div className="text-slate-500 mt-0.5">{item.notes}</div>}
+                        </div>
+                      ) : (
+                        <span className="text-slate-500">{item.notes || '—'}</span>
+                      )}
                     </td>
+
+                    {/* Source */}
                     <td className="py-3 px-3 text-center">
                       <span
                         className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${

@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import { toBlob, toPng } from 'html-to-image';
-import { DailyOvertimeReport } from '../types/overtimeReport';
+import { DailyOvertimeReport, getEffectiveMemberHours } from '../types/overtimeReport';
 import { calculateElapsedHours, computeDayReportMeta } from './lunarDate';
 
 /**
@@ -270,12 +270,11 @@ export async function exportOvertimeToExcel(
       styleDataCell(row.getCell(6));
       ws.mergeCells(`E${rowNum}:F${rowNum}`);
     } else {
-      row.getCell(5).value = member.endTime || '18h10';
+      const displayEndTime = member.actualEndTime || member.endTime || '18h10';
+      row.getCell(5).value = displayEndTime;
       styleDataCell(row.getCell(5));
 
-      const effectiveHours = (!member.isFullTime && !member.isLeave && member.startTime && member.endTime)
-        ? calculateElapsedHours(member.startTime, member.endTime)
-        : member.hours;
+      const effectiveHours = getEffectiveMemberHours(member);
 
       row.getCell(6).value = effectiveHours > 0 ? `${effectiveHours}h` : '—';
       styleDataCell(row.getCell(6), { bold: true });
@@ -286,7 +285,9 @@ export async function exportOvertimeToExcel(
     styleDataCell(row.getCell(7), { align: 'left' });
 
     // Col H: Notes
-    row.getCell(8).value = member.notes || (member.isLeave ? 'Báo nghỉ' : '');
+    const actualNote = member.actualVarianceReason ? ` (TT: ${member.actualVarianceReason})` : '';
+    const notes = (member.notes || (member.isLeave ? 'Báo nghỉ' : '')) + actualNote;
+    row.getCell(8).value = notes;
     styleDataCell(row.getCell(8), { align: 'left' });
   });
 

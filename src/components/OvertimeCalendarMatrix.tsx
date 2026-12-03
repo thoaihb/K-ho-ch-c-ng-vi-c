@@ -12,6 +12,7 @@ import {
 import { OvertimeEntry, TeamMember } from '../types/workplan';
 import {
   DailyOvertimeReport,
+  getEffectiveMemberHours,
   isBuiVanThoai,
 } from '../types/overtimeReport';
 import { calculateElapsedHours, getWeekdayVi } from '../utils/lunarDate';
@@ -301,9 +302,7 @@ export function OvertimeCalendarMatrix({
                             cellType = 'fulltime';
                             memberFullTimeDays += 1;
                           } else if (mItem.isAttending) {
-                            const effectiveHours = (!mItem.isFullTime && mItem.startTime && mItem.endTime)
-                              ? calculateElapsedHours(mItem.startTime, mItem.endTime)
-                              : mItem.hours;
+                            const effectiveHours = getEffectiveMemberHours(mItem);
                             if (effectiveHours > 0) {
                               cellType = 'hours';
                               memberTotalHours += effectiveHours;

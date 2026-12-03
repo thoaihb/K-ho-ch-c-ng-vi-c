@@ -7,11 +7,36 @@ export interface DailyOvertimeMemberItem {
   isAttending: boolean;
   isLeave: boolean;
   isFullTime: boolean;
-  startTime: string; // e.g. '16h10'
-  endTime: string; // e.g. '18h10'
-  hours: number; // e.g. 2
+  startTime: string; // e.g. '16h10' (Đăng ký)
+  endTime: string; // e.g. '18h10' (Đăng ký)
+  hours: number; // e.g. 2 (Giờ đăng ký)
   planCompletion: string; // Kế hoạch hoàn thành
   notes: string; // Ghi chú
+
+  // Thời gian tăng ca thực tế
+  actualEndTime?: string; // e.g. '17h40' hoặc '19h10'
+  actualHours?: number; // Tự động tính theo startTime & actualEndTime (trừ 0.5h nếu >= 3.5h)
+  actualVarianceReason?: string; // Lý do về sớm / về muộn / chênh lệch
+  actualUpdatedAt?: string;
+  actualUpdatedBy?: string;
+}
+
+/**
+ * Return effective overtime hours:
+ * Uses actualHours if actualEndTime is set; otherwise falls back to registered hours.
+ * Returns 0 if full-time or on leave.
+ */
+export function getEffectiveMemberHours(item: DailyOvertimeMemberItem): number {
+  if (item.isLeave || item.isFullTime) return 0;
+  if (
+    typeof item.actualHours === 'number' &&
+    item.actualHours >= 0 &&
+    typeof item.actualEndTime === 'string' &&
+    item.actualEndTime.trim().length > 0
+  ) {
+    return item.actualHours;
+  }
+  return item.hours;
 }
 
 export interface DailyOvertimeReport {

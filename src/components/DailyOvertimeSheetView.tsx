@@ -13,20 +13,31 @@ import {
   Image as ImageIcon,
   Info,
   Loader2,
+  Lock,
   Plus,
   RefreshCw,
   Save,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   UserCheck,
   UserX,
 } from 'lucide-react';
-import { MachineProject, OvertimeDayType, TeamMember, WorkTask } from '../types/workplan';
+import {
+  AuditAction,
+  AuditTargetType,
+  MachineProject,
+  OvertimeDayType,
+  TeamMember,
+  WorkTask,
+} from '../types/workplan';
 import {
   DAILY_OVERTIME_REPORTS_STORAGE_KEY,
   DEFAULT_OVERTIME_REASON,
   DailyOvertimeMemberItem,
   DailyOvertimeReport,
   createEmptyDailyReport,
+  getEffectiveMemberHours,
   isBuiVanThoai,
 } from '../types/overtimeReport';
 import {
@@ -51,6 +62,13 @@ interface DailyOvertimeSheetViewProps {
   reports: Record<string, DailyOvertimeReport>;
   onSaveReport: (report: DailyOvertimeReport) => void;
   currentUser?: TeamMember | null;
+  onAuditLog?: (
+    action: AuditAction,
+    targetType: AuditTargetType,
+    targetId: string,
+    targetName: string,
+    details: string
+  ) => void;
 }
 
 export function DailyOvertimeSheetView({
@@ -62,8 +80,16 @@ export function DailyOvertimeSheetView({
   reports,
   onSaveReport,
   currentUser,
+  onAuditLog,
 }: DailyOvertimeSheetViewProps) {
   const exportCardRef = useRef<HTMLDivElement>(null);
+
+  // Determine if current user has Admin privileges
+  const isAdmin = Boolean(
+    currentUser?.isAdmin ||
+      currentUser?.role?.toLowerCase().includes('admin') ||
+      isBuiVanThoai(currentUser?.name || '')
+  );
 
   // Load existing report for currentDate or initialize a clean one, ensuring hours follow dinner deduction rule
   const initialReport = useMemo(() => {
@@ -74,9 +100,15 @@ export function DailyOvertimeSheetView({
         meta: computeDayReportMeta(currentDate),
         members: existing.members.map((m) => {
           if (!m.isFullTime && !m.isLeave && m.startTime && m.endTime && m.isAttending) {
+            const recomputedHours = calculateElapsedHours(m.startTime, m.endTime);
+            const recomputedActualHours =
+              m.actualEndTime && m.actualEndTime.trim().length > 0
+                ? calculateElapsedHours(m.startTime, m.actualEndTime)
+                : m.actualHours;
             return {
               ...m,
-              hours: calculateElapsedHours(m.startTime, m.endTime),
+              hours: recomputedHours,
+              actualHours: recomputedActualHours,
             };
           }
           return m;
@@ -96,6 +128,7 @@ export function DailyOvertimeSheetView({
   const [isExportingImage, setIsExportingImage] = useState(false);
   const [isCopyingImage, setIsCopyingImage] = useState(false);
   const [showDirectTemplate, setShowDirectTemplate] = useState(true);
+  const [templateDisplayMode, setTemplateDisplayMode] = useState<'actual' | 'registered'>('actual');
 
   // Sync state when currentDate or initialReport changes
   useMemo(() => {
@@ -124,8 +157,17 @@ export function DailyOvertimeSheetView({
     onDateChange(todayIso);
   };
 
-  // Member update handlers
+  // Admin-only: Attendance toggle
   const handleToggleAttendance = (memberId: string) => {
+    if (!isAdmin) {
+      setToastMessage({
+        text: 'Chỉ Quản trị viên (Admin) mới có quyền thay đổi danh sách tăng ca.',
+        isError: true,
+      });
+      setTimeout(() => setToastMessage(null), 3000);
+      return;
+    }
+
     setReport((prev) => {
       const updatedMembers = prev.members.map((m) => {
         if (m.memberId === memberId) {
@@ -134,7 +176,6 @@ export function DailyOvertimeSheetView({
           return {
             ...m,
             isAttending: nextAttending,
-            // If turning on attendance and was on leave, turn off leave
             isLeave: nextAttending ? false : m.isLeave,
             isFullTime: nextAttending && isThoai ? true : m.isFullTime,
             hours: nextAttending
@@ -150,7 +191,17 @@ export function DailyOvertimeSheetView({
     });
   };
 
+  // Admin-only: Leave toggle
   const handleToggleLeave = (memberId: string) => {
+    if (!isAdmin) {
+      setToastMessage({
+        text: 'Chỉ Quản trị viên (Admin) mới có quyền đánh dấu nghỉ làm việc.',
+        isError: true,
+      });
+      setTimeout(() => setToastMessage(null), 3000);
+      return;
+    }
+
     setReport((prev) => {
       const updatedMembers = prev.members.map((m) => {
         if (m.memberId === memberId) {
@@ -158,10 +209,10 @@ export function DailyOvertimeSheetView({
           return {
             ...m,
             isLeave: nextLeave,
-            // If on leave, can't be full time or have overtime hours
             isFullTime: nextLeave ? false : isBuiVanThoai(m.memberName),
             isAttending: nextLeave ? false : m.isAttending,
             hours: nextLeave ? 0 : m.hours,
+            actualHours: nextLeave ? 0 : m.actualHours,
             notes: nextLeave ? (m.notes ? m.notes : 'Nghỉ') : m.notes === 'Nghỉ' ? '' : m.notes,
           };
         }
@@ -171,11 +222,14 @@ export function DailyOvertimeSheetView({
     });
   };
 
-  const handleUpdateTime = (
+  // Admin-only: Update registered times
+  const handleUpdateRegisteredTime = (
     memberId: string,
     field: 'startTime' | 'endTime',
     value: string
   ) => {
+    if (!isAdmin) return;
+
     setReport((prev) => {
       const updatedMembers = prev.members.map((m) => {
         if (m.memberId === memberId) {
@@ -196,6 +250,156 @@ export function DailyOvertimeSheetView({
     });
   };
 
+  // Update actual end time (Allowed for Admin OR the member themselves)
+  const handleUpdateActualEndTime = (
+    memberId: string,
+    value: string
+  ) => {
+    setReport((prev) => {
+      const updatedMembers = prev.members.map((m) => {
+        if (m.memberId === memberId) {
+          const raw = value;
+          const normalized = normalizeTimeString(raw);
+          const computedActualHours = raw.trim()
+            ? calculateElapsedHours(m.startTime || '16h10', normalized || raw)
+            : undefined;
+
+          return {
+            ...m,
+            actualEndTime: raw,
+            actualHours: computedActualHours,
+            actualUpdatedAt: new Date().toISOString(),
+            actualUpdatedBy: currentUser?.name || 'Thành viên',
+          };
+        }
+        return m;
+      });
+      return { ...prev, members: updatedMembers };
+    });
+  };
+
+  // Update actual variance reason (Allowed for Admin OR the member themselves)
+  const handleUpdateActualVarianceReason = (
+    memberId: string,
+    value: string
+  ) => {
+    setReport((prev) => ({
+      ...prev,
+      members: prev.members.map((m) =>
+        m.memberId === memberId
+          ? {
+              ...m,
+              actualVarianceReason: value,
+              actualUpdatedAt: new Date().toISOString(),
+              actualUpdatedBy: currentUser?.name || 'Thành viên',
+            }
+          : m
+      ),
+    }));
+  };
+
+  // Quick preset button for actual time
+  const handleApplyActualPreset = (
+    memberId: string,
+    preset: 'ontime' | 'early30' | 'late60' | 'late120'
+  ) => {
+    const target = report.members.find((m) => m.memberId === memberId);
+    if (!target) return;
+
+    let targetEndTime = target.endTime || '18h10';
+    let defaultReason = 'Đúng giờ đăng ký';
+
+    if (preset === 'early30') {
+      targetEndTime = '17h40';
+      defaultReason = 'Về sớm 30 phút';
+    } else if (preset === 'late60') {
+      targetEndTime = '19h10';
+      defaultReason = 'Làm thêm 1 giờ';
+    } else if (preset === 'late120') {
+      targetEndTime = '20h10';
+      defaultReason = 'Làm thêm 2 giờ';
+    }
+
+    const computedHours = calculateElapsedHours(target.startTime || '16h10', targetEndTime);
+
+    setReport((prev) => ({
+      ...prev,
+      members: prev.members.map((m) =>
+        m.memberId === memberId
+          ? {
+              ...m,
+              actualEndTime: targetEndTime,
+              actualHours: computedHours,
+              actualVarianceReason: m.actualVarianceReason || defaultReason,
+              actualUpdatedAt: new Date().toISOString(),
+              actualUpdatedBy: currentUser?.name || 'Thành viên',
+            }
+          : m
+      ),
+    }));
+  };
+
+  // Save single member's actual overtime (Used by Member or Admin)
+  const handleSaveMemberActualOvertime = (memberId: string) => {
+    const target = report.members.find((m) => m.memberId === memberId);
+    if (!target) return;
+
+    // Normalize end time
+    const normalizedActualEndTime = target.actualEndTime
+      ? normalizeTimeString(target.actualEndTime)
+      : '';
+    const finalActualHours = normalizedActualEndTime
+      ? calculateElapsedHours(target.startTime || '16h10', normalizedActualEndTime)
+      : target.actualHours;
+
+    const updatedReport: DailyOvertimeReport = {
+      ...report,
+      meta: computeDayReportMeta(report.date),
+      members: report.members.map((m) =>
+        m.memberId === memberId
+          ? {
+              ...m,
+              actualEndTime: normalizedActualEndTime,
+              actualHours: finalActualHours,
+              actualUpdatedAt: new Date().toISOString(),
+              actualUpdatedBy: currentUser?.name || 'Thành viên',
+            }
+          : m
+      ),
+      updatedAt: new Date().toISOString(),
+      updatedBy: currentUser?.name || 'Thành viên',
+    };
+
+    onSaveReport(updatedReport);
+
+    // Audit log
+    const variance =
+      finalActualHours !== undefined && target.hours > 0
+        ? finalActualHours - target.hours
+        : 0;
+    const varianceLabel =
+      variance !== 0
+        ? ` (Chênh lệch: ${variance > 0 ? '+' : ''}${variance.toFixed(1)}h)`
+        : ' (Đúng giờ)';
+    const reasonPart = target.actualVarianceReason
+      ? ` - Lý do: ${target.actualVarianceReason}`
+      : '';
+
+    onAuditLog?.(
+      'update',
+      'overtime',
+      `${report.date}-${memberId}`,
+      `Giờ thực tế ngày ${report.date} (${target.memberName})`,
+      `${currentUser?.name || 'Thành viên'} cập nhật giờ tăng ca thực tế ngày ${meta.solarDateVi} cho ${target.memberName}: Đăng ký ${target.hours}h -> Thực tế ${finalActualHours !== undefined ? finalActualHours + 'h' : 'Chưa nhập'}${varianceLabel}${reasonPart}`
+    );
+
+    setToastMessage({
+      text: `Đã lưu giờ thực tế của ${target.memberName} (${finalActualHours ?? target.hours}h) thành công!`,
+      isError: false,
+    });
+    setTimeout(() => setToastMessage(null), 4000);
+  };
+
   const handleUpdateField = (
     memberId: string,
     field: 'planCompletion' | 'notes',
@@ -209,8 +413,9 @@ export function DailyOvertimeSheetView({
     }));
   };
 
-  // Quick insert machine or task name into reason
+  // Quick insert machine or task name into reason (Admin only)
   const handleAppendReason = (text: string) => {
+    if (!isAdmin) return;
     setReport((prev) => {
       const current = prev.reason.trim();
       if (!current) {
@@ -220,7 +425,7 @@ export function DailyOvertimeSheetView({
     });
   };
 
-  // Save report
+  // Save report (Admin or overall)
   const handleSave = () => {
     const toSave: DailyOvertimeReport = {
       ...report,
@@ -229,6 +434,15 @@ export function DailyOvertimeSheetView({
       updatedBy: currentUser?.name || 'Người dùng',
     };
     onSaveReport(toSave);
+
+    onAuditLog?.(
+      'update',
+      'overtime',
+      report.date,
+      `Báo cáo tăng ca ngày ${report.date}`,
+      `${currentUser?.name || 'Admin'} lưu toàn bộ báo cáo tăng ca ngày ${meta.solarDateVi} (${toSave.members.filter((m) => m.isAttending).length} thành viên)`
+    );
+
     setToastMessage({
       text: `Đã lưu báo cáo tăng ca ngày ${meta.solarDateVi} thành công!`,
       isError: false,
@@ -246,7 +460,7 @@ export function DailyOvertimeSheetView({
         isError: false,
       });
       setTimeout(() => setToastMessage(null), 4000);
-    } catch (err) {
+    } catch {
       setToastMessage({
         text: 'Có lỗi khi tạo file Excel. Vui lòng thử lại.',
         isError: true,
@@ -311,10 +525,18 @@ export function DailyOvertimeSheetView({
   // Active members for calculation
   const attendingMembers = report.members.filter((m) => m.isAttending && !m.isLeave);
   const leaveMembers = report.members.filter((m) => m.isLeave);
-  const totalOvertimeHours = attendingMembers.reduce(
+
+  const totalRegisteredOvertimeHours = attendingMembers.reduce(
     (sum, m) => sum + (m.isFullTime ? 0 : m.hours),
     0
   );
+
+  const totalActualOvertimeHours = attendingMembers.reduce(
+    (sum, m) => sum + (m.isFullTime ? 0 : getEffectiveMemberHours(m)),
+    0
+  );
+
+  const totalVarianceHours = totalActualOvertimeHours - totalRegisteredOvertimeHours;
 
   return (
     <div className="space-y-6">
@@ -343,6 +565,39 @@ export function DailyOvertimeSheetView({
           >
             Đóng
           </button>
+        </div>
+      )}
+
+      {/* RBAC Notice Banner */}
+      {isAdmin ? (
+        <div className="p-3.5 bg-emerald-50/90 border border-emerald-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-emerald-900 shadow-2xs">
+          <div className="flex items-center gap-2.5">
+            <span className="px-2 py-0.5 rounded font-bold bg-emerald-200 text-emerald-900 text-[11px] shrink-0 inline-flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Admin: {currentUser?.name || 'Bùi Văn Thoại'}
+            </span>
+            <span>
+              <strong>Toàn quyền quản trị (Full Access):</strong> Bạn có quyền duyệt danh sách tăng ca/nghỉ, điều chỉnh giờ đăng ký, lý do chung, và chỉnh sửa <strong>Thời gian tăng ca thực tế</strong> cho toàn bộ nhân sự.
+            </span>
+          </div>
+          <span className="text-[11px] text-emerald-700 font-semibold whitespace-nowrap self-start sm:self-auto">
+            Quyền Quản trị viên
+          </span>
+        </div>
+      ) : (
+        <div className="p-3.5 bg-blue-50/90 border border-blue-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-blue-900 shadow-2xs">
+          <div className="flex items-center gap-2.5">
+            <span className="px-2 py-0.5 rounded font-bold bg-blue-200 text-blue-900 text-[11px] shrink-0 inline-flex items-center gap-1">
+              <Lock className="w-3.5 h-3.5" />
+              Thành viên: {currentUser?.name || 'Kỹ sư'}
+            </span>
+            <span>
+              Bạn chỉ có quyền cập nhật <strong>Thời gian tăng ca thực tế</strong> trên <strong>dòng tên của chính mình</strong> (hàng viền xanh nổi bật). Kế hoạch đăng ký và danh sách do Admin quản lý.
+            </span>
+          </div>
+          <span className="text-[11px] text-blue-700 font-semibold whitespace-nowrap self-start sm:self-auto">
+            Quyền Thành viên
+          </span>
         </div>
       )}
 
@@ -383,7 +638,7 @@ export function DailyOvertimeSheetView({
             Hôm nay
           </button>
 
-          {/* Quick Date Chips matching template */}
+          {/* Quick Date Chips */}
           <div className="hidden sm:flex items-center gap-2 text-xs font-medium">
             <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold border border-slate-200">
               {meta.weekdayVi}
@@ -402,15 +657,18 @@ export function DailyOvertimeSheetView({
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Save Button */}
-          <button
-            type="button"
-            onClick={handleSave}
-            className="px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-xl shadow-xs transition-colors inline-flex items-center gap-2 cursor-pointer"
-          >
-            <Save className="w-4 h-4" />
-            <span>Lưu báo cáo ngày</span>
-          </button>
+          {/* Save Button (Admin can save full day report) */}
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={handleSave}
+              className="px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-xl shadow-xs transition-colors inline-flex items-center gap-2 cursor-pointer"
+              title="Lưu toàn bộ báo cáo tăng ca ngày"
+            >
+              <Save className="w-4 h-4" />
+              <span>Lưu báo cáo ngày</span>
+            </button>
+          )}
 
           {/* Export Excel Button */}
           <button
@@ -463,7 +721,7 @@ export function DailyOvertimeSheetView({
       </div>
 
       {/* Overview Stat Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 sm:gap-4">
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
           <div className="text-xs text-slate-500 font-medium">Người tăng ca</div>
           <div className="text-2xl font-black text-blue-700 mt-1">
@@ -472,17 +730,35 @@ export function DailyOvertimeSheetView({
         </div>
 
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
-          <div className="text-xs text-slate-500 font-medium">Tổng giờ phát sinh</div>
+          <div className="text-xs text-slate-500 font-medium flex items-center justify-between">
+            <span>Giờ thực tế (Ưu tiên)</span>
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+          </div>
           <div className="text-2xl font-black text-emerald-700 mt-1">
-            {totalOvertimeHours} <span className="text-xs font-normal text-slate-400">giờ</span>
+            {totalActualOvertimeHours} <span className="text-xs font-normal text-slate-400">giờ</span>
           </div>
         </div>
 
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
-          <div className="text-xs text-slate-500 font-medium">Trạng thái Full time</div>
-          <div className="text-2xl font-black text-indigo-700 mt-1">
-            {report.members.filter((m) => m.isFullTime && !m.isLeave).length}{' '}
-            <span className="text-xs font-normal text-slate-400">Full time</span>
+          <div className="text-xs text-slate-500 font-medium">Giờ đăng ký ban đầu</div>
+          <div className="text-2xl font-black text-slate-700 mt-1">
+            {totalRegisteredOvertimeHours} <span className="text-xs font-normal text-slate-400">giờ</span>
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+          <div className="text-xs text-slate-500 font-medium">Chênh lệch giờ công</div>
+          <div
+            className={`text-2xl font-black mt-1 ${
+              totalVarianceHours > 0
+                ? 'text-blue-700'
+                : totalVarianceHours < 0
+                ? 'text-amber-700'
+                : 'text-slate-700'
+            }`}
+          >
+            {totalVarianceHours > 0 ? `+${totalVarianceHours.toFixed(1)}` : totalVarianceHours.toFixed(1)}{' '}
+            <span className="text-xs font-normal text-slate-400">giờ</span>
           </div>
         </div>
 
@@ -501,27 +777,34 @@ export function DailyOvertimeSheetView({
           <div>
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Clock className="w-5 h-5 text-blue-600" />
-              <span>Chấm công & Điểm danh Tăng ca ngày {meta.solarDateVi}</span>
+              <span>Chấm công &amp; Điểm danh Tăng ca ngày {meta.solarDateVi}</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tích chọn thành viên tăng ca, điều chỉnh giờ bắt đầu / kết thúc hoặc đánh dấu nghỉ
+              Admin quản lý kế hoạch đăng ký ban đầu; Thành viên tự cập nhật giờ kết thúc thực tế và lý do chênh lệch
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowDirectTemplate(!showDirectTemplate)}
-            className="text-xs font-semibold text-blue-600 hover:text-blue-800 underline cursor-pointer self-start sm:self-auto"
-          >
-            {showDirectTemplate ? 'Ẩn biểu mẫu xuất' : 'Hiện biểu mẫu xuất chuẩn'}
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setShowDirectTemplate(!showDirectTemplate)}
+              className="text-xs font-semibold text-blue-600 hover:text-blue-800 underline cursor-pointer self-start sm:self-auto"
+            >
+              {showDirectTemplate ? 'Ẩn biểu mẫu xuất' : 'Hiện biểu mẫu xuất chuẩn'}
+            </button>
+          </div>
         </div>
 
-        {/* Reason for overtime input */}
+        {/* Reason for overtime input (Admin editable; Member read-only) */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5 uppercase tracking-wide">
               <span>Lý do phát sinh giờ công (Chung cả nhóm):</span>
+              {!isAdmin && (
+                <span className="text-[11px] text-amber-700 font-normal lowercase bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                  (Chỉ xem - Admin quản lý)
+                </span>
+              )}
             </label>
             <span className="text-[11px] text-slate-400">
               Gộp chung cột Lý do trong biểu mẫu xuất
@@ -532,136 +815,201 @@ export function DailyOvertimeSheetView({
             rows={3}
             value={report.reason}
             onChange={(e) => setReport({ ...report, reason: e.target.value })}
+            readOnly={!isAdmin}
             placeholder="Ví dụ: 1. Lắp ráp máy tự động SQ2118&#10;   - Máy hàn tự động.&#10;   - Máy kiểm tra.&#10;   Máy nhỏ keo Epoxy."
-            className="w-full p-3 text-sm bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white font-mono leading-relaxed"
+            className={`w-full p-3 text-sm rounded-xl font-mono leading-relaxed transition-colors ${
+              isAdmin
+                ? 'bg-slate-50 border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white'
+                : 'bg-slate-100/70 border border-slate-200 text-slate-700 cursor-not-allowed'
+            }`}
           />
 
-          {/* Quick Suggestions from Projects / Tasks */}
-          <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-            <span className="text-slate-500 font-medium flex items-center gap-1">
-              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-              Gợi ý nhanh từ Máy &amp; Task:
-            </span>
-            {machines.slice(0, 4).map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => handleAppendReason(m.name)}
-                className="px-2 py-1 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-700 rounded-lg border border-slate-200 transition-colors text-xs cursor-pointer"
-                title={`Thêm ${m.name}`}
-              >
-                + {m.name}
-              </button>
-            ))}
-            {tasks.slice(0, 2).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => handleAppendReason(t.mainContent)}
-                className="px-2 py-1 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-700 rounded-lg border border-slate-200 transition-colors text-xs cursor-pointer truncate max-w-[200px]"
-                title={`Thêm ${t.mainContent}`}
-              >
-                + {t.mainContent}
-              </button>
-            ))}
-          </div>
+          {/* Quick Suggestions from Projects / Tasks (Admin only) */}
+          {isAdmin && (
+            <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+              <span className="text-slate-500 font-medium flex items-center gap-1">
+                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                Gợi ý nhanh từ Máy &amp; Task:
+              </span>
+              {machines.slice(0, 4).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => handleAppendReason(m.name)}
+                  className="px-2 py-1 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-700 rounded-lg border border-slate-200 transition-colors text-xs cursor-pointer"
+                  title={`Thêm ${m.name}`}
+                >
+                  + {m.name}
+                </button>
+              ))}
+              {tasks.slice(0, 2).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => handleAppendReason(t.mainContent)}
+                  className="px-2 py-1 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-700 rounded-lg border border-slate-200 transition-colors text-xs cursor-pointer truncate max-w-[200px]"
+                  title={`Thêm ${t.mainContent}`}
+                >
+                  + {t.mainContent}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Member Table */}
+        {/* Member Table with Registered vs Actual Overtime */}
         <div className="border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
-                  <th className="py-3 px-3 w-12 text-center">Tăng ca</th>
-                  <th className="py-3 px-3 w-12 text-center">STT</th>
-                  <th className="py-3 px-4 min-w-[180px]">Danh sách phát sinh giờ công</th>
-                  <th className="py-3 px-3 text-center w-20">Trạng thái</th>
-                  <th className="py-3 px-3 w-28 text-center">Phát sinh từ</th>
-                  <th className="py-3 px-3 w-28 text-center">Kết thúc</th>
-                  <th className="py-3 px-3 w-28 text-center">Tổng giờ</th>
-                  <th className="py-3 px-4 min-w-[150px]">Kế hoạch hoàn thành</th>
-                  <th className="py-3 px-4 min-w-[150px]">Ghi chú</th>
+                {/* Two-level header row 1 */}
+                <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200 text-[11px]">
+                  <th colSpan={4} className="py-2 px-3 text-center border-r border-slate-200 bg-slate-100 uppercase tracking-wider">
+                    Nhân sự
+                  </th>
+                  <th colSpan={3} className="py-2 px-3 text-center border-r border-slate-200 bg-blue-50/70 text-blue-900 uppercase tracking-wider">
+                    Đăng ký ban đầu (Admin duyệt)
+                  </th>
+                  <th colSpan={4} className="py-2 px-3 text-center border-r border-slate-200 bg-emerald-50 text-emerald-900 uppercase tracking-wider">
+                    Thời gian thực tế (Thành viên cập nhật)
+                  </th>
+                  <th colSpan={2} className="py-2 px-3 text-center border-r border-slate-200 bg-slate-100 uppercase tracking-wider">
+                    Kế hoạch &amp; Ghi chú
+                  </th>
+                  <th className="py-2 px-3 text-center bg-slate-100 uppercase tracking-wider">
+                    Thao tác
+                  </th>
+                </tr>
+
+                {/* Two-level header row 2 */}
+                <tr className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-xs">
+                  <th className="py-2.5 px-2 w-10 text-center">Tăng ca</th>
+                  <th className="py-2.5 px-2 w-10 text-center">STT</th>
+                  <th className="py-2.5 px-3 min-w-[160px]">Danh sách nhân sự</th>
+                  <th className="py-2.5 px-2 text-center w-16 border-r border-slate-200">Trạng thái</th>
+
+                  {/* Registered */}
+                  <th className="py-2.5 px-2 w-20 text-center bg-blue-50/30">Từ</th>
+                  <th className="py-2.5 px-2 w-20 text-center bg-blue-50/30">Đến (ĐK)</th>
+                  <th className="py-2.5 px-2 w-20 text-center border-r border-slate-200 bg-blue-50/30">Giờ ĐK</th>
+
+                  {/* Actual */}
+                  <th className="py-2.5 px-2 w-24 text-center bg-emerald-50/40">Về thực tế</th>
+                  <th className="py-2.5 px-2 w-24 text-center bg-emerald-50/40">Giờ thực tế</th>
+                  <th className="py-2.5 px-2 w-20 text-center bg-emerald-50/40">Chênh lệch</th>
+                  <th className="py-2.5 px-3 min-w-[170px] border-r border-slate-200 bg-emerald-50/40">Lý do chênh lệch</th>
+
+                  {/* Plan & notes */}
+                  <th className="py-2.5 px-3 min-w-[140px]">Kế hoạch hoàn thành</th>
+                  <th className="py-2.5 px-3 min-w-[140px] border-r border-slate-200">Ghi chú</th>
+                  <th className="py-2.5 px-2 text-center w-20">Lưu</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {report.members.map((member, idx) => {
                   const isThoai = isBuiVanThoai(member.memberName);
+                  const isSelf = Boolean(
+                    currentUser &&
+                      (currentUser.id === member.memberId ||
+                        currentUser.name.trim().toLowerCase() === member.memberName.trim().toLowerCase())
+                  );
+
+                  // Permission flags
+                  const canEditRegistered = isAdmin;
+                  const canEditActual = (isAdmin || isSelf) && member.isAttending && !member.isLeave && !isThoai;
+
+                  // Actual calculations
+                  const effectiveHours = getEffectiveMemberHours(member);
+                  const hasActualInput = Boolean(member.actualEndTime && member.actualEndTime.trim().length > 0);
+                  const variance = hasActualInput && member.hours > 0 ? (member.actualHours ?? member.hours) - member.hours : 0;
+                  const rawActualHours = member.actualEndTime ? calculateRawElapsedHours(member.startTime || '16h10', member.actualEndTime) : 0;
 
                   return (
                     <tr
                       key={member.memberId}
-                      className={`hover:bg-slate-50/80 transition-colors ${
-                        member.isLeave
+                      className={`transition-colors ${
+                        isSelf
+                          ? 'bg-blue-50/60 ring-2 ring-inset ring-blue-500 font-medium'
+                          : member.isLeave
                           ? 'bg-red-50/30'
                           : member.isAttending
-                          ? 'bg-blue-50/20'
-                          : 'opacity-70'
+                          ? 'bg-white hover:bg-slate-50/80'
+                          : 'opacity-70 bg-slate-50/40'
                       }`}
                     >
-                      {/* Checkbox */}
-                      <td className="py-3 px-3 text-center">
+                      {/* Checkbox (Admin only) */}
+                      <td className="py-2.5 px-2 text-center">
                         <input
                           type="checkbox"
                           checked={member.isAttending}
                           onChange={() => handleToggleAttendance(member.memberId)}
-                          disabled={member.isLeave}
+                          disabled={!isAdmin || member.isLeave}
                           className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer disabled:opacity-40"
+                          title={isAdmin ? 'Tích chọn tham gia tăng ca' : 'Chỉ Admin mới có quyền đổi người tham gia'}
                         />
                       </td>
 
                       {/* STT */}
-                      <td className="py-3 px-3 text-center font-bold font-mono text-slate-600">
+                      <td className="py-2.5 px-2 text-center font-bold font-mono text-slate-600">
                         {idx + 1}
                       </td>
 
                       {/* Member Name */}
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-2">
+                      <td className="py-2.5 px-3">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span
-                            className={`font-semibold text-slate-900 ${
-                              isThoai ? 'font-bold text-blue-900' : ''
+                            className={`font-semibold ${
+                              isSelf ? 'text-blue-900 font-extrabold' : isThoai ? 'text-blue-900 font-bold' : 'text-slate-900'
                             }`}
                           >
                             {member.memberName}
                           </span>
+                          {isSelf && (
+                            <span className="px-1.5 py-0.2 text-[10px] font-bold bg-blue-600 text-white rounded">
+                              Bạn
+                            </span>
+                          )}
                           {isThoai && (
-                            <span className="px-1.5 py-0.5 text-[10px] font-bold bg-blue-100 text-blue-800 rounded border border-blue-200">
+                            <span className="px-1.5 py-0.2 text-[10px] font-bold bg-blue-100 text-blue-800 rounded border border-blue-200">
                               Quản lý
                             </span>
                           )}
                         </div>
                       </td>
 
-                      {/* Leave / Nghỉ Toggle */}
-                      <td className="py-3 px-3 text-center">
+                      {/* Leave / Nghỉ Toggle (Admin only) */}
+                      <td className="py-2.5 px-2 text-center border-r border-slate-200">
                         <button
                           type="button"
                           onClick={() => handleToggleLeave(member.memberId)}
-                          className={`px-2 py-1 rounded text-[11px] font-semibold cursor-pointer transition-colors ${
+                          disabled={!isAdmin}
+                          className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors ${
                             member.isLeave
                               ? 'bg-red-600 text-white shadow-2xs'
                               : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                          }`}
-                          title={member.isLeave ? 'Đang báo nghỉ (Bấm để hủy)' : 'Bấm để đánh dấu nghỉ'}
+                          } ${!isAdmin ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'}`}
+                          title={isAdmin ? (member.isLeave ? 'Đang báo nghỉ (Bấm để hủy)' : 'Bấm để đánh dấu nghỉ') : 'Chỉ Admin mới có quyền đổi trạng thái nghỉ'}
                         >
                           {member.isLeave ? 'Nghỉ' : 'Đi làm'}
                         </button>
                       </td>
 
+                      {/* REGISTERED SECTION */}
                       {/* Start Time */}
-                      <td className="py-3 px-3 text-center">
+                      <td className="py-2.5 px-2 text-center bg-blue-50/20">
                         {member.isLeave ? (
                           <span className="text-slate-400">—</span>
+                        ) : !canEditRegistered ? (
+                          <span className="font-mono text-xs text-slate-700">{member.startTime || '16h10'}</span>
                         ) : (
                           <input
                             type="text"
                             value={member.startTime}
                             onChange={(e) =>
-                              handleUpdateTime(member.memberId, 'startTime', e.target.value)
+                              handleUpdateRegisteredTime(member.memberId, 'startTime', e.target.value)
                             }
                             onBlur={(e) =>
-                              handleUpdateTime(
+                              handleUpdateRegisteredTime(
                                 member.memberId,
                                 'startTime',
                                 normalizeTimeString(e.target.value)
@@ -669,28 +1017,30 @@ export function DailyOvertimeSheetView({
                             }
                             disabled={!member.isAttending}
                             placeholder="16h10"
-                            className="w-20 text-center py-1 px-1.5 border border-slate-300 rounded font-mono text-xs focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100 disabled:opacity-50"
+                            className="w-18 text-center py-1 px-1 border border-slate-300 rounded font-mono text-xs focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100 disabled:opacity-50"
                           />
                         )}
                       </td>
 
-                      {/* End Time */}
-                      <td className="py-3 px-3 text-center">
+                      {/* Registered End Time */}
+                      <td className="py-2.5 px-2 text-center bg-blue-50/20">
                         {member.isLeave ? (
                           <span className="text-slate-400">—</span>
-                        ) : member.isFullTime ? (
-                          <span className="px-2 py-1 font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded text-xs">
+                        ) : isThoai ? (
+                          <span className="px-2 py-0.5 font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded text-xs">
                             Full time
                           </span>
+                        ) : !canEditRegistered ? (
+                          <span className="font-mono text-xs text-slate-700">{member.endTime || '18h10'}</span>
                         ) : (
                           <input
                             type="text"
                             value={member.endTime}
                             onChange={(e) =>
-                              handleUpdateTime(member.memberId, 'endTime', e.target.value)
+                              handleUpdateRegisteredTime(member.memberId, 'endTime', e.target.value)
                             }
                             onBlur={(e) =>
-                              handleUpdateTime(
+                              handleUpdateRegisteredTime(
                                 member.memberId,
                                 'endTime',
                                 normalizeTimeString(e.target.value)
@@ -698,26 +1048,103 @@ export function DailyOvertimeSheetView({
                             }
                             disabled={!member.isAttending}
                             placeholder="18h10"
-                            className="w-20 text-center py-1 px-1.5 border border-slate-300 rounded font-mono text-xs focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100 disabled:opacity-50"
+                            className="w-18 text-center py-1 px-1 border border-slate-300 rounded font-mono text-xs focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100 disabled:opacity-50"
                           />
                         )}
                       </td>
 
-                      {/* Total Hours */}
-                      <td className="py-3 px-3 text-center font-bold">
+                      {/* Registered Hours */}
+                      <td className="py-2.5 px-2 text-center font-bold border-r border-slate-200 bg-blue-50/20">
                         {member.isLeave ? (
                           <span className="text-red-600 font-semibold text-xs">Nghỉ</span>
-                        ) : member.isFullTime ? (
+                        ) : isThoai ? (
+                          <span className="text-indigo-700 font-bold text-xs">Full time</span>
+                        ) : member.isAttending ? (
+                          <span className="font-mono text-xs text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+                            {formatElapsedHours(member.hours)}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      {/* ACTUAL OVERTIME SECTION */}
+                      {/* Actual End Time */}
+                      <td className="py-2.5 px-2 text-center bg-emerald-50/30">
+                        {member.isLeave ? (
+                          <span className="text-slate-400">—</span>
+                        ) : isThoai ? (
+                          <span className="text-slate-500 font-medium text-xs">Full time</span>
+                        ) : !canEditActual ? (
+                          <div className="flex items-center justify-center gap-1">
+                            <span className="font-mono text-xs font-semibold text-slate-800">
+                              {member.actualEndTime || member.endTime || '—'}
+                            </span>
+                            {!isAdmin && !isSelf && (
+                              <span title="Chỉ chủ tài khoản hoặc Admin mới có quyền sửa" className="inline-flex items-center">
+                                <Lock className="w-3 h-3 text-slate-400 shrink-0" />
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex flex-col items-center gap-1">
+                            <input
+                              type="text"
+                              value={member.actualEndTime ?? ''}
+                              onChange={(e) => handleUpdateActualEndTime(member.memberId, e.target.value)}
+                              onBlur={(e) =>
+                                handleUpdateActualEndTime(member.memberId, normalizeTimeString(e.target.value))
+                              }
+                              placeholder={member.endTime || '18h10'}
+                              className="w-20 text-center py-1 px-1 border border-emerald-300 bg-white rounded font-mono text-xs focus:ring-2 focus:ring-emerald-500 font-bold text-slate-900 shadow-2xs"
+                              title="Nhập giờ kết thúc thực tế"
+                            />
+                            {/* Preset Buttons for easy mobile/desktop entry */}
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleApplyActualPreset(member.memberId, 'ontime')}
+                                className="px-1 py-0.2 text-[9px] bg-slate-100 hover:bg-emerald-100 text-slate-700 rounded transition-colors cursor-pointer"
+                                title="Đúng giờ (18h10)"
+                              >
+                                Đúng giờ
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleApplyActualPreset(member.memberId, 'early30')}
+                                className="px-1 py-0.2 text-[9px] bg-amber-50 hover:bg-amber-100 text-amber-800 rounded transition-colors cursor-pointer"
+                                title="Về sớm 30 phút (17h40)"
+                              >
+                                -30p
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleApplyActualPreset(member.memberId, 'late60')}
+                                className="px-1 py-0.2 text-[9px] bg-blue-50 hover:bg-blue-100 text-blue-800 rounded transition-colors cursor-pointer"
+                                title="Làm thêm 1 giờ (19h10)"
+                              >
+                                +1h
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Actual Hours */}
+                      <td className="py-2.5 px-2 text-center bg-emerald-50/30">
+                        {member.isLeave ? (
+                          <span className="text-red-600 font-semibold text-xs">Nghỉ</span>
+                        ) : isThoai ? (
                           <span className="text-indigo-700 font-bold text-xs">Full time</span>
                         ) : member.isAttending ? (
                           <div className="flex flex-col items-center justify-center">
-                            <span className="font-mono text-xs text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                              {formatElapsedHours(member.hours)}
+                            <span className="font-mono text-xs font-bold text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded border border-emerald-300 shadow-2xs">
+                              {formatElapsedHours(effectiveHours)}
                             </span>
-                            {calculateRawElapsedHours(member.startTime || '16h10', member.endTime || '18h10') >= 3.5 && (
+                            {rawActualHours >= 3.5 && (
                               <span
-                                title={`Thời gian thô: ${calculateRawElapsedHours(member.startTime, member.endTime)}h, tự động trừ 0.5h ăn tối`}
-                                className="text-[10px] text-amber-700 font-medium mt-0.5 whitespace-nowrap"
+                                title={`Thời gian thô: ${rawActualHours}h, tự động trừ 0.5h ăn tối`}
+                                className="text-[9px] text-amber-700 font-medium mt-0.5 whitespace-nowrap"
                               >
                                 (-0.5h ăn tối)
                               </span>
@@ -728,31 +1155,89 @@ export function DailyOvertimeSheetView({
                         )}
                       </td>
 
+                      {/* Variance (+/-) */}
+                      <td className="py-2.5 px-2 text-center bg-emerald-50/30 font-mono">
+                        {member.isLeave || isThoai || !member.isAttending ? (
+                          <span className="text-slate-400">—</span>
+                        ) : hasActualInput ? (
+                          variance === 0 ? (
+                            <span className="text-slate-600 font-semibold text-xs">0h</span>
+                          ) : variance > 0 ? (
+                            <span className="text-blue-700 font-bold text-xs bg-blue-100/70 px-1.5 py-0.5 rounded border border-blue-200 whitespace-nowrap">
+                              +{variance.toFixed(1)}h
+                            </span>
+                          ) : (
+                            <span className="text-amber-800 font-bold text-xs bg-amber-100/80 px-1.5 py-0.5 rounded border border-amber-200 whitespace-nowrap">
+                              {variance.toFixed(1)}h
+                            </span>
+                          )
+                        ) : (
+                          <span className="text-slate-400 text-xs">—</span>
+                        )}
+                      </td>
+
+                      {/* Variance Reason */}
+                      <td className="py-2.5 px-3 border-r border-slate-200 bg-emerald-50/30">
+                        {member.isLeave || isThoai ? (
+                          <span className="text-slate-400">—</span>
+                        ) : !canEditActual ? (
+                          <span className="text-slate-700 text-xs">
+                            {member.actualVarianceReason || '—'}
+                          </span>
+                        ) : (
+                          <input
+                            type="text"
+                            value={member.actualVarianceReason ?? ''}
+                            onChange={(e) => handleUpdateActualVarianceReason(member.memberId, e.target.value)}
+                            placeholder="VD: Về sớm việc gia đình / hỗ trợ FAT..."
+                            className="w-full py-1 px-2 border border-emerald-300 bg-white rounded text-xs focus:ring-1 focus:ring-emerald-600 shadow-2xs"
+                          />
+                        )}
+                      </td>
+
                       {/* Plan Completion */}
-                      <td className="py-3 px-4">
+                      <td className="py-2.5 px-3">
                         <input
                           type="text"
                           value={member.planCompletion}
                           onChange={(e) =>
                             handleUpdateField(member.memberId, 'planCompletion', e.target.value)
                           }
-                          disabled={!member.isAttending && !member.isLeave}
+                          disabled={(!isAdmin && !isSelf) || (!member.isAttending && !member.isLeave)}
                           placeholder="Kế hoạch hoàn thành..."
                           className="w-full py-1 px-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100 disabled:opacity-50"
                         />
                       </td>
 
                       {/* Notes */}
-                      <td className="py-3 px-4">
+                      <td className="py-2.5 px-3 border-r border-slate-200">
                         <input
                           type="text"
                           value={member.notes}
                           onChange={(e) =>
                             handleUpdateField(member.memberId, 'notes', e.target.value)
                           }
+                          disabled={!isAdmin && !isSelf}
                           placeholder="Ghi chú thêm..."
-                          className="w-full py-1 px-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-600"
+                          className="w-full py-1 px-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100 disabled:opacity-50"
                         />
+                      </td>
+
+                      {/* Action (Save actual for member or admin) */}
+                      <td className="py-2.5 px-2 text-center">
+                        {canEditActual ? (
+                          <button
+                            type="button"
+                            onClick={() => handleSaveMemberActualOvertime(member.memberId)}
+                            className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-2xs transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            title="Lưu giờ thực tế và ghi vào Audit Log"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Lưu</span>
+                          </button>
+                        ) : (
+                          <span className="text-slate-300 text-xs">—</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -779,13 +1264,37 @@ export function DailyOvertimeSheetView({
       {/* Visual Template Render (Matches attachment strictly for viewing and high-res export) */}
       {showDirectTemplate && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <FileText className="w-4 h-4 text-blue-600" />
               <span>Biểu mẫu Báo cáo Tăng ca chuẩn (Xem trước &amp; Kết xuất trực tiếp)</span>
             </h3>
-            <div className="text-xs text-slate-500">
-              * Khung hình chuẩn để xuất Excel và copy ảnh gửi nhóm Zalo
+
+            {/* Template Display Mode Switch */}
+            <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
+              <span className="text-slate-500 font-medium pl-1">Hiển thị theo:</span>
+              <button
+                type="button"
+                onClick={() => setTemplateDisplayMode('actual')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                  templateDisplayMode === 'actual'
+                    ? 'bg-white text-emerald-800 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Giờ thực tế (Ưu tiên)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTemplateDisplayMode('registered')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                  templateDisplayMode === 'registered'
+                    ? 'bg-white text-blue-700 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Giờ đăng ký ban đầu
+              </button>
             </div>
           </div>
 
@@ -850,7 +1359,7 @@ export function DailyOvertimeSheetView({
                     >
                       &nbsp;
                     </td>
-                    {/* Tết Đinh Mùi (Merged row 1-2, cols 7-8) */}
+                    {/* Tết (Merged row 1-2, cols 7-8) */}
                     <td
                       rowSpan={2}
                       colSpan={2}
@@ -965,72 +1474,93 @@ export function DailyOvertimeSheetView({
                         ? activeRows
                         : report.members.slice(0, 1);
 
-                    return rowsToRender.map((m, idx) => (
-                      <tr key={m.memberId} className="text-center align-middle">
-                        {/* STT */}
-                        <td className="border border-black px-2 py-3 font-semibold">
-                          {idx + 1}
-                        </td>
+                    return rowsToRender.map((m, idx) => {
+                      const displayEndTime =
+                        templateDisplayMode === 'actual' && m.actualEndTime
+                          ? m.actualEndTime
+                          : m.endTime || '18h10';
 
-                        {/* Name */}
-                        <td className="border border-black px-3 py-3 font-semibold text-center">
-                          {m.memberName}
-                        </td>
+                      const displayHours =
+                        templateDisplayMode === 'actual'
+                          ? getEffectiveMemberHours(m)
+                          : m.hours;
 
-                        {/* Reason (Merged across all active rows) */}
-                        {idx === 0 && (
-                          <td
-                            rowSpan={rowsToRender.length}
-                            className="border border-black px-4 py-3 text-left whitespace-pre-line leading-relaxed font-normal align-middle"
-                          >
-                            {report.reason || DEFAULT_OVERTIME_REASON}
+                      const displayNotes = [
+                        m.notes,
+                        templateDisplayMode === 'actual' && m.actualVarianceReason
+                          ? `TT: ${m.actualVarianceReason}`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' | ');
+
+                      return (
+                        <tr key={m.memberId} className="text-center align-middle">
+                          {/* STT */}
+                          <td className="border border-black px-2 py-3 font-semibold">
+                            {idx + 1}
                           </td>
-                        )}
 
-                        {/* Start time */}
-                        <td className="border border-black px-2 py-3 font-normal">
-                          {m.isLeave ? '—' : m.startTime || '16h10'}
-                        </td>
-
-                        {/* End time & Total hours */}
-                        {m.isLeave ? (
-                          <>
-                            <td className="border border-black px-2 py-3 font-bold text-red-600">
-                              Nghỉ
-                            </td>
-                            <td className="border border-black px-2 py-3 text-slate-500 font-normal">
-                              —
-                            </td>
-                          </>
-                        ) : m.isFullTime ? (
-                          <td
-                            colSpan={2}
-                            className="border border-black px-2 py-3 font-normal text-center"
-                          >
-                            Full time
+                          {/* Name */}
+                          <td className="border border-black px-3 py-3 font-semibold text-center">
+                            {m.memberName}
                           </td>
-                        ) : (
-                          <>
-                            <td className="border border-black px-2 py-3 font-normal">
-                              {m.endTime || '18h10'}
-                            </td>
-                            <td className="border border-black px-2 py-3 font-bold">
-                              {m.hours > 0 ? `${m.hours}h` : '—'}
-                            </td>
-                          </>
-                        )}
 
-                        {/* Plan */}
-                        <td className="border border-black px-3 py-3 text-left font-normal">
-                          {m.planCompletion || ''}
-                        </td>
+                          {/* Reason (Merged across all active rows) */}
+                          {idx === 0 && (
+                            <td
+                              rowSpan={rowsToRender.length}
+                              className="border border-black px-4 py-3 text-left whitespace-pre-line leading-relaxed font-normal align-middle"
+                            >
+                              {report.reason || DEFAULT_OVERTIME_REASON}
+                            </td>
+                          )}
 
-                        {/* Notes */}
-                        <td className="border border-black px-3 py-3 text-left font-normal">
-                          {m.notes || (m.isLeave ? 'Nghỉ' : '')}
-                        </td>
-                      </tr>
-                    ));
+                          {/* Start time */}
+                          <td className="border border-black px-2 py-3 font-normal">
+                            {m.isLeave ? '—' : m.startTime || '16h10'}
+                          </td>
+
+                          {/* End time & Total hours */}
+                          {m.isLeave ? (
+                            <>
+                              <td className="border border-black px-2 py-3 font-bold text-red-600">
+                                Nghỉ
+                              </td>
+                              <td className="border border-black px-2 py-3 text-slate-500 font-normal">
+                                —
+                              </td>
+                            </>
+                          ) : m.isFullTime ? (
+                            <td
+                              colSpan={2}
+                              className="border border-black px-2 py-3 font-normal text-center"
+                            >
+                              Full time
+                            </td>
+                          ) : (
+                            <>
+                              <td className="border border-black px-2 py-3 font-normal">
+                                {displayEndTime}
+                              </td>
+                              <td className="border border-black px-2 py-3 font-bold">
+                                {displayHours > 0 ? `${displayHours}h` : '—'}
+                              </td>
+                            </>
+                          )}
+
+                          {/* Plan */}
+                          <td className="border border-black px-3 py-3 text-left font-normal">
+                            {m.planCompletion || ''}
+                          </td>
+
+                          {/* Notes */}
+                          <td className="border border-black px-3 py-3 text-left font-normal">
+                            {displayNotes || (m.isLeave ? 'Nghỉ' : '')}
+                          </td>
+                        </tr>
+                      );
+                    });
                   })()}
                 </tbody>
               </table>

@@ -9,7 +9,7 @@ import {
   getTetCountdown,
   normalizeTimeString,
 } from './lunarDate';
-import { isBuiVanThoai } from '../types/overtimeReport';
+import { getEffectiveMemberHours, isBuiVanThoai } from '../types/overtimeReport';
 
 test('computeDayReportMeta computes exact values matching spreadsheet image for 2026-12-03', () => {
   const meta = computeDayReportMeta('2026-12-03');
@@ -59,4 +59,41 @@ test('isBuiVanThoai matches variations of Bui Van Thoai with diacritics and case
   assert.equal(isBuiVanThoai('Thoại'), true);
   assert.equal(isBuiVanThoai('Nguyễn Văn Bằng'), false);
   assert.equal(isBuiVanThoai('Lê Mạnh Chiến'), false);
+});
+
+test('getEffectiveMemberHours prioritizes actual overtime hours over registered hours', () => {
+  // Case: actualEndTime not set -> uses registered hours
+  const itemWithoutActual = {
+    memberId: 'm-1',
+    memberName: 'Nguyễn Văn Bằng',
+    isAttending: true,
+    isLeave: false,
+    isFullTime: false,
+    startTime: '16h10',
+    endTime: '18h10',
+    hours: 2,
+    planCompletion: '',
+    notes: '',
+  };
+  assert.equal(getEffectiveMemberHours(itemWithoutActual), 2);
+
+  // Case: actualEndTime set to 17h40 -> actualHours 1.5 takes priority
+  const itemWithEarlyActual = {
+    ...itemWithoutActual,
+    actualEndTime: '17h40',
+    actualHours: 1.5,
+  };
+  assert.equal(getEffectiveMemberHours(itemWithEarlyActual), 1.5);
+
+  // Case: actualEndTime set to 19h10 -> actualHours 3 takes priority
+  const itemWithLateActual = {
+    ...itemWithoutActual,
+    actualEndTime: '19h10',
+    actualHours: 3,
+  };
+  assert.equal(getEffectiveMemberHours(itemWithLateActual), 3);
+
+  // Case: Full time or on leave -> 0
+  assert.equal(getEffectiveMemberHours({ ...itemWithoutActual, isFullTime: true }), 0);
+  assert.equal(getEffectiveMemberHours({ ...itemWithoutActual, isLeave: true }), 0);
 });

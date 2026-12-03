@@ -30,6 +30,7 @@ import {
 import {
   DailyOvertimeReport,
   createEmptyDailyReport,
+  getEffectiveMemberHours,
   isBuiVanThoai,
   loadDailyReportsFromStorage,
   saveDailyReportsToStorage,
@@ -123,24 +124,25 @@ export function OvertimeView({
     }
 
     // 2. Sync to overtimeEntries so Supabase & SummaryExportView stay updated
-    // For each attending member with hours > 0, find or update corresponding entry
+    // Prioritize actual overtime hours if updated, otherwise use registered hours
     report.members.forEach((mItem) => {
       if (mItem.isAttending && !mItem.isLeave && !mItem.isFullTime) {
-        const computedHours = (!mItem.isFullTime && mItem.startTime && mItem.endTime)
-          ? calculateElapsedHours(mItem.startTime, mItem.endTime)
-          : mItem.hours;
+        const computedHours = getEffectiveMemberHours(mItem);
 
         if (computedHours > 0) {
           const existingEntry = entries.find(
             (e) => e.date === report.date && e.memberId === mItem.memberId
           );
+          const varianceNote = mItem.actualVarianceReason
+            ? ` (Thực tế: ${mItem.actualVarianceReason})`
+            : '';
           const payload = {
             date: report.date,
             memberId: mItem.memberId,
             hours: computedHours,
             dayType: report.dayType,
             content: report.reason || 'Báo cáo tăng ca ngày',
-            notes: mItem.notes || mItem.planCompletion || '',
+            notes: (mItem.notes || mItem.planCompletion || '') + varianceNote,
           };
 
           if (existingEntry) {
@@ -359,6 +361,7 @@ export function OvertimeView({
           reports={dailyReports}
           onSaveReport={handleSaveDailyReport}
           currentUser={currentUser}
+          onAuditLog={onAuditLog}
         />
       )}
 
