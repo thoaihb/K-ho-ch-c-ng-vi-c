@@ -1351,9 +1351,15 @@ export default function App() {
             <OvertimeView
               entries={overtimeEntries}
               members={members}
+              machines={machines}
+              tasks={tasks}
+              currentUser={currentUser}
               onAddEntry={handleAddOvertime}
               onUpdateEntry={handleUpdateOvertime}
               onDeleteEntry={handleDeleteOvertime}
+              onAuditLog={(action, targetType, targetId, targetName, details) => {
+                logAudit(action, targetType, targetId, targetName, details);
+              }}
             />
           )}
 

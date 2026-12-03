@@ -286,7 +286,7 @@ test('prepareNormalizedSupabaseRows links default tasks to extracted machines by
     incidents: DEFAULT_INCIDENT_ENTRIES,
   });
 
-  assert.equal(prepared.members.length, 6);
+  assert.equal(prepared.members.length, DEFAULT_TEAM_MEMBERS.length);
   assert.equal(prepared.machines.length, 7);
   assert.equal(prepared.machines[6].code, 'MAY-01-2');
   assert.equal(prepared.tasks[0].machine_id, 'mac-seed-1');

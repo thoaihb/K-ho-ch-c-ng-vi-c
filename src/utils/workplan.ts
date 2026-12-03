@@ -23,11 +23,11 @@ export const MEMBERS_STORAGE_KEY = 'automation_team_workplan_members_v1';
 export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
   {
     id: 'mem-1',
-    name: 'Nguyễn Minh Tuấn',
-    role: 'Trưởng nhóm PLC',
+    name: 'Bùi Văn Thoại',
+    role: 'Trưởng nhóm Tự động hoá',
     username: 'admin',
     password: '123',
-    email: 'admin@automation.vn',
+    email: 'thoaihb@gmail.com',
     isAdmin: true,
     isLocked: false,
     avatarColor: '#2563EB',
@@ -35,11 +35,11 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
   },
   {
     id: 'mem-2',
-    name: 'Trần Thị Thu Hà',
-    role: 'Kỹ sư SCADA / HMI',
-    username: 'ha.tran',
+    name: 'Nguyễn Văn Bằng',
+    role: 'Kỹ sư Lắp ráp & Cơ khí',
+    username: 'bang.nguyen',
     password: '123',
-    email: 'ha.tran@automation.vn',
+    email: 'bang.nguyen@automation.vn',
     isAdmin: false,
     isLocked: false,
     avatarColor: '#0D9488',
@@ -47,11 +47,11 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
   },
   {
     id: 'mem-3',
-    name: 'Lê Hoàng Nam',
-    role: 'Kỹ sư Robot & Thị giác máy',
-    username: 'nam.le',
+    name: 'Lê Mạnh Chiến',
+    role: 'Kỹ sư Hàn tự động',
+    username: 'chien.le',
     password: '123',
-    email: 'nam.le@automation.vn',
+    email: 'chien.le@automation.vn',
     isAdmin: false,
     isLocked: false,
     avatarColor: '#D97706',
@@ -59,11 +59,11 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
   },
   {
     id: 'mem-4',
-    name: 'Phạm Quốc Bảo',
-    role: 'Kỹ sư Điện & Tủ điều khiển',
-    username: 'bao.pham',
+    name: 'Nguyễn Văn Hoàng',
+    role: 'Kỹ sư Kiểm tra EOL',
+    username: 'hoang.nguyen',
     password: '123',
-    email: 'bao.pham@automation.vn',
+    email: 'hoang.nguyen@automation.vn',
     isAdmin: false,
     isLocked: false,
     avatarColor: '#7C3AED',
@@ -71,6 +71,18 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
   },
   {
     id: 'mem-5',
+    name: 'Dư Trường Nam',
+    role: 'Kỹ sư Nhỏ keo Epoxy',
+    username: 'nam.du',
+    password: '123',
+    email: 'nam.du@automation.vn',
+    isAdmin: false,
+    isLocked: false,
+    avatarColor: '#059669',
+    permissions: getDefaultMemberPermissions(),
+  },
+  {
+    id: 'mem-6',
     name: 'Võ Ngọc Linh',
     role: 'Kỹ sư Kiểm thử FAT / SAT',
     username: 'linh.vo',
@@ -82,7 +94,7 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
     permissions: getDefaultMemberPermissions(),
   },
   {
-    id: 'mem-6',
+    id: 'mem-7',
     name: 'Đặng Hữu Phước',
     role: 'Kỹ sư Tích hợp IIoT',
     username: 'phuoc.dang',
@@ -90,7 +102,7 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
     email: 'phuoc.dang@automation.vn',
     isAdmin: false,
     isLocked: false,
-    avatarColor: '#059669',
+    avatarColor: '#4F46E5',
     permissions: getDefaultMemberPermissions(),
   },
 ];
@@ -481,7 +493,16 @@ export function loadMembersFromStorage(storage: StorageLike): TeamMember[] {
       .map((item, idx) => normalizeTeamMember(item, idx))
       .filter((m): m is TeamMember => m !== null)
       .slice(0, MAX_TEAM_MEMBERS);
-    return valid.length > 0 ? valid : DEFAULT_TEAM_MEMBERS;
+    if (valid.length === 0) return DEFAULT_TEAM_MEMBERS;
+
+    const hasThoai = valid.some((m) =>
+      m.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes('bui van thoai') ||
+      m.name.toLowerCase().includes('thoai')
+    );
+    if (!hasThoai && DEFAULT_TEAM_MEMBERS[0]) {
+      return [DEFAULT_TEAM_MEMBERS[0], ...valid].slice(0, MAX_TEAM_MEMBERS);
+    }
+    return valid;
   } catch {
     return DEFAULT_TEAM_MEMBERS;
   }
