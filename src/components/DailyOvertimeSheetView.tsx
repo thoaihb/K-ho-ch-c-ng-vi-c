@@ -1303,12 +1303,23 @@ export function DailyOvertimeSheetView({
             <div
               ref={exportCardRef}
               id="daily-overtime-export-card"
-              className="bg-white mx-auto shadow-md border border-black min-w-[920px] max-w-[1080px] p-0 font-sans text-black"
-              style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
+              className="bg-white mx-auto shadow-md border border-black min-w-[920px] max-w-[1080px] p-0 font-serif text-black"
+              style={{
+                fontFamily: '"Times New Roman", Times, serif',
+                letterSpacing: 'normal',
+                lineHeight: '1.35',
+                fontVariantLigatures: 'none',
+              }}
             >
               <table
                 className="w-full border-collapse text-xs text-black"
-                style={{ borderSpacing: 0 }}
+                style={{
+                  borderSpacing: 0,
+                  fontFamily: '"Times New Roman", Times, serif',
+                  letterSpacing: 'normal',
+                  lineHeight: '1.35',
+                  fontVariantLigatures: 'none',
+                }}
               >
                 <tbody>
                   {/* TOP ROW 1 */}

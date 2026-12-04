@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { toBlob, toPng } from 'html-to-image';
+import html2canvas from 'html2canvas';
 import { DailyOvertimeReport, getEffectiveMemberHours } from '../types/overtimeReport';
 import { calculateElapsedHours, computeDayReportMeta } from './lunarDate';
 
@@ -307,24 +307,130 @@ export async function exportOvertimeToExcel(
 }
 
 /**
+ * Render overtime table element to a clean, crisp Canvas with Times New Roman
+ * and accurate layout without scroll clipping or margin offset.
+ */
+export async function renderOvertimeElementToCanvas(
+  element: HTMLElement
+): Promise<HTMLCanvasElement> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    throw new Error('renderOvertimeElementToCanvas requires a browser DOM environment.');
+  }
+
+  // 1. Wait for document fonts to load completely before capturing
+  if ('fonts' in document && (document as unknown as { fonts?: { ready: Promise<void> } }).fonts?.ready) {
+    try {
+      await (document as unknown as { fonts: { ready: Promise<void> } }).fonts.ready;
+    } catch {
+      // Ignore font readiness errors
+    }
+  }
+
+  // 2. Create off-screen container wrapper placed at position fixed top:0 left:0 with 16px padding
+  const wrapper = document.createElement('div');
+  wrapper.style.position = 'fixed';
+  wrapper.style.top = '0';
+  wrapper.style.left = '0';
+  wrapper.style.margin = '0';
+  wrapper.style.padding = '16px';
+  wrapper.style.backgroundColor = '#ffffff';
+  wrapper.style.width = 'max-content';
+  wrapper.style.zIndex = '-9999';
+  wrapper.style.opacity = '1';
+  wrapper.style.pointerEvents = 'none';
+  wrapper.style.overflow = 'visible';
+
+  // 3. Clone target element
+  const clone = element.cloneNode(true) as HTMLElement;
+
+  // Clear restrictive bounds, scrolls, or transforms on clone
+  clone.id = 'cloned-overtime-export-root';
+  clone.style.margin = '0';
+  clone.style.maxWidth = 'none';
+  clone.style.minWidth = '960px';
+  clone.style.transform = 'none';
+  clone.style.boxShadow = 'none';
+  clone.style.width = 'max-content';
+  clone.style.fontFamily = '"Times New Roman", Times, serif';
+  clone.style.letterSpacing = 'normal';
+  clone.style.lineHeight = '1.35';
+  clone.style.fontVariantLigatures = 'none';
+
+  // Force Times New Roman, letter-spacing, and line-height on all descendant elements
+  const styleTag = document.createElement('style');
+  styleTag.textContent = `
+    #cloned-overtime-export-root,
+    #cloned-overtime-export-root *,
+    #cloned-overtime-export-root table,
+    #cloned-overtime-export-root tr,
+    #cloned-overtime-export-root td,
+    #cloned-overtime-export-root th,
+    #cloned-overtime-export-root span,
+    #cloned-overtime-export-root div {
+      font-family: "Times New Roman", Times, serif !important;
+      letter-spacing: normal !important;
+      line-height: 1.35 !important;
+      font-variant-ligatures: none !important;
+      -webkit-font-smoothing: antialiased !important;
+      box-sizing: border-box !important;
+    }
+  `;
+  clone.appendChild(styleTag);
+  wrapper.appendChild(clone);
+  document.body.appendChild(wrapper);
+
+  try {
+    // Microtask wait to ensure DOM layout calculation is fully painted
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    // Compute dimensions of cloned wrapper (including 16px padding on all 4 sides)
+    const renderWidth = Math.ceil(wrapper.scrollWidth || wrapper.offsetWidth);
+    const renderHeight = Math.ceil(wrapper.scrollHeight || wrapper.offsetHeight);
+
+    const canvas = await html2canvas(wrapper, {
+      backgroundColor: '#ffffff',
+      scale: 2,
+      useCORS: true,
+      logging: false,
+      width: renderWidth,
+      height: renderHeight,
+      windowWidth: renderWidth,
+      windowHeight: renderHeight,
+      x: 0,
+      y: 0,
+      scrollX: 0,
+      scrollY: 0,
+    });
+
+    return canvas;
+  } finally {
+    // 4. Always clean up temporary wrapper
+    if (document.body.contains(wrapper)) {
+      document.body.removeChild(wrapper);
+    }
+  }
+}
+
+/**
  * Capture HTMLElement as high-resolution PNG image and trigger direct download
  */
 export async function downloadOvertimeImage(
   element: HTMLElement,
   filename = 'Bao-cao-tang-ca.png'
 ): Promise<void> {
-  const dataUrl = await toPng(element, {
-    pixelRatio: 2.5,
-    backgroundColor: '#FFFFFF',
-    cacheBust: true,
-  });
+  const canvas = await renderOvertimeElementToCanvas(element);
+  const dataUrl = canvas.toDataURL('image/png');
 
   const a = document.createElement('a');
   a.href = dataUrl;
   a.download = filename;
   document.body.appendChild(a);
   a.click();
-  setTimeout(() => document.body.removeChild(a), 100);
+  setTimeout(() => {
+    if (document.body.contains(a)) {
+      document.body.removeChild(a);
+    }
+  }, 100);
 }
 
 /**
@@ -334,10 +440,10 @@ export async function copyOvertimeImageToClipboard(
   element: HTMLElement
 ): Promise<boolean> {
   try {
-    const blob = await toBlob(element, {
-      pixelRatio: 2.5,
-      backgroundColor: '#FFFFFF',
-      cacheBust: true,
+    const canvas = await renderOvertimeElementToCanvas(element);
+
+    const blob: Blob | null = await new Promise((resolve) => {
+      canvas.toBlob((b) => resolve(b), 'image/png');
     });
 
     if (!blob) return false;
