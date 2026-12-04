@@ -17,16 +17,35 @@ import { getTodayIsoDate } from '../utils/workplan';
 
 export const GOOGLE_DRIVE_WEBHOOK_STORAGE_KEY =
   'automation_team_google_drive_webhook_url_v1';
+export const GOOGLE_DRIVE_WEBHOOK_STORAGE_KEYS = [
+  'automation_team_google_drive_webhook_url_v1',
+  'google_drive_webhook_url',
+  'GOOGLE_DRIVE_WEBHOOK_URL',
+  'drive_webhook_url',
+  'vite_google_drive_webhook_url',
+] as const;
+
 export const DEFAULT_DRIVE_FOLDER_NAME = 'DU_AN_TU_DONG_HOA_FILES';
 
 export function getGoogleDriveWebhookUrl(): string {
-  if (typeof window === 'undefined') return '';
-  const stored = window.localStorage.getItem(GOOGLE_DRIVE_WEBHOOK_STORAGE_KEY);
-  if (stored && stored.trim()) return stored.trim();
+  if (typeof window !== 'undefined') {
+    for (const key of GOOGLE_DRIVE_WEBHOOK_STORAGE_KEYS) {
+      try {
+        const stored = window.localStorage.getItem(key);
+        if (stored && stored.trim()) return stored.trim();
+      } catch {
+        // ignore localStorage access errors
+      }
+    }
+  }
 
-  const envUrl = (import.meta as unknown as { env?: Record<string, string> })
-    ?.env?.VITE_GOOGLE_DRIVE_WEBHOOK_URL;
-  if (envUrl && envUrl.trim()) return envUrl.trim();
+  const env = (import.meta as unknown as { env?: Record<string, string> })?.env;
+  if (env?.VITE_GOOGLE_DRIVE_WEBHOOK_URL && env.VITE_GOOGLE_DRIVE_WEBHOOK_URL.trim()) {
+    return env.VITE_GOOGLE_DRIVE_WEBHOOK_URL.trim();
+  }
+  if (env?.GOOGLE_DRIVE_WEBHOOK_URL && env.GOOGLE_DRIVE_WEBHOOK_URL.trim()) {
+    return env.GOOGLE_DRIVE_WEBHOOK_URL.trim();
+  }
 
   return '';
 }
@@ -34,10 +53,19 @@ export function getGoogleDriveWebhookUrl(): string {
 export function setGoogleDriveWebhookUrl(url: string): void {
   if (typeof window === 'undefined') return;
   const trimmed = url.trim();
-  if (trimmed) {
-    window.localStorage.setItem(GOOGLE_DRIVE_WEBHOOK_STORAGE_KEY, trimmed);
-  } else {
-    window.localStorage.removeItem(GOOGLE_DRIVE_WEBHOOK_STORAGE_KEY);
+  try {
+    for (const key of GOOGLE_DRIVE_WEBHOOK_STORAGE_KEYS) {
+      if (trimmed) {
+        window.localStorage.setItem(key, trimmed);
+      } else {
+        window.localStorage.removeItem(key);
+      }
+    }
+    window.dispatchEvent(
+      new CustomEvent('drive-webhook-url-changed', { detail: trimmed })
+    );
+  } catch {
+    // ignore
   }
 }
 
@@ -47,6 +75,7 @@ export function setGoogleDriveWebhookUrl(url: string): void {
 export function extractGoogleDriveFileId(url?: string | null): string | null {
   if (!url) return null;
   const trimmed = url.trim();
+
   // https://drive.google.com/file/d/{id}/view
   const match1 = trimmed.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
   if (match1) return match1[1];
@@ -59,20 +88,26 @@ export function extractGoogleDriveFileId(url?: string | null): string | null {
   const match3 = trimmed.match(/googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/);
   if (match3) return match3[1];
 
+  // Chuỗi raw Google Drive file ID (25-50 ký tự an toàn)
+  if (/^[a-zA-Z0-9_-]{20,50}$/.test(trimmed)) {
+    return trimmed;
+  }
+
   return null;
 }
 
 /**
  * Lấy link xem trực tiếp hình ảnh (cho <img> hoặc Lightbox) từ file Google Drive công khai
+ * Ưu tiên domain CDN lh3.googleusercontent.com/d/{fileId} chống chặn CORS
  */
 export function getGoogleDriveDirectImageUrl(
   fileIdOrUrl: string,
-  size = 'w1600'
+  _size = 'w1600'
 ): string {
   if (!fileIdOrUrl) return '';
   const fileId = extractGoogleDriveFileId(fileIdOrUrl) || fileIdOrUrl;
-  if (/^[a-zA-Z0-9_-]{20,}$/.test(fileId)) {
-    return `https://drive.google.com/thumbnail?id=${fileId}&sz=${size}`;
+  if (/^[a-zA-Z0-9_-]{15,}$/.test(fileId)) {
+    return `https://lh3.googleusercontent.com/d/${fileId}`;
   }
   return fileIdOrUrl;
 }
@@ -83,14 +118,37 @@ export function getGoogleDriveDirectImageUrl(
 export function getGoogleDriveDownloadUrl(fileIdOrUrl: string): string {
   if (!fileIdOrUrl) return '';
   const fileId = extractGoogleDriveFileId(fileIdOrUrl) || fileIdOrUrl;
-  if (/^[a-zA-Z0-9_-]{20,}$/.test(fileId)) {
+  if (/^[a-zA-Z0-9_-]{15,}$/.test(fileId)) {
     return `https://drive.google.com/uc?export=download&id=${fileId}`;
   }
   return fileIdOrUrl;
 }
 
+export function stripBase64Header(raw: string): string {
+  if (!raw) return '';
+  const commaIndex = raw.indexOf(',');
+  const clean = commaIndex >= 0 ? raw.slice(commaIndex + 1) : raw;
+  return clean.replace(/\s+/g, '');
+}
+
+/**
+ * Kiểm tra xem một file đính kèm đã được lưu trên Google Drive chưa
+ */
+export function isDriveAttachment(att?: AttachmentItem | null): boolean {
+  if (!att) return false;
+  if (att.driveFileId && att.driveFileId.trim()) return true;
+  const url = att.externalUrl || att.viewUrl || '';
+  if (!url) return false;
+  return Boolean(
+    url.includes('drive.google.com') ||
+    url.includes('googleusercontent.com') ||
+    extractGoogleDriveFileId(url)
+  );
+}
+
 export interface GoogleDriveWebhookUploadResponse {
   success: boolean;
+  message?: string;
   fileId?: string;
   fileName?: string;
   fileSize?: number;
@@ -99,11 +157,13 @@ export interface GoogleDriveWebhookUploadResponse {
   downloadUrl?: string;
   directImageUrl?: string;
   folderName?: string;
+  folderId?: string;
   error?: string;
 }
 
 /**
  * Kiểm tra kết nối tới Google Apps Script Webhook
+ * Đồng thời tạo sẵn thư mục DU_AN_TU_DONG_HOA_FILES trên Drive để người dùng thấy ngay
  */
 export async function testGoogleDriveWebhook(
   targetUrl?: string
@@ -119,7 +179,10 @@ export async function testGoogleDriveWebhook(
   try {
     const res = await fetch(url, {
       method: 'POST',
-      body: JSON.stringify({ action: 'ping' }),
+      body: JSON.stringify({
+        action: 'ping',
+        folderName: DEFAULT_DRIVE_FOLDER_NAME,
+      }),
       headers: {
         'Content-Type': 'text/plain;charset=utf-8',
       },
@@ -137,8 +200,10 @@ export async function testGoogleDriveWebhook(
       return {
         success: true,
         message:
-          data.error ||
-          'Kết nối Google Apps Script thành công! Thư mục Google Drive đã sẵn sàng nhận file.',
+          data.message ||
+          'Kết nối Google Apps Script thành công! Thư mục ' +
+            DEFAULT_DRIVE_FOLDER_NAME +
+            ' trên Google Drive đã sẵn sàng nhận file.',
       };
     }
     return {
@@ -168,7 +233,7 @@ export async function uploadFileToGoogleDriveWebhook(
   const webhookUrl = getGoogleDriveWebhookUrl();
   if (!webhookUrl) {
     throw new Error(
-      'Chưa cấu hình GOOGLE_DRIVE_WEBHOOK_URL. Vui lòng mở "Cài đặt Google Drive Webhook" để thiết lập đường link kết nối.'
+      'Chưa cấu hình Google Apps Script Webhook URL! Vui lòng bấm "Cài đặt Drive Webhook" để thiết lập đường link kết nối trước khi tải file.'
     );
   }
 
@@ -180,7 +245,7 @@ export async function uploadFileToGoogleDriveWebhook(
     );
   }
 
-  let base64Payload = '';
+  let rawBase64 = '';
   let finalFileName = file.name;
   let finalMimeType = file.type || 'application/octet-stream';
   let compressedSize = file.size;
@@ -190,18 +255,27 @@ export async function uploadFileToGoogleDriveWebhook(
     options?.onProgress?.('Đang nén ảnh (tối đa 1600px, 200KB-350KB)...');
     try {
       const comp = await compressImageFile(file);
-      base64Payload = comp.base64;
+      rawBase64 = comp.base64;
       finalFileName = comp.file.name;
       finalMimeType = comp.mimeType;
       compressedSize = comp.compressedSize;
     } catch {
-      // Fallback nén thất bại thì gửi nguyên bản
-      base64Payload = await fileToBase64(file);
+      rawBase64 = await fileToBase64(file);
     }
   } else {
     options?.onProgress?.('Đang chuẩn bị file tài liệu...');
-    base64Payload = await fileToBase64(file);
+    rawBase64 = await fileToBase64(file);
   }
+
+  // Bắt buộc loại bỏ tiền tố data:...;base64, và khoảng trắng thừa
+  const cleanBase64 = stripBase64Header(rawBase64);
+  if (!cleanBase64) {
+    throw new Error(`Không thể mã hóa file "${file.name}" sang Base64.`);
+  }
+
+  const cleanSubFolder = (options?.subFolder || '')
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .trim() || 'Kế hoạch công việc';
 
   options?.onProgress?.('Đang tải lên Google Drive qua Webhook...');
 
@@ -209,9 +283,9 @@ export async function uploadFileToGoogleDriveWebhook(
     action: 'upload',
     fileName: finalFileName,
     mimeType: finalMimeType,
-    base64: base64Payload,
+    base64: cleanBase64,
     folderName: options?.folderName || DEFAULT_DRIVE_FOLDER_NAME,
-    subFolder: options?.subFolder || '',
+    subFolder: cleanSubFolder,
   };
 
   const response = await fetch(webhookUrl, {
@@ -228,22 +302,36 @@ export async function uploadFileToGoogleDriveWebhook(
     );
   }
 
-  const result = (await response.json()) as GoogleDriveWebhookUploadResponse;
+  let result: GoogleDriveWebhookUploadResponse;
+  try {
+    result = (await response.json()) as GoogleDriveWebhookUploadResponse;
+  } catch (parseErr) {
+    throw new Error(
+      `Google Apps Script phản hồi không đúng định dạng JSON: ${parseErr}`
+    );
+  }
+
   if (!result.success) {
     throw new Error(
-      result.error || 'Google Apps Script không thể lưu file vào Google Drive.'
+      result.error ||
+        'Google Apps Script trả về lỗi (success: false). Hãy kiểm tra quyền truy cập Google Drive của Script.'
     );
   }
 
   const fileId = result.fileId || '';
+  if (!fileId) {
+    throw new Error(
+      'Google Apps Script đã nhận file nhưng không trả về ID file Google Drive hợp lệ.'
+    );
+  }
+
+  const directImageUrl =
+    result.directImageUrl || `https://lh3.googleusercontent.com/d/${fileId}`;
   const viewUrl =
-    result.viewUrl ||
-    (fileId ? `https://drive.google.com/file/d/${fileId}/view` : '');
+    result.viewUrl || `https://drive.google.com/file/d/${fileId}/view`;
   const downloadUrl =
     result.downloadUrl ||
-    (fileId
-      ? `https://drive.google.com/uc?export=download&id=${fileId}`
-      : viewUrl);
+    `https://drive.google.com/uc?export=download&id=${fileId}`;
 
   const finalSizeBytes = result.fileSize || compressedSize;
 
@@ -257,11 +345,11 @@ export async function uploadFileToGoogleDriveWebhook(
     externalUrl: viewUrl,
     viewUrl,
     downloadUrl,
+    directImageUrl,
     driveFileId: fileId,
     addedAt: getTodayIsoDate(),
     originalSize,
     compressedSize: finalSizeBytes,
-    // TUYỆT ĐỐI dataUrl: undefined (không lưu Base64 vào Database)
   };
 }
 
@@ -287,12 +375,15 @@ function doPost(e) {
     }
 
     var data = JSON.parse(e.postData.contents);
+    var targetFolderName = data.folderName || "DU_AN_TU_DONG_HOA_FILES";
 
-    // 1. Kiểm tra kết nối (Ping / Test)
+    // 1. Kiểm tra kết nối (Ping / Test) & Tạo trước thư mục gốc nếu chưa có
     if (data.action === "ping") {
+      var folder = getOrCreateFolder(targetFolderName);
       return createJsonResponse({
         success: true,
-        message: "Kết nối Google Apps Script thành công! Thư mục Drive đã sẵn sàng.",
+        message: "Kết nối Google Apps Script thành công! Đã kiểm tra/khởi tạo thư mục: " + folder.getName(),
+        folderId: folder.getId(),
         timestamp: new Date().toISOString()
       });
     }
@@ -300,7 +391,6 @@ function doPost(e) {
     var fileName = data.fileName || ("file_" + new Date().getTime());
     var mimeType = data.mimeType || "application/octet-stream";
     var base64Data = data.base64;
-    var targetFolderName = data.folderName || "DU_AN_TU_DONG_HOA_FILES";
     var subFolderName = data.subFolder || "";
 
     if (!base64Data) {
@@ -310,20 +400,26 @@ function doPost(e) {
       });
     }
 
-    // 2. Tìm hoặc tạo thư mục gốc "DU_AN_TU_DONG_HOA_FILES"
+    // 2. Tự động loại bỏ tiền tố data:image/...;base64, và khoảng trắng thừa
+    if (base64Data.indexOf(",") > -1) {
+      base64Data = base64Data.split(",")[1];
+    }
+    base64Data = base64Data.replace(/\\s+/g, "");
+
+    // 3. Tìm hoặc tạo thư mục gốc "DU_AN_TU_DONG_HOA_FILES"
     var targetFolder = getOrCreateFolder(targetFolderName);
 
-    // 3. Tạo thư mục con nếu có (theo Dự án / Máy hoặc Năm-Tháng)
+    // 4. Tạo thư mục con nếu có (theo Dự án / Máy hoặc Năm-Tháng)
     if (subFolderName && subFolderName.trim() !== "") {
       targetFolder = getOrCreateSubFolder(targetFolder, subFolderName.trim());
     }
 
-    // 4. Giải mã Base64 và tạo file trên Google Drive
+    // 5. Giải mã Base64 và tạo file trên Google Drive
     var decodedBytes = Utilities.base64Decode(base64Data);
     var blob = Utilities.newBlob(decodedBytes, mimeType, fileName);
     var file = targetFolder.createFile(blob);
 
-    // 5. Cấp quyền: Bất kỳ ai có đường link đều có thể xem (Anyone with link - Viewer)
+    // 6. Cấp quyền: Bất kỳ ai có đường link đều có thể xem (Anyone with link - Viewer)
     try {
       file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
     } catch (sharingError) {
@@ -366,18 +462,26 @@ function doGet(e) {
 
 function getOrCreateFolder(folderName) {
   var folders = DriveApp.getFoldersByName(folderName);
-  if (folders.hasNext()) {
-    return folders.next();
+  while (folders.hasNext()) {
+    var f = folders.next();
+    if (!f.isTrashed()) {
+      return f;
+    }
   }
   return DriveApp.createFolder(folderName);
 }
 
 function getOrCreateSubFolder(parentFolder, subFolderName) {
-  var folders = parentFolder.getFoldersByName(subFolderName);
-  if (folders.hasNext()) {
-    return folders.next();
+  var cleanSub = subFolderName.replace(/[\\\\/:*?"<>|]/g, " ").trim();
+  if (!cleanSub) return parentFolder;
+  var folders = parentFolder.getFoldersByName(cleanSub);
+  while (folders.hasNext()) {
+    var f = folders.next();
+    if (!f.isTrashed()) {
+      return f;
+    }
   }
-  return parentFolder.createFolder(subFolderName);
+  return parentFolder.createFolder(cleanSub);
 }
 
 function createJsonResponse(data) {

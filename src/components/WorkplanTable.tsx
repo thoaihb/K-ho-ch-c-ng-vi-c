@@ -37,6 +37,7 @@ import {
   isPdfFile,
   isWordFile,
 } from '../utils/imageCompressor';
+import { isDriveAttachment } from '../services/googleDriveWebhook';
 import { ProgressControl } from './ProgressControl';
 
 interface WorkplanTableProps {
@@ -380,8 +381,17 @@ export function WorkplanTable({
                                     <span className="truncate max-w-[130px] font-medium leading-tight">
                                       {att.name}
                                     </span>
-                                    <span className="text-[10px] font-mono text-slate-500 flex items-center gap-1">
+                                    <span className="text-[10px] font-mono text-slate-500 flex flex-wrap items-center gap-1">
                                       {formatFileSize(att.size)}
+                                      {isDriveAttachment(att) ? (
+                                        <span className="px-1 py-0.2 bg-emerald-50 text-emerald-700 font-sans font-semibold rounded text-[9px] border border-emerald-200">
+                                          ✓ Drive
+                                        </span>
+                                      ) : (
+                                        <span className="px-1 py-0.2 bg-amber-50 text-amber-700 font-sans font-semibold rounded text-[9px] border border-amber-200">
+                                          ⚠ Tạm
+                                        </span>
+                                      )}
                                       <span className="px-1 py-0.2 bg-blue-50 text-blue-700 font-sans font-semibold rounded text-[9px]">
                                         Ảnh
                                       </span>
@@ -411,8 +421,17 @@ export function WorkplanTable({
                                     <span className="truncate max-w-[130px] font-medium leading-tight">
                                       {att.name}
                                     </span>
-                                    <span className="text-[10px] font-mono text-slate-500 flex items-center gap-1">
+                                    <span className="text-[10px] font-mono text-slate-500 flex flex-wrap items-center gap-1">
                                       {formatFileSize(att.size)}
+                                      {isDriveAttachment(att) ? (
+                                        <span className="px-1 py-0.2 bg-emerald-50 text-emerald-700 font-sans font-semibold rounded text-[9px] border border-emerald-200">
+                                          ✓ Drive
+                                        </span>
+                                      ) : (
+                                        <span className="px-1 py-0.2 bg-amber-50 text-amber-700 font-sans font-semibold rounded text-[9px] border border-amber-200">
+                                          ⚠ Tạm
+                                        </span>
+                                      )}
                                       {isCad && (
                                         <span className="px-1 py-0.2 bg-amber-50 text-amber-700 font-sans font-semibold rounded text-[9px]">
                                           CAD
@@ -694,6 +713,7 @@ export function WorkplanTable({
                   <div className="flex flex-wrap gap-2">
                     {task.attachments.map((att) => {
                       const isImg = isImageFile(att.name, att.mimeType);
+                      const isDrive = isDriveAttachment(att);
                       const driveLink = att.externalUrl || att.viewUrl;
                       const imgList = task.attachments.filter((a) =>
                         isImageFile(a.name, a.mimeType)
@@ -713,12 +733,21 @@ export function WorkplanTable({
                             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50 border border-blue-200 text-blue-800 rounded-lg text-xs hover:bg-blue-100 transition-colors cursor-pointer"
                           >
                             <ImageIcon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                            <span className="truncate max-w-[140px] font-medium">
+                            <span className="truncate max-w-[120px] font-medium">
                               {att.name}
                             </span>
                             <span className="text-[10px] text-blue-600 font-mono">
                               ({formatFileSize(att.size)})
                             </span>
+                            {isDrive ? (
+                              <span className="text-[9px] px-1 py-0.2 bg-emerald-100 text-emerald-800 font-semibold rounded border border-emerald-200">
+                                ✓ Drive
+                              </span>
+                            ) : (
+                              <span className="text-[9px] px-1 py-0.2 bg-amber-100 text-amber-800 font-semibold rounded border border-amber-200">
+                                ⚠ Tạm
+                              </span>
+                            )}
                           </button>
                         );
                       }
@@ -732,12 +761,21 @@ export function WorkplanTable({
                           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 border border-slate-200 text-slate-800 rounded-lg text-xs hover:bg-slate-200 transition-colors cursor-pointer"
                         >
                           <ExternalLink className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                          <span className="truncate max-w-[140px] font-medium">
+                          <span className="truncate max-w-[120px] font-medium">
                             {att.name}
                           </span>
                           <span className="text-[10px] text-slate-500 font-mono">
                             ({formatFileSize(att.size)})
                           </span>
+                          {isDrive ? (
+                            <span className="text-[9px] px-1 py-0.2 bg-emerald-100 text-emerald-800 font-semibold rounded border border-emerald-200">
+                              ✓ Drive
+                            </span>
+                          ) : (
+                            <span className="text-[9px] px-1 py-0.2 bg-amber-100 text-amber-800 font-semibold rounded border border-amber-200">
+                              ⚠ Tạm
+                            </span>
+                          )}
                         </a>
                       );
                     })}

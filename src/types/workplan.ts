@@ -17,6 +17,7 @@ export interface AttachmentItem {
   externalUrl?: string;
   viewUrl?: string;
   downloadUrl?: string;
+  directImageUrl?: string;
   driveFileId?: string;
   originalSize?: number;
   compressedSize?: number;

@@ -20,6 +20,11 @@ import {
 import { findMachineForRecord } from '../utils/machines';
 import { getDefaultMemberPermissions, normalizeTeamMember } from '../utils/rbac';
 import { clampProgress, getTodayIsoDate } from '../utils/workplan';
+import {
+  extractGoogleDriveFileId,
+  getGoogleDriveDirectImageUrl,
+  getGoogleDriveDownloadUrl,
+} from './googleDriveWebhook';
 import { formatSupabaseError, getSupabaseClient } from './supabaseClient';
 
 export interface WorkspaceSnapshot {
@@ -195,12 +200,20 @@ export function mapMachineToRow(
 
 export function mapAttachmentFromRow(row: AttachmentRow): AttachmentItem {
   const externalUrl = sanitizeSafeExternalUrl(row.external_url);
+  const driveFileId = extractGoogleDriveFileId(externalUrl);
   return {
     id: row.id,
     name: row.name,
     size: Number(row.size_bytes) || 0,
     mimeType: row.mime_type || 'application/octet-stream',
     ...(externalUrl ? { externalUrl, viewUrl: externalUrl } : {}),
+    ...(driveFileId
+      ? {
+          driveFileId,
+          directImageUrl: getGoogleDriveDirectImageUrl(driveFileId),
+          downloadUrl: getGoogleDriveDownloadUrl(driveFileId),
+        }
+      : {}),
     addedAt: toIsoDateOnly(row.added_at, getTodayIsoDate()),
   };
 }

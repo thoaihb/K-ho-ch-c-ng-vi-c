@@ -17,6 +17,7 @@ import {
   extractGoogleDriveFileId,
   getGoogleDriveDirectImageUrl,
   getGoogleDriveDownloadUrl,
+  isDriveAttachment,
 } from '../services/googleDriveWebhook';
 
 interface ImageLightboxModalProps {
@@ -95,6 +96,8 @@ export function ImageLightboxModal({
 
   const displaySrc = currentImage.dataUrl
     ? currentImage.dataUrl
+    : currentImage.directImageUrl
+    ? currentImage.directImageUrl
     : fileId
     ? getGoogleDriveDirectImageUrl(fileId, 'w1600')
     : rawUrl;
@@ -108,6 +111,7 @@ export function ImageLightboxModal({
     currentImage.externalUrl ||
     (fileId ? `https://drive.google.com/file/d/${fileId}/view` : '');
 
+  const isDrive = Boolean(fileId || isDriveAttachment(currentImage));
   const hasMultiple = images.length > 1;
 
   return (
@@ -127,8 +131,17 @@ export function ImageLightboxModal({
             <h2 className="text-sm md:text-base font-semibold truncate leading-tight">
               {currentImage.name}
             </h2>
-            <div className="flex items-center gap-2 text-xs text-slate-300 font-mono mt-0.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 font-mono mt-0.5">
               <span>{formatFileSize(currentImage.size)}</span>
+              {isDrive ? (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                  ✓ Google Drive
+                </span>
+              ) : (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                  ⚠ Lưu tạm trình duyệt
+                </span>
+              )}
               {currentImage.originalSize &&
                 currentImage.originalSize > currentImage.size && (
                   <span className="text-emerald-400 font-sans">
@@ -208,10 +221,10 @@ export function ImageLightboxModal({
               target="_blank"
               rel="noopener noreferrer"
               title="Mở trên Google Drive"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors shadow-sm"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Xem trên Drive</span>
+              <span>Mở trên Google Drive</span>
             </a>
           )}
 
@@ -244,6 +257,8 @@ export function ImageLightboxModal({
             <img
               src={displaySrc}
               alt={currentImage.name}
+              referrerPolicy="no-referrer"
+              crossOrigin="anonymous"
               onError={() => setImageError(true)}
               style={{
                 transform: `scale(${scale}) rotate(${rotation}deg)`,
@@ -318,6 +333,8 @@ export function ImageLightboxModal({
                 <img
                   src={thumbSrc}
                   alt={img.name}
+                  referrerPolicy="no-referrer"
+                  crossOrigin="anonymous"
                   className="h-full w-full object-cover"
                 />
               </button>

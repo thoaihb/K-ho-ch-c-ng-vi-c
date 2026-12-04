@@ -52,7 +52,7 @@ test('getGoogleDriveDirectImageUrl and downloadUrl generate correct endpoints', 
   const directUrl = getGoogleDriveDirectImageUrl(fileId, 'w1600');
   assert.equal(
     directUrl,
-    `https://drive.google.com/thumbnail?id=${fileId}&sz=w1600`
+    `https://lh3.googleusercontent.com/d/${fileId}`
   );
 
   const downloadUrl = getGoogleDriveDownloadUrl(fileId);
