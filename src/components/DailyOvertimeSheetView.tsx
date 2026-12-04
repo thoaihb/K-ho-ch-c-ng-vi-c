@@ -52,6 +52,7 @@ import {
   downloadOvertimeImage,
   exportOvertimeToExcel,
 } from '../utils/overtimeExport';
+import { ClipboardFallbackModal } from './ClipboardFallbackModal';
 
 interface DailyOvertimeSheetViewProps {
   currentDate: string;
@@ -129,6 +130,7 @@ export function DailyOvertimeSheetView({
   const [isCopyingImage, setIsCopyingImage] = useState(false);
   const [showDirectTemplate, setShowDirectTemplate] = useState(true);
   const [templateDisplayMode, setTemplateDisplayMode] = useState<'actual' | 'registered'>('actual');
+  const [clipboardFallbackImageUrl, setClipboardFallbackImageUrl] = useState<string | null>(null);
 
   // Sync state when currentDate or initialReport changes
   useMemo(() => {
@@ -499,17 +501,25 @@ export function DailyOvertimeSheetView({
     if (!exportCardRef.current) return;
     try {
       setIsCopyingImage(true);
-      const ok = await copyOvertimeImageToClipboard(exportCardRef.current);
-      if (ok) {
+      const res = await copyOvertimeImageToClipboard(exportCardRef.current);
+      if (res.success) {
         setToastMessage({
           text: 'Đã copy ảnh vào Clipboard! Hãy dán (Ctrl+V) vào Zalo hoặc nhóm chat.',
           isError: false,
         });
       } else {
-        setToastMessage({
-          text: 'Trình duyệt không hỗ trợ copy ảnh trực tiếp. Vui lòng bấm "Tải ảnh về máy".',
-          isError: true,
-        });
+        if (res.dataUrl) {
+          setClipboardFallbackImageUrl(res.dataUrl);
+          setToastMessage({
+            text: 'Khung xem trước hạn chế tự động ghi Clipboard — đã mở bảng xem ảnh để bạn chuột phải Copy hoặc tải về!',
+            isError: false,
+          });
+        } else {
+          setToastMessage({
+            text: 'Trình duyệt không hỗ trợ copy ảnh trực tiếp. Vui lòng bấm "Tải ảnh về máy".',
+            isError: true,
+          });
+        }
       }
       setTimeout(() => setToastMessage(null), 4000);
     } catch {
@@ -1579,6 +1589,13 @@ export function DailyOvertimeSheetView({
           </div>
         </div>
       )}
+
+      <ClipboardFallbackModal
+        isOpen={Boolean(clipboardFallbackImageUrl)}
+        imageUrl={clipboardFallbackImageUrl || ''}
+        filename={`Bao_cao_tang_ca_${meta.solarDate.replace(/-/g, '_')}.png`}
+        onClose={() => setClipboardFallbackImageUrl(null)}
+      />
     </div>
   );
 }

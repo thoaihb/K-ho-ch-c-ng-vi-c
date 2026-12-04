@@ -433,29 +433,80 @@ export async function downloadOvertimeImage(
   }, 100);
 }
 
+export interface CopyImageResult {
+  success: boolean;
+  dataUrl?: string;
+  error?: string;
+}
+
 /**
- * Copy HTMLElement directly to system clipboard as image/png
+ * Copy HTMLElement directly to system clipboard as image/png.
+ * Preserves User Gesture by passing a Promise<Blob> directly to ClipboardItem.
+ * Returns { success: true } or { success: false, dataUrl } if blocked by iframe sandbox.
  */
 export async function copyOvertimeImageToClipboard(
   element: HTMLElement
-): Promise<boolean> {
-  try {
-    const canvas = await renderOvertimeElementToCanvas(element);
-
-    const blob: Blob | null = await new Promise((resolve) => {
-      canvas.toBlob((b) => resolve(b), 'image/png');
-    });
-
-    if (!blob) return false;
-
-    if (navigator?.clipboard?.write && typeof ClipboardItem !== 'undefined') {
-      const item = new ClipboardItem({ 'image/png': blob });
-      await navigator.clipboard.write([item]);
-      return true;
-    }
-    return false;
-  } catch (err) {
-    console.error('Failed to copy image to clipboard:', err);
-    return false;
+): Promise<CopyImageResult> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return { success: false, error: 'Yêu cầu môi trường trình duyệt' };
   }
+
+  const captureContext: { canvas: HTMLCanvasElement | null } = { canvas: null };
+
+  // 1. Create the Blob promise immediately so it can be passed to ClipboardItem synchronously
+  const imageBlobPromise = new Promise<Blob>(async (resolve, reject) => {
+    try {
+      const canvas = await renderOvertimeElementToCanvas(element);
+      captureContext.canvas = canvas;
+      canvas.toBlob((blob) => {
+        if (blob) {
+          resolve(blob);
+        } else {
+          reject(new Error('Không tạo được Blob ảnh'));
+        }
+      }, 'image/png');
+    } catch (err) {
+      reject(err);
+    }
+  });
+
+  // 2. Try copying using navigator.clipboard.write
+  if (typeof ClipboardItem !== 'undefined' && navigator?.clipboard?.write) {
+    try {
+      // Pass the Promise synchronously into ClipboardItem to keep the User Gesture
+      const item = new ClipboardItem({
+        'image/png': imageBlobPromise,
+      });
+
+      await navigator.clipboard.write([item]);
+      return { success: true };
+    } catch (err) {
+      console.warn('navigator.clipboard.write failed (likely iframe restriction):', err);
+      // Wait for imageBlobPromise to settle so we have the rendered canvas for fallback preview
+      try {
+        await imageBlobPromise;
+      } catch {
+        // ignore
+      }
+      const dataUrl = captureContext.canvas ? captureContext.canvas.toDataURL('image/png') : undefined;
+      return {
+        success: false,
+        dataUrl,
+        error: err instanceof Error ? err.name || err.message : String(err),
+      };
+    }
+  }
+
+  // Fallback if ClipboardItem not supported
+  try {
+    await imageBlobPromise;
+  } catch {
+    // ignore
+  }
+  const dataUrl = captureContext.canvas ? captureContext.canvas.toDataURL('image/png') : undefined;
+  return {
+    success: false,
+    dataUrl,
+    error: 'ClipboardItem not supported',
+  };
 }
