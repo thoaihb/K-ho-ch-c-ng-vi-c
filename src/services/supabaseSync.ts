@@ -26,6 +26,7 @@ import {
   getGoogleDriveDownloadUrl,
 } from './googleDriveWebhook';
 import { formatSupabaseError, getSupabaseClient } from './supabaseClient';
+import { DailyOvertimeReport, createEmptyDailyReport } from '../types/overtimeReport';
 
 export interface WorkspaceSnapshot {
   members: TeamMember[];
@@ -1217,4 +1218,105 @@ export async function syncDeleteIncident(entryId: string): Promise<void> {
   if (error) {
     throw new Error(formatSupabaseError(error, 'Lỗi xóa sự cố trên Supabase'));
   }
+}
+
+/**
+ * Đăng ký kênh Realtime Supabase lắng nghe toàn bộ thay đổi (INSERT, UPDATE, DELETE)
+ * trên 7 bảng dữ liệu chính để đồng bộ đa thiết bị (Vercel, AI Studio, Mobile).
+ */
+export function subscribeToSupabaseRealtime(
+  onTableChange: (table: string) => void
+): () => void {
+  const client = getSupabaseClient();
+  if (!client) return () => {};
+
+  const channel = client.channel('workspace-db-realtime-channel');
+  const tables = [
+    'team_members',
+    'machines',
+    'work_tasks',
+    'overtime_entries',
+    'materials',
+    'incidents',
+    'attachments',
+  ];
+
+  tables.forEach((tableName) => {
+    channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: tableName },
+      (payload) => {
+        console.log(
+          `[Supabase Realtime] Bảng "${tableName}" có thay đổi (${payload.eventType}):`,
+          payload
+        );
+        onTableChange(tableName);
+      }
+    );
+  });
+
+  channel.subscribe((status, err) => {
+    if (status === 'SUBSCRIBED') {
+      console.log('[Supabase Realtime] Đã kết nối kênh Realtime thành công cho 7 bảng.');
+    } else if (status === 'CHANNEL_ERROR') {
+      console.warn('[Supabase Realtime] Lỗi kênh Realtime:', err);
+    }
+  });
+
+  return () => {
+    void client.removeChannel(channel);
+  };
+}
+
+/**
+ * Tái cấu trúc danh sách Báo cáo tăng ca theo ngày (DailyOvertimeReport)
+ * trực tiếp từ bảng overtime_entries trên Supabase, đảm bảo đồng bộ 100% giữa các thiết bị.
+ */
+export function buildDailyReportsFromEntries(
+  entries: OvertimeEntry[],
+  members: TeamMember[]
+): Record<string, DailyOvertimeReport> {
+  const result: Record<string, DailyOvertimeReport> = {};
+  const entriesByDate = new Map<string, OvertimeEntry[]>();
+
+  for (const entry of entries) {
+    const list = entriesByDate.get(entry.date) ?? [];
+    list.push(entry);
+    entriesByDate.set(entry.date, list);
+  }
+
+  for (const [date, dateEntries] of entriesByDate) {
+    const report = createEmptyDailyReport(date, members);
+
+    const firstReason = dateEntries.find((e) => e.content?.trim())?.content;
+    if (firstReason) report.reason = firstReason;
+    const firstDayType = dateEntries.find((e) => e.dayType)?.dayType;
+    if (firstDayType) report.dayType = firstDayType;
+
+    const entryByMemberId = new Map(dateEntries.map((e) => [e.memberId, e]));
+
+    report.members = report.members.map((m) => {
+      const entry = entryByMemberId.get(m.memberId);
+      if (entry) {
+        // Tách ghi chú thực tế nếu có: e.g. "(Thực tế: ...)"
+        const matchVariance = entry.notes?.match(/\(Thực tế: ([^)]+)\)/);
+        const cleanNotes =
+          entry.notes?.replace(/\(Thực tế: [^)]+\)/, '').trim() ?? '';
+
+        return {
+          ...m,
+          isAttending: true,
+          hours: entry.hours,
+          actualHours: entry.hours,
+          notes: cleanNotes,
+          actualVarianceReason: matchVariance ? matchVariance[1] : undefined,
+        };
+      }
+      return m;
+    });
+
+    result[date] = report;
+  }
+
+  return result;
 }

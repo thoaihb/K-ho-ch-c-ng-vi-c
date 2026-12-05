@@ -144,7 +144,7 @@ test('buildMaterialsCsv and buildIncidentsCsv produce UTF-8 BOM CSV output inclu
   assert.equal(incCsv.includes('File đính kèm'), true);
   assert.equal(incCsv.includes('08:30 - 10:15'), true);
   assert.equal(incCsv.includes('Anh_HienTruong_Diode_Van24V.png'), true);
-  assert.equal(incCsv.includes('Nguyễn Minh Tuấn'), true);
+  assert.equal(incCsv.includes('Bùi Văn Thoại'), true);
 });
 
 test('filterIncidents searches repairTime and attachment names', () => {

@@ -32,9 +32,9 @@ import {
   createEmptyDailyReport,
   getEffectiveMemberHours,
   isBuiVanThoai,
-  loadDailyReportsFromStorage,
-  saveDailyReportsToStorage,
 } from '../types/overtimeReport';
+import { isSupabaseConfigured } from '../services/supabaseClient';
+import { buildDailyReportsFromEntries } from '../services/supabaseSync';
 import {
   calculateWeightedHours,
   computeOvertimeStats,
@@ -96,40 +96,43 @@ export function OvertimeView({
   });
 
   // Daily reports dictionary (keyed by YYYY-MM-DD)
+  // Ưu tiên nạp và đồng bộ trực tiếp từ các bản ghi Supabase (overtime_entries)
   const [dailyReports, setDailyReports] = useState<Record<string, DailyOvertimeReport>>(() => {
-    if (typeof window !== 'undefined') {
-      const stored = loadDailyReportsFromStorage(localStorage);
-      // Seed default sample matching image if completely empty
-      if (Object.keys(stored).length === 0) {
-        const sampleDate = '2026-12-03';
-        const sample = createEmptyDailyReport(sampleDate, members);
-        stored[sampleDate] = sample;
-        saveDailyReportsToStorage(localStorage, stored);
-      }
-      return stored;
+    if (entries.length > 0) {
+      return buildDailyReportsFromEntries(entries, members);
     }
     return {};
   });
 
+  // Tự động đồng bộ cấu trúc DailyOvertimeReport khi danh sách entries từ Supabase cập nhật (Realtime / Fetch)
+  useEffect(() => {
+    if (entries.length > 0) {
+      const fromEntries = buildDailyReportsFromEntries(entries, members);
+      setDailyReports((prev) => ({
+        ...prev,
+        ...fromEntries,
+      }));
+    }
+  }, [entries, members]);
+
   // Handler for saving a daily report
   const handleSaveDailyReport = (report: DailyOvertimeReport) => {
-    // 1. Save in dailyReports state & localStorage
+    // 1. Cập nhật state giao diện
     const nextReports = {
       ...dailyReports,
       [report.date]: report,
     };
     setDailyReports(nextReports);
-    if (typeof window !== 'undefined') {
-      saveDailyReportsToStorage(localStorage, nextReports);
-    }
 
-    // 2. Sync to overtimeEntries so Supabase & SummaryExportView stay updated
-    // Prioritize actual overtime hours if updated, otherwise use registered hours
+    // 2. Đồng bộ trực tiếp lên Supabase thông qua onAddEntry / onUpdateEntry / onDeleteEntry
+    const attendingMemberIds = new Set<string>();
+
     report.members.forEach((mItem) => {
       if (mItem.isAttending && !mItem.isLeave && !mItem.isFullTime) {
         const computedHours = getEffectiveMemberHours(mItem);
 
         if (computedHours > 0) {
+          attendingMemberIds.add(mItem.memberId);
           const existingEntry = entries.find(
             (e) => e.date === report.date && e.memberId === mItem.memberId
           );
@@ -153,6 +156,13 @@ export function OvertimeView({
         }
       }
     });
+
+    // Tự động xóa các bản ghi tăng ca cũ của ngày này nếu thành viên bị bỏ chọn
+    entries
+      .filter((e) => e.date === report.date && !attendingMemberIds.has(e.memberId))
+      .forEach((e) => {
+        onDeleteEntry(e.id);
+      });
 
     // 3. Audit log entry
     const activeCount = report.members.filter((m) => m.isAttending).length;

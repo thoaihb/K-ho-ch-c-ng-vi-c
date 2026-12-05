@@ -1,4 +1,13 @@
-import { CloudUpload, HardDrive, LogOut, Menu, Plus, Users } from 'lucide-react';
+import {
+  CloudUpload,
+  Database,
+  HardDrive,
+  LogOut,
+  Menu,
+  Plus,
+  RefreshCw,
+  Users,
+} from 'lucide-react';
 import { AppSection, TeamMember } from '../types/workplan';
 import { getInitials, hasPermission } from '../utils/rbac';
 
@@ -8,10 +17,14 @@ interface HeaderProps {
   isDriveConnected: boolean;
   currentUser?: TeamMember | null;
   isPushingSupabase?: boolean;
+  isSupabaseConnected?: boolean;
+  isSupabaseSyncing?: boolean;
   onOpenMobileMenu: () => void;
   onOpenTeamModal: () => void;
   onOpenUserSwitchModal?: () => void;
   onOpenDriveWebhookModal?: () => void;
+  onOpenSupabaseModal?: () => void;
+  onManualRefreshSupabase?: () => void;
   onManualPushSupabase?: () => void;
   onQuickAdd: () => void;
   onLogout?: () => void;
@@ -34,10 +47,14 @@ export function Header({
   isDriveConnected,
   currentUser,
   isPushingSupabase,
+  isSupabaseConnected = false,
+  isSupabaseSyncing = false,
   onOpenMobileMenu,
   onOpenTeamModal,
   onOpenUserSwitchModal,
   onOpenDriveWebhookModal,
+  onOpenSupabaseModal,
+  onManualRefreshSupabase,
   onManualPushSupabase,
   onQuickAdd,
   onLogout,
@@ -70,26 +87,76 @@ export function Header({
         </div>
 
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {/* Nút Đồng bộ / Tải lại từ Supabase kèm trạng thái kết nối */}
+          {isSupabaseConnected ? (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onManualRefreshSupabase}
+                disabled={isSupabaseSyncing}
+                title="Đã kết nối Supabase — Bấm để đồng bộ/tải lại dữ liệu mới nhất"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-lg hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                <span className="relative flex h-2 w-2 shrink-0">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                </span>
+                <RefreshCw
+                  className={`w-3.5 h-3.5 text-emerald-600 shrink-0 ${
+                    isSupabaseSyncing ? 'animate-spin' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="hidden md:inline">
+                  {isSupabaseSyncing ? 'Đang đồng bộ...' : 'Đã đồng bộ Supabase'}
+                </span>
+                <span className="md:hidden">
+                  {isSupabaseSyncing ? 'Đang tải' : 'Supabase'}
+                </span>
+              </button>
+
+              {onOpenSupabaseModal && (
+                <button
+                  type="button"
+                  onClick={onOpenSupabaseModal}
+                  title="Xem / Chỉnh sửa cấu hình kết nối Supabase"
+                  className="p-1.5 text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg border border-transparent hover:border-emerald-200 transition-colors cursor-pointer shrink-0"
+                >
+                  <Database className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          ) : (
+            onOpenSupabaseModal && (
+              <button
+                type="button"
+                onClick={onOpenSupabaseModal}
+                title="Chưa kết nối Supabase — Bấm để cấu hình kết nối"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-300 rounded-lg hover:bg-rose-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span className="inline-block w-2 h-2 rounded-full bg-rose-500 shrink-0"></span>
+                <Database className="w-3.5 h-3.5 text-rose-600 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Chưa kết nối Supabase</span>
+                <span className="sm:hidden">Supabase</span>
+              </button>
+            )
+          )}
+
           {onManualPushSupabase && (
             <button
               type="button"
               onClick={onManualPushSupabase}
               disabled={isPushingSupabase}
-              title="Đẩy toàn bộ dữ liệu thực tế đang lưu trong Preview lên 7 bảng Supabase"
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-300 rounded-lg hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              title="Đẩy toàn bộ dữ liệu hiện tại lên 7 bảng Supabase"
+              className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
             >
               <CloudUpload
-                className={`w-4 h-4 text-emerald-600 shrink-0 ${
+                className={`w-3.5 h-3.5 text-slate-600 shrink-0 ${
                   isPushingSupabase ? 'animate-bounce' : ''
                 }`}
                 aria-hidden="true"
               />
-              <span className="hidden md:inline">
-                {isPushingSupabase ? 'Đang đẩy...' : 'Đẩy lên Supabase'}
-              </span>
-              <span className="md:hidden">
-                {isPushingSupabase ? 'Đang đẩy' : 'Supabase'}
-              </span>
+              <span>{isPushingSupabase ? 'Đang đẩy...' : 'Đẩy lên Supabase'}</span>
             </button>
           )}
 
