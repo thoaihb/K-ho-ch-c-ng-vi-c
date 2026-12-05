@@ -1,25 +1,33 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
+import { AlertTriangle, CheckCircle2, RefreshCw, X } from 'lucide-react';
 import { AttachmentPreviewModal } from './components/AttachmentPreviewModal';
+import { AuditLogView } from './components/AuditLogView';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { DriveView } from './components/DriveView';
 import { FilterToolbar } from './components/FilterToolbar';
+import { GoogleDriveWebhookModal } from './components/GoogleDriveWebhookModal';
 import { Header } from './components/Header';
+import { ImageLightboxModal } from './components/ImageLightboxModal';
 import { IncidentFormModal } from './components/IncidentFormModal';
 import { IncidentsView } from './components/IncidentsView';
 import { MachineDetailModal } from './components/MachineDetailModal';
 import { MachineFormModal } from './components/MachineFormModal';
 import { QuickAddMachineInput } from './components/MachineSelectWithQuickAdd';
 import { MachinesView } from './components/MachinesView';
+import { LoginView } from './components/LoginView';
 import { MaterialFormModal } from './components/MaterialFormModal';
 import { MaterialsView } from './components/MaterialsView';
 import { OvertimeView } from './components/OvertimeView';
 import { Sidebar } from './components/Sidebar';
 import { SummaryExportView } from './components/SummaryExportView';
 import { SummaryStrip } from './components/SummaryStrip';
+import { SupabaseConfigModal } from './components/SupabaseConfigModal';
 import { TaskFormModal } from './components/TaskFormModal';
 import { TeamModal } from './components/TeamModal';
+import { UserSwitchModal } from './components/UserSwitchModal';
 import { WorkplanTable } from './components/WorkplanTable';
+import { isImageFile } from './utils/imageCompressor';
 import {
   clearAccessToken,
   googleSignIn,
@@ -33,6 +41,7 @@ import {
 import {
   fetchWorkspaceFromSupabase,
   pushWorkspaceToSupabase,
+  subscribeToSupabaseRealtime,
   syncDeleteIncident,
   syncDeleteMachine,
   syncDeleteMaterial,
@@ -43,11 +52,15 @@ import {
   syncUpsertMachine,
   syncUpsertMaterial,
   syncUpsertOvertime,
+  syncUpsertOvertimeBatch,
   syncUpsertTask,
 } from './services/supabaseSync';
 import {
   AppSection,
   AttachmentItem,
+  AuditAction,
+  AuditLogEntry,
+  AuditTargetType,
   DriveAuthProps,
   IncidentEntry,
   IncidentStatus,
@@ -63,27 +76,22 @@ import {
   WorkspaceBackupPayload,
 } from './types/workplan';
 import {
-  MACHINES_STORAGE_KEY,
   createMachineId,
   loadMachinesFromStorage,
 } from './utils/machines';
 import {
-  INCIDENTS_STORAGE_KEY,
-  MATERIALS_STORAGE_KEY,
   createIncidentId,
   createMaterialId,
   loadIncidentsFromStorage,
   loadMaterialsFromStorage,
 } from './utils/operations';
 import {
-  OVERTIME_STORAGE_KEY,
   SIDEBAR_COLLAPSED_KEY,
   createOvertimeId,
   loadOvertimeFromStorage,
 } from './utils/overtime';
 import {
-  MEMBERS_STORAGE_KEY,
-  TASKS_STORAGE_KEY,
+  DEFAULT_TEAM_MEMBERS,
   clampProgress,
   computeSummaryStats,
   createTaskId,
@@ -94,6 +102,12 @@ import {
   resolveProgressForStatus,
   saveToStorage,
 } from './utils/workplan';
+import { ACTIVE_USER_STORAGE_KEY } from './utils/rbac';
+import {
+  AUDIT_STORAGE_KEY,
+  createAuditEntry,
+  loadAuditLogsFromStorage,
+} from './utils/auditLog';
 
 const INITIAL_FILTER: TaskFilter = {
   status: 'all',
@@ -113,26 +127,29 @@ export default function App() {
   });
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
+  const configured = isSupabaseConfigured();
   const [tasks, setTasks] = useState<WorkTask[]>(() =>
-    loadTasksFromStorage(window.localStorage)
+    configured ? [] : loadTasksFromStorage(window.localStorage)
   );
   const [machines, setMachines] = useState<MachineProject[]>(() =>
-    loadMachinesFromStorage(
-      window.localStorage,
-      loadTasksFromStorage(window.localStorage)
-    )
+    configured
+      ? []
+      : loadMachinesFromStorage(
+          window.localStorage,
+          loadTasksFromStorage(window.localStorage)
+        )
   );
   const [members, setMembers] = useState<TeamMember[]>(() =>
-    loadMembersFromStorage(window.localStorage)
+    configured ? [] : loadMembersFromStorage(window.localStorage)
   );
   const [overtimeEntries, setOvertimeEntries] = useState<OvertimeEntry[]>(() =>
-    loadOvertimeFromStorage(window.localStorage)
+    configured ? [] : loadOvertimeFromStorage(window.localStorage)
   );
   const [materials, setMaterials] = useState<MaterialItem[]>(() =>
-    loadMaterialsFromStorage(window.localStorage)
+    configured ? [] : loadMaterialsFromStorage(window.localStorage)
   );
   const [incidents, setIncidents] = useState<IncidentEntry[]>(() =>
-    loadIncidentsFromStorage(window.localStorage)
+    configured ? [] : loadIncidentsFromStorage(window.localStorage)
   );
 
   const [filter, setFilter] = useState<TaskFilter>(INITIAL_FILTER);
@@ -170,71 +187,251 @@ export default function App() {
   const [deletingTask, setDeletingTask] = useState<WorkTask | null>(null);
   const [previewAttachment, setPreviewAttachment] =
     useState<AttachmentItem | null>(null);
+  const [isDriveWebhookModalOpen, setIsDriveWebhookModalOpen] = useState(false);
+  const [lightboxImages, setLightboxImages] = useState<AttachmentItem[]>([]);
+  const [lightboxInitialIndex, setLightboxInitialIndex] = useState(0);
+  const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+
+  const [isSupabaseModalOpen, setIsSupabaseModalOpen] = useState(false);
+  const [isSupabaseConnected, setIsSupabaseConnected] = useState<boolean>(configured);
+  const [isSupabaseLoading, setIsSupabaseLoading] = useState<boolean>(configured);
+  const [isSupabaseSyncing, setIsSupabaseSyncing] = useState<boolean>(false);
+  const [supabaseError, setSupabaseError] = useState<string | null>(null);
+
+  const AUTH_SESSION_KEY = 'automation_auth_session_user_id_v2';
+
+  const [currentUser, setCurrentUser] = useState<TeamMember | null>(() => {
+    const loaded = loadMembersFromStorage(window.localStorage);
+    try {
+      const sessionUserId =
+        window.sessionStorage.getItem(AUTH_SESSION_KEY) ||
+        window.localStorage.getItem(AUTH_SESSION_KEY);
+      if (sessionUserId) {
+        const found = loaded.find((m) => m.id === sessionUserId);
+        if (found && !found.isLocked) {
+          return found;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    // Bắt buộc đăng nhập: Chưa có session thì hiển thị màn hình Login
+    return null;
+  });
+
+  const [isUserSwitchModalOpen, setIsUserSwitchModalOpen] = useState(false);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() =>
+    loadAuditLogsFromStorage(window.localStorage)
+  );
+  const [isPushingSupabase, setIsPushingSupabase] = useState(false);
+  const [pushToast, setPushToast] = useState<{
+    message: string;
+    isError?: boolean;
+  } | null>(null);
 
   const [driveUser, setDriveUser] = useState<User | null>(null);
   const [driveAccessToken, setDriveAccessToken] = useState<string | null>(null);
   const [isDriveSigningIn, setIsDriveSigningIn] = useState(false);
   const [driveAuthError, setDriveAuthError] = useState<string | null>(null);
   const [driveUploadTrigger, setDriveUploadTrigger] = useState(0);
-  const [supabaseError, setSupabaseError] = useState<string | null>(null);
 
-  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const initialSnapshotRef = useRef({
-    members,
-    machines,
-    tasks,
-    overtimeEntries,
-    materials,
-    incidents,
-  });
+  const logAudit = (
+    action: AuditAction,
+    targetType: AuditTargetType,
+    targetId: string,
+    targetName: string,
+    details: string,
+    machineCode?: string,
+    machineName?: string
+  ) => {
+    const performer = currentUser ?? {
+      id: 'system',
+      name: 'Hệ thống',
+      username: 'system',
+      role: 'System',
+      isAdmin: true,
+    };
+    const entry = createAuditEntry(
+      performer,
+      action,
+      targetType,
+      targetId,
+      targetName,
+      details,
+      machineCode,
+      machineName
+    );
+    setAuditLogs((prev) => [entry, ...prev]);
+  };
 
-  const enqueueSupabaseSync = (action: () => Promise<void>) => {
-    if (!isSupabaseConfigured()) return;
-    syncQueueRef.current = syncQueueRef.current
-      .then(async () => {
-        await action();
-        setSupabaseError(null);
-      })
-      .catch((err) => {
-        setSupabaseError(
-          err instanceof Error ? err.message : 'Đồng bộ Supabase thất bại.'
-        );
+  const handleManualPushSupabase = async () => {
+    setIsPushingSupabase(true);
+    setPushToast(null);
+    try {
+      const result = await pushWorkspaceToSupabase({
+        members,
+        machines,
+        tasks,
+        overtimeEntries,
+        materials,
+        incidents,
       });
+      logAudit(
+        'export',
+        'system',
+        'supabase-sync',
+        'Đồng bộ Supabase',
+        `Đẩy thành công ${result.totalCount} bản ghi thực tế từ Preview lên Supabase (${result.machinesCount} máy, ${result.tasksCount} công việc, ${result.materialsCount} vật tư, ${result.incidentsCount} sự cố, ${result.overtimeCount} tăng ca, ${result.membersCount} thành viên, ${result.attachmentsCount} file đính kèm)`
+      );
+      setPushToast({
+        message: `Đã đẩy thành công toàn bộ ${result.totalCount} bản ghi thực tế từ Preview lên 7 bảng Supabase (${result.machinesCount} máy, ${result.tasksCount} công việc, ${result.materialsCount} vật tư, ${result.incidentsCount} sự cố, ${result.overtimeCount} tăng ca, ${result.membersCount} thành viên, ${result.attachmentsCount} file).`,
+        isError: false,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Lỗi không xác định khi kết nối với Supabase.';
+      setPushToast({
+        message: `Lỗi đẩy dữ liệu lên Supabase: ${msg}`,
+        isError: true,
+      });
+    } finally {
+      setIsPushingSupabase(false);
+    }
+  };
+
+  const handleLoginSuccess = (user: TeamMember, rememberMe: boolean) => {
+    setCurrentUser(user);
+    try {
+      if (rememberMe) {
+        window.localStorage.setItem(AUTH_SESSION_KEY, user.id);
+        window.sessionStorage.removeItem(AUTH_SESSION_KEY);
+      } else {
+        window.sessionStorage.setItem(AUTH_SESSION_KEY, user.id);
+        window.localStorage.removeItem(AUTH_SESSION_KEY);
+      }
+      window.localStorage.setItem(ACTIVE_USER_STORAGE_KEY, user.id);
+    } catch {
+      // ignore
+    }
+    logAudit(
+      'login',
+      'member',
+      user.id,
+      user.name,
+      `Đăng nhập thành công vào hệ thống (@${user.username}) - ${
+        user.isAdmin ? 'Admin cấp cao' : 'Kỹ sư'
+      }`
+    );
+  };
+
+  const handleLogout = () => {
+    if (currentUser) {
+      logAudit(
+        'login',
+        'member',
+        currentUser.id,
+        currentUser.name,
+        `Đăng xuất khỏi hệ thống (@${currentUser.username})`
+      );
+    }
+    try {
+      window.sessionStorage.removeItem(AUTH_SESSION_KEY);
+      window.localStorage.removeItem(AUTH_SESSION_KEY);
+    } catch {
+      // ignore
+    }
+    setCurrentUser(null);
+  };
+
+  const refreshWorkspace = async (isBackground = false) => {
+    if (!isSupabaseConfigured()) {
+      setIsSupabaseConnected(false);
+      setIsSupabaseLoading(false);
+      setIsSupabaseSyncing(false);
+      return;
+    }
+
+    if (!isBackground) {
+      setIsSupabaseSyncing(true);
+    }
+
+    try {
+      const res = await fetchWorkspaceFromSupabase();
+      if (!res) {
+        setIsSupabaseConnected(false);
+        return;
+      }
+
+      setIsSupabaseConnected(true);
+      setSupabaseError(null);
+
+      // Cập nhật members
+      if (res.data.members.length > 0) {
+        setMembers(res.data.members);
+        // Đồng bộ session user hiện tại
+        try {
+          const sessionUserId =
+            window.sessionStorage.getItem(AUTH_SESSION_KEY) ||
+            window.localStorage.getItem(AUTH_SESSION_KEY);
+          if (sessionUserId) {
+            const found = res.data.members.find((m) => m.id === sessionUserId);
+            if (found && !found.isLocked) {
+              setCurrentUser(found);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      } else {
+        // Nếu DB chưa có user nào, khởi tạo default để Admin đăng nhập
+        setMembers((prev) => (prev.length > 0 ? prev : DEFAULT_TEAM_MEMBERS));
+      }
+
+      // SSOT: Luôn nạp trực tiếp dữ liệu từ 5 bảng nghiệp vụ Supabase
+      setMachines(res.data.machines);
+      setTasks(res.data.tasks);
+      setOvertimeEntries(res.data.overtimeEntries);
+      setMaterials(res.data.materials);
+      setIncidents(res.data.incidents);
+    } catch (err) {
+      setIsSupabaseConnected(false);
+      const errMsg = formatSupabaseError(err, 'Lỗi kết nối dữ liệu Supabase');
+      setSupabaseError(errMsg);
+    } finally {
+      setIsSupabaseLoading(false);
+      setIsSupabaseSyncing(false);
+    }
   };
 
   useEffect(() => {
-    if (!isSupabaseConfigured()) return;
-    let cancelled = false;
+    void refreshWorkspace(false);
 
-    const loadInitialFromSupabase = async () => {
-      try {
-        const res = await fetchWorkspaceFromSupabase();
-        if (cancelled || !res) return;
-        if (res.isEmpty) {
-          await pushWorkspaceToSupabase(initialSnapshotRef.current);
-        } else {
-          if (res.data.members.length > 0) {
-            setMembers(res.data.members);
-          }
-          setMachines(res.data.machines);
-          setTasks(res.data.tasks);
-          setOvertimeEntries(res.data.overtimeEntries);
-          setMaterials(res.data.materials);
-          setIncidents(res.data.incidents);
-        }
-        setSupabaseError(null);
-      } catch (err) {
-        if (!cancelled) {
-          setSupabaseError(
-            formatSupabaseError(err, 'Không thể đồng bộ dữ liệu với Supabase')
-          );
-        }
-      }
+    const handleConfigChange = () => {
+      setIsSupabaseConnected(isSupabaseConfigured());
+      setIsSupabaseLoading(isSupabaseConfigured());
+      void refreshWorkspace(false);
     };
 
-    void loadInitialFromSupabase();
+    window.addEventListener('supabase-config-changed', handleConfigChange);
+
+    // Lắng nghe thay đổi thời gian thực (Supabase Realtime) trên 7 bảng
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribeRealtime = subscribeToSupabaseRealtime((table) => {
+      console.log(
+        `[Supabase Realtime] Bảng "${table}" có thay đổi, tự động tải lại dữ liệu...`
+      );
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void refreshWorkspace(true);
+      }, 400);
+    });
+
     return () => {
-      cancelled = true;
+      window.removeEventListener('supabase-config-changed', handleConfigChange);
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsubscribeRealtime();
     };
   }, []);
 
@@ -254,64 +451,28 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const res = saveToStorage(window.localStorage, TASKS_STORAGE_KEY, tasks);
-    setStorageError(res.ok ? null : (res.error ?? null));
-  }, [tasks]);
-
-  useEffect(() => {
     const res = saveToStorage(
       window.localStorage,
-      MACHINES_STORAGE_KEY,
-      machines
+      AUDIT_STORAGE_KEY,
+      auditLogs
     );
     if (!res.ok) {
       setStorageError(res.error ?? null);
     }
-  }, [machines]);
+  }, [auditLogs]);
 
   useEffect(() => {
-    const res = saveToStorage(
-      window.localStorage,
-      MEMBERS_STORAGE_KEY,
-      members
-    );
-    if (!res.ok) {
-      setStorageError(res.error ?? null);
+    if (!currentUser) return;
+    try {
+      window.localStorage.setItem(ACTIVE_USER_STORAGE_KEY, currentUser.id);
+    } catch {
+      // ignore
     }
-  }, [members]);
-
-  useEffect(() => {
-    const res = saveToStorage(
-      window.localStorage,
-      OVERTIME_STORAGE_KEY,
-      overtimeEntries
-    );
-    if (!res.ok) {
-      setStorageError(res.error ?? null);
+    const latest = members.find((m) => m.id === currentUser.id);
+    if (latest && JSON.stringify(latest) !== JSON.stringify(currentUser)) {
+      setCurrentUser(latest);
     }
-  }, [overtimeEntries]);
-
-  useEffect(() => {
-    const res = saveToStorage(
-      window.localStorage,
-      MATERIALS_STORAGE_KEY,
-      materials
-    );
-    if (!res.ok) {
-      setStorageError(res.error ?? null);
-    }
-  }, [materials]);
-
-  useEffect(() => {
-    const res = saveToStorage(
-      window.localStorage,
-      INCIDENTS_STORAGE_KEY,
-      incidents
-    );
-    if (!res.ok) {
-      setStorageError(res.error ?? null);
-    }
-  }, [incidents]);
+  }, [currentUser, members]);
 
   useEffect(() => {
     try {
@@ -348,121 +509,202 @@ export default function App() {
       updatedAt: getTodayIsoDate(),
     };
     setMachines((prev) => [created, ...prev]);
-    enqueueSupabaseSync(() => syncUpsertMachine(created));
+    logAudit(
+      'create',
+      'machine',
+      created.id,
+      created.name,
+      `Tạo nhanh máy/dự án mới: "${created.name}" (Mã: ${created.code})`,
+      created.code,
+      created.name
+    );
+    void (async () => {
+      try {
+        await syncUpsertMachine(created);
+        setSupabaseError(null);
+      } catch (err) {
+        setSupabaseError(
+          formatSupabaseError(err, `Lỗi tạo máy "${created.name}" trên Supabase`)
+        );
+      }
+    })();
     return created;
   };
 
-  const handleSaveMachine = (
+  const handleSaveMachine = async (
     data: Omit<MachineProject, 'id' | 'updatedAt'>,
     existingId?: string
   ) => {
     const today = getTodayIsoDate();
-    if (existingId) {
-      const previous = machines.find((m) => m.id === existingId);
-      const updatedMachine: MachineProject = {
-        ...data,
-        id: existingId,
-        updatedAt: today,
-      };
-      setMachines((prev) =>
-        prev.map((m) => (m.id === existingId ? updatedMachine : m))
-      );
+    try {
+      if (existingId) {
+        const previous = machines.find((m) => m.id === existingId);
+        const updatedMachine: MachineProject = {
+          ...data,
+          id: existingId,
+          updatedAt: today,
+        };
 
-      let renamedTasks: WorkTask[] = [];
-      let renamedMaterials: MaterialItem[] = [];
-      let renamedIncidents: IncidentEntry[] = [];
+        await syncUpsertMachine(updatedMachine);
 
-      if (previous && previous.name !== data.name) {
-        renamedTasks = tasks
-          .filter(
-            (t) => t.machineId === existingId || t.mainContent === previous.name
-          )
-          .map((t) => ({ ...t, machineId: existingId, mainContent: data.name }));
-        renamedMaterials = materials
-          .filter(
-            (mat) =>
+        let renamedTasks: WorkTask[] = [];
+        let renamedMaterials: MaterialItem[] = [];
+        let renamedIncidents: IncidentEntry[] = [];
+
+        if (previous && previous.name !== data.name) {
+          renamedTasks = tasks
+            .filter(
+              (t) =>
+                t.machineId === existingId || t.mainContent === previous.name
+            )
+            .map((t) => ({ ...t, machineId: existingId, mainContent: data.name }));
+          renamedMaterials = materials
+            .filter(
+              (mat) =>
+                mat.machineId === existingId || mat.projectName === previous.name
+            )
+            .map((mat) => ({
+              ...mat,
+              machineId: existingId,
+              projectName: data.name,
+            }));
+          renamedIncidents = incidents
+            .filter(
+              (inc) =>
+                inc.machineId === existingId || inc.machineName === previous.name
+            )
+            .map((inc) => ({
+              ...inc,
+              machineId: existingId,
+              machineName: data.name,
+            }));
+
+          for (const t of renamedTasks) await syncUpsertTask(t);
+          for (const m of renamedMaterials) await syncUpsertMaterial(m);
+          for (const inc of renamedIncidents) await syncUpsertIncident(inc);
+
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.machineId === existingId || t.mainContent === previous.name
+                ? { ...t, machineId: existingId, mainContent: data.name }
+                : t
+            )
+          );
+          setMaterials((prev) =>
+            prev.map((mat) =>
               mat.machineId === existingId || mat.projectName === previous.name
-          )
-          .map((mat) => ({
-            ...mat,
-            machineId: existingId,
-            projectName: data.name,
-          }));
-        renamedIncidents = incidents
-          .filter(
-            (inc) =>
+                ? { ...mat, machineId: existingId, projectName: data.name }
+                : mat
+            )
+          );
+          setIncidents((prev) =>
+            prev.map((inc) =>
               inc.machineId === existingId || inc.machineName === previous.name
-          )
-          .map((inc) => ({
-            ...inc,
-            machineId: existingId,
-            machineName: data.name,
-          }));
+                ? { ...inc, machineId: existingId, machineName: data.name }
+                : inc
+            )
+          );
+        }
 
-        setTasks((prev) =>
-          prev.map((t) =>
-            t.machineId === existingId || t.mainContent === previous.name
-              ? { ...t, machineId: existingId, mainContent: data.name }
-              : t
-          )
+        setMachines((prev) =>
+          prev.map((m) => (m.id === existingId ? updatedMachine : m))
         );
-        setMaterials((prev) =>
-          prev.map((mat) =>
-            mat.machineId === existingId || mat.projectName === previous.name
-              ? { ...mat, machineId: existingId, projectName: data.name }
-              : mat
-          )
+        setSupabaseError(null);
+        logAudit(
+          'update',
+          'machine',
+          existingId,
+          data.name,
+          `Cập nhật thông tin máy "${data.name}": Mã ${data.code}, Trạng thái: ${data.status}`,
+          data.code,
+          data.name
         );
-        setIncidents((prev) =>
-          prev.map((inc) =>
-            inc.machineId === existingId || inc.machineName === previous.name
-              ? { ...inc, machineId: existingId, machineName: data.name }
-              : inc
-          )
+      } else {
+        const created: MachineProject = {
+          ...data,
+          id: createMachineId(),
+          updatedAt: today,
+        };
+        await syncUpsertMachine(created);
+        setMachines((prev) => [created, ...prev]);
+        setSupabaseError(null);
+        logAudit(
+          'create',
+          'machine',
+          created.id,
+          created.name,
+          `Thêm mới máy "${created.name}" (Mã: ${created.code}, Trạng thái: ${created.status})`,
+          created.code,
+          created.name
         );
       }
-
-      enqueueSupabaseSync(async () => {
-        await syncUpsertMachine(updatedMachine);
-        for (const t of renamedTasks) await syncUpsertTask(t);
-        for (const m of renamedMaterials) await syncUpsertMaterial(m);
-        for (const inc of renamedIncidents) await syncUpsertIncident(inc);
-      });
-    } else {
-      const created: MachineProject = {
-        ...data,
-        id: createMachineId(),
-        updatedAt: today,
-      };
-      setMachines((prev) => [created, ...prev]);
-      enqueueSupabaseSync(() => syncUpsertMachine(created));
-    }
-    setIsMachineModalOpen(false);
-    setEditingMachine(null);
-  };
-
-  const handleMachineStatusChange = (id: string, status: MachineStatus) => {
-    const today = getTodayIsoDate();
-    const target = machines.find((m) => m.id === id);
-    setMachines((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, status, updatedAt: today } : m))
-    );
-    if (target) {
-      enqueueSupabaseSync(() =>
-        syncUpsertMachine({ ...target, status, updatedAt: today })
+      setIsMachineModalOpen(false);
+      setEditingMachine(null);
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi lưu thông tin máy lên Supabase')
       );
     }
   };
 
-  const handleDeleteMachine = (id: string) => {
-    setMachines((prev) => prev.filter((m) => m.id !== id));
-    if (detailMachineId === id) {
-      setDetailMachineId(null);
+  const handleMachineStatusChange = async (
+    id: string,
+    status: MachineStatus
+  ) => {
+    const today = getTodayIsoDate();
+    const target = machines.find((m) => m.id === id);
+    if (!target) return;
+    const updated = { ...target, status, updatedAt: today };
+    try {
+      await syncUpsertMachine(updated);
+      setMachines((prev) =>
+        prev.map((m) => (m.id === id ? updated : m))
+      );
+      setSupabaseError(null);
+      logAudit(
+        'status_change',
+        'machine',
+        target.id,
+        target.name,
+        `Chuyển trạng thái máy từ "${target.status}" -> "${status}"`,
+        target.code,
+        target.name
+      );
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi cập nhật trạng thái máy trên Supabase')
+      );
     }
-    if (filter.machineId === id) {
-      setFilter((prev) => ({ ...prev, machineId: 'all' }));
+  };
+
+  const handleDeleteMachine = async (id: string) => {
+    const target = machines.find((m) => m.id === id);
+    try {
+      await syncDeleteMachine(id);
+      setMachines((prev) => prev.filter((m) => m.id !== id));
+      if (detailMachineId === id) {
+        setDetailMachineId(null);
+      }
+      if (filter.machineId === id) {
+        setFilter((prev) => ({ ...prev, machineId: 'all' }));
+      }
+      setSupabaseError(null);
+      if (target) {
+        logAudit(
+          'delete',
+          'machine',
+          target.id,
+          target.name,
+          `Xóa máy "${target.name}" khỏi danh mục`,
+          target.code,
+          target.name
+        );
+      }
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi xóa máy trên Supabase')
+      );
     }
-    enqueueSupabaseSync(() => syncDeleteMachine(id));
   };
 
   const handleOpenAddModal = (defaultMachine?: MachineProject) => {
@@ -542,91 +784,262 @@ export default function App() {
     }
   };
 
-  const handleSaveTask = (
+  const handleSaveTask = async (
     taskData: Omit<WorkTask, 'id'>,
     existingId?: string
   ) => {
-    if (existingId) {
-      const updated: WorkTask = { ...taskData, id: existingId };
-      setTasks((prev) =>
-        prev.map((item) => (item.id === existingId ? updated : item))
-      );
-      enqueueSupabaseSync(() => syncUpsertTask(updated));
-    } else {
-      const created: WorkTask = {
-        ...taskData,
-        id: createTaskId(),
-      };
-      setTasks((prev) => [created, ...prev]);
-      enqueueSupabaseSync(() => syncUpsertTask(created));
-    }
-    setIsTaskModalOpen(false);
-    setEditingTask(null);
-    setTaskDefaultMachineId(undefined);
-  };
-
-  const handleInlineStatusChange = (taskId: string, status: TaskStatus) => {
-    const target = tasks.find((t) => t.id === taskId);
-    setTasks((prev) =>
-      prev.map((task) =>
-        task.id === taskId
-          ? {
-              ...task,
-              status,
-              progress: resolveProgressForStatus(task.progress, status),
-            }
-          : task
-      )
+    const machine = machines.find(
+      (m) => m.id === taskData.machineId || m.name === taskData.mainContent
     );
-    if (target) {
-      enqueueSupabaseSync(() =>
-        syncUpsertTask({
-          ...target,
-          status,
-          progress: resolveProgressForStatus(target.progress, status),
-        })
+    try {
+      if (existingId) {
+        const previous = tasks.find((t) => t.id === existingId);
+        const updated: WorkTask = { ...taskData, id: existingId };
+        await syncUpsertTask(updated);
+        setTasks((prev) =>
+          prev.map((item) => (item.id === existingId ? updated : item))
+        );
+        setSupabaseError(null);
+
+        const diffs: string[] = [];
+        if (previous) {
+          if (previous.status !== taskData.status) {
+            diffs.push(`Trạng thái: "${previous.status}" -> "${taskData.status}"`);
+          }
+          if (previous.progress !== taskData.progress) {
+            diffs.push(`Tiến độ: ${previous.progress}% -> ${taskData.progress}%`);
+          }
+          if (previous.targetDate !== taskData.targetDate) {
+            diffs.push(`Kế hoạch: ${previous.targetDate} -> ${taskData.targetDate}`);
+          }
+          const prevAssignees = previous.assigneeIds || (previous.assigneeId ? [previous.assigneeId] : []);
+          const nextAssignees = taskData.assigneeIds || (taskData.assigneeId ? [taskData.assigneeId] : []);
+          if (JSON.stringify(prevAssignees) !== JSON.stringify(nextAssignees)) {
+            diffs.push(`Phân công: ${nextAssignees.length} thành viên phụ trách`);
+          }
+        }
+        const details =
+          diffs.length > 0
+            ? diffs.join(', ')
+            : `Cập nhật nội dung chi tiết công việc "${taskData.mainContent}"`;
+
+        logAudit(
+          'update',
+          'task',
+          existingId,
+          taskData.mainContent,
+          details,
+          machine?.code,
+          machine?.name
+        );
+      } else {
+        const created: WorkTask = {
+          ...taskData,
+          id: createTaskId(),
+        };
+        await syncUpsertTask(created);
+        setTasks((prev) => [created, ...prev]);
+        setSupabaseError(null);
+        logAudit(
+          'create',
+          'task',
+          created.id,
+          created.mainContent,
+          `Tạo công việc mới: "${created.mainContent}" (Hạn: ${created.targetDate}, Tiến độ: ${created.progress}%)`,
+          machine?.code,
+          machine?.name
+        );
+      }
+      setIsTaskModalOpen(false);
+      setEditingTask(null);
+      setTaskDefaultMachineId(undefined);
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi lưu công việc lên Supabase')
       );
     }
   };
 
-  const handleInlineProgressChange = (taskId: string, progress: number) => {
+  const handleInlineStatusChange = async (taskId: string, status: TaskStatus) => {
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target) return;
+    const updated = {
+      ...target,
+      status,
+      progress: resolveProgressForStatus(target.progress, status),
+    };
+    try {
+      await syncUpsertTask(updated);
+      setTasks((prev) =>
+        prev.map((task) => (task.id === taskId ? updated : task))
+      );
+      setSupabaseError(null);
+      const machine = machines.find(
+        (m) => m.id === target.machineId || m.name === target.mainContent
+      );
+      logAudit(
+        'status_change',
+        'task',
+        target.id,
+        target.mainContent,
+        `Cập nhật trạng thái từ "${target.status}" -> "${status}"`,
+        machine?.code,
+        machine?.name
+      );
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi cập nhật trạng thái công việc trên Supabase')
+      );
+    }
+  };
+
+  const handleInlineProgressChange = async (taskId: string, progress: number) => {
     const clamped = clampProgress(progress);
     const target = tasks.find((t) => t.id === taskId);
-    setTasks((prev) =>
-      prev.map((task) =>
-        task.id === taskId ? { ...task, progress: clamped } : task
-      )
-    );
-    if (target) {
-      enqueueSupabaseSync(() =>
-        syncUpsertTask({ ...target, progress: clamped })
+    if (!target) return;
+    const updated = { ...target, progress: clamped };
+    try {
+      await syncUpsertTask(updated);
+      setTasks((prev) =>
+        prev.map((task) => (task.id === taskId ? updated : task))
+      );
+      setSupabaseError(null);
+      const machine = machines.find(
+        (m) => m.id === target.machineId || m.name === target.mainContent
+      );
+      logAudit(
+        'progress_update',
+        'task',
+        target.id,
+        target.mainContent,
+        `Cập nhật tiến độ từ ${target.progress}% -> ${clamped}%`,
+        machine?.code,
+        machine?.name
+      );
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi cập nhật tiến độ công việc trên Supabase')
       );
     }
   };
 
-  const handleConfirmDelete = (taskId: string) => {
-    setTasks((prev) => prev.filter((task) => task.id !== taskId));
-    setDeletingTask(null);
-    enqueueSupabaseSync(() => syncDeleteTask(taskId));
+  const handleConfirmDelete = async (taskId: string) => {
+    const target = tasks.find((t) => t.id === taskId);
+    try {
+      await syncDeleteTask(taskId);
+      setTasks((prev) => prev.filter((task) => task.id !== taskId));
+      setDeletingTask(null);
+      setSupabaseError(null);
+      if (target) {
+        const machine = machines.find(
+          (m) => m.id === target.machineId || m.name === target.mainContent
+        );
+        logAudit(
+          'delete',
+          'task',
+          target.id,
+          target.mainContent,
+          `Xóa công việc "${target.mainContent}"`,
+          machine?.code,
+          machine?.name
+        );
+      }
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi xóa công việc trên Supabase')
+      );
+    }
   };
 
-  const handleUpdateMembers = (nextMembers: TeamMember[]) => {
-    const previousMembers = members;
-    setMembers(nextMembers);
-    const validIds = new Set(nextMembers.map((m) => m.id));
-    if (filter.assigneeId !== 'all' && !validIds.has(filter.assigneeId)) {
-      setFilter((prev) => ({ ...prev, assigneeId: 'all' }));
+  const handlePreviewImageGroup = (
+    images: AttachmentItem[],
+    initialIndex = 0
+  ) => {
+    setLightboxImages(images);
+    setLightboxInitialIndex(initialIndex);
+    setIsLightboxOpen(true);
+  };
+
+  const handleOpenAttachment = (attachment: AttachmentItem) => {
+    if (isImageFile(attachment.name, attachment.mimeType)) {
+      setLightboxImages([attachment]);
+      setLightboxInitialIndex(0);
+      setIsLightboxOpen(true);
+    } else if (attachment.viewUrl || attachment.externalUrl) {
+      window.open(
+        attachment.viewUrl || attachment.externalUrl,
+        '_blank',
+        'noopener,noreferrer'
+      );
+    } else {
+      setPreviewAttachment(attachment);
     }
-    enqueueSupabaseSync(() =>
-      syncSaveAllMembers(nextMembers, previousMembers)
-    );
+  };
+
+  const handleDeleteTaskAttachment = async (taskId: string, attachmentId: string) => {
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target) return;
+    const deletedAtt = target.attachments.find((a) => a.id === attachmentId);
+    const updatedTask: WorkTask = {
+      ...target,
+      attachments: target.attachments.filter((a) => a.id !== attachmentId),
+    };
+    try {
+      await syncUpsertTask(updatedTask);
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? updatedTask : t)));
+      setSupabaseError(null);
+      const machine = machines.find(
+        (m) => m.id === target.machineId || m.name === target.mainContent
+      );
+      logAudit(
+        'delete',
+        'task',
+        taskId,
+        target.mainContent,
+        `Xoá file đính kèm "${deletedAtt?.name || attachmentId}" khỏi công việc "${target.mainContent}"`,
+        machine?.code,
+        machine?.name
+      );
+      setPushToast({
+        isError: false,
+        message: `Đã xoá file đính kèm "${deletedAtt?.name || 'file'}" khỏi công việc.`,
+      });
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi xoá file đính kèm trên Supabase')
+      );
+    }
+  };
+
+  const handleUpdateMembers = async (nextMembers: TeamMember[]) => {
+    const previousMembers = members;
+    try {
+      await syncSaveAllMembers(nextMembers, previousMembers);
+      setMembers(nextMembers);
+      setSupabaseError(null);
+      logAudit(
+        'permission_change',
+        'member',
+        'team-update',
+        'Thành viên & Phân quyền',
+        `Cập nhật danh sách tài khoản và ma trận phân quyền (${nextMembers.length} thành viên)`
+      );
+      const validIds = new Set(nextMembers.map((m) => m.id));
+      if (filter.assigneeId !== 'all' && !validIds.has(filter.assigneeId)) {
+        setFilter((prev) => ({ ...prev, assigneeId: 'all' }));
+      }
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi cập nhật danh sách thành viên trên Supabase')
+      );
+    }
   };
 
   const handleResetFilter = () => {
     setFilter(INITIAL_FILTER);
   };
 
-  const handleAddOvertime = (
+  const handleAddOvertime = async (
     data: Omit<OvertimeEntry, 'id' | 'createdAt'>
   ) => {
     const created: OvertimeEntry = {
@@ -634,112 +1047,283 @@ export default function App() {
       id: createOvertimeId(),
       createdAt: getTodayIsoDate(),
     };
-    setOvertimeEntries((prev) => [created, ...prev]);
-    enqueueSupabaseSync(() => syncUpsertOvertime(created));
+    try {
+      await syncUpsertOvertime(created);
+      setOvertimeEntries((prev) => [created, ...prev]);
+      setSupabaseError(null);
+      logAudit(
+        'create',
+        'overtime',
+        created.id,
+        created.content,
+        `Báo giờ tăng ca ngày ${created.date}: ${created.hours}h (${created.dayType}) - ${created.content}`
+      );
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi lưu báo giờ tăng ca lên Supabase')
+      );
+    }
   };
 
-  const handleUpdateOvertime = (
+  const handleUpdateOvertime = async (
     id: string,
     data: Omit<OvertimeEntry, 'id' | 'createdAt'>
   ) => {
     const existing = overtimeEntries.find((e) => e.id === id);
-    setOvertimeEntries((prev) =>
-      prev.map((entry) => (entry.id === id ? { ...entry, ...data } : entry))
-    );
-    if (existing) {
-      enqueueSupabaseSync(() => syncUpsertOvertime({ ...existing, ...data }));
+    if (!existing) return;
+    const updated = { ...existing, ...data };
+    try {
+      await syncUpsertOvertime(updated);
+      setOvertimeEntries((prev) =>
+        prev.map((entry) => (entry.id === id ? updated : entry))
+      );
+      setSupabaseError(null);
+      logAudit(
+        'update',
+        'overtime',
+        id,
+        data.content,
+        `Cập nhật giờ tăng ca: ${data.hours}h (${data.dayType}) - ${data.content}`
+      );
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi cập nhật giờ tăng ca trên Supabase')
+      );
     }
   };
 
-  const handleDeleteOvertime = (id: string) => {
-    setOvertimeEntries((prev) => prev.filter((entry) => entry.id !== id));
-    enqueueSupabaseSync(() => syncDeleteOvertime(id));
+  const handleDeleteOvertime = async (id: string) => {
+    const target = overtimeEntries.find((e) => e.id === id);
+    try {
+      await syncDeleteOvertime(id);
+      setOvertimeEntries((prev) => prev.filter((entry) => entry.id !== id));
+      setSupabaseError(null);
+      if (target) {
+        logAudit(
+          'delete',
+          'overtime',
+          id,
+          target.content,
+          `Xóa bản ghi tăng ca ngày ${target.date} (${target.hours}h)`
+        );
+      }
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi xóa báo giờ tăng ca trên Supabase')
+      );
+    }
   };
 
-  const handleSaveMaterial = (
+  const handleSaveOvertimeBatch = async (
+    entriesToUpsert: OvertimeEntry[]
+  ): Promise<void> => {
+    if (entriesToUpsert.length === 0) return;
+    try {
+      await syncUpsertOvertimeBatch(entriesToUpsert);
+      setOvertimeEntries((prev) => {
+        const idMap = new Map(entriesToUpsert.map((e) => [e.id, e]));
+        const kept = prev.map((e) => idMap.get(e.id) || e);
+        const existingIds = new Set(prev.map((e) => e.id));
+        const newOnes = entriesToUpsert.filter((e) => !existingIds.has(e.id));
+        return [...newOnes, ...kept];
+      });
+      setSupabaseError(null);
+    } catch (err) {
+      const errMsg = formatSupabaseError(
+        err,
+        'Lỗi lưu dữ liệu tăng ca lên Supabase'
+      );
+      setSupabaseError(errMsg);
+      throw err;
+    }
+  };
+
+  const handleSaveMaterial = async (
     data: Omit<MaterialItem, 'id' | 'updatedAt'>,
     existingId?: string
   ) => {
     const today = getTodayIsoDate();
-    if (existingId) {
-      const updated: MaterialItem = { ...data, id: existingId, updatedAt: today };
-      setMaterials((prev) =>
-        prev.map((item) => (item.id === existingId ? updated : item))
+    try {
+      if (existingId) {
+        const updated: MaterialItem = { ...data, id: existingId, updatedAt: today };
+        await syncUpsertMaterial(updated);
+        setMaterials((prev) =>
+          prev.map((item) => (item.id === existingId ? updated : item))
+        );
+        setSupabaseError(null);
+        logAudit(
+          'update',
+          'material',
+          existingId,
+          data.name,
+          `Cập nhật vật tư "${data.name}" (${data.specCode || 'N/A'}): SL ${data.quantity}, Trạng thái: ${data.status}`
+        );
+      } else {
+        const created: MaterialItem = {
+          ...data,
+          id: createMaterialId(),
+          updatedAt: today,
+        };
+        await syncUpsertMaterial(created);
+        setMaterials((prev) => [created, ...prev]);
+        setSupabaseError(null);
+        logAudit(
+          'create',
+          'material',
+          created.id,
+          created.name,
+          `Thêm vật tư mới "${created.name}" (${created.specCode || 'N/A'}): SL ${created.quantity}`
+        );
+      }
+      setIsMaterialModalOpen(false);
+      setEditingMaterial(null);
+      setMaterialDefaultMachineId(undefined);
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi lưu thông tin vật tư lên Supabase')
       );
-      enqueueSupabaseSync(() => syncUpsertMaterial(updated));
-    } else {
-      const created: MaterialItem = {
-        ...data,
-        id: createMaterialId(),
-        updatedAt: today,
-      };
-      setMaterials((prev) => [created, ...prev]);
-      enqueueSupabaseSync(() => syncUpsertMaterial(created));
     }
-    setIsMaterialModalOpen(false);
-    setEditingMaterial(null);
-    setMaterialDefaultMachineId(undefined);
   };
 
-  const handleMaterialStatusChange = (id: string, status: MaterialStatus) => {
+  const handleMaterialStatusChange = async (id: string, status: MaterialStatus) => {
     const today = getTodayIsoDate();
     const target = materials.find((item) => item.id === id);
-    setMaterials((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, status, updatedAt: today } : item
-      )
-    );
-    if (target) {
-      enqueueSupabaseSync(() =>
-        syncUpsertMaterial({ ...target, status, updatedAt: today })
+    if (!target) return;
+    const updated = { ...target, status, updatedAt: today };
+    try {
+      await syncUpsertMaterial(updated);
+      setMaterials((prev) =>
+        prev.map((item) => (item.id === id ? updated : item))
+      );
+      setSupabaseError(null);
+      logAudit(
+        'status_change',
+        'material',
+        target.id,
+        target.name,
+        `Đổi trạng thái vật tư "${target.name}" từ "${target.status}" -> "${status}"`
+      );
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi cập nhật trạng thái vật tư trên Supabase')
       );
     }
   };
 
-  const handleDeleteMaterial = (id: string) => {
-    setMaterials((prev) => prev.filter((item) => item.id !== id));
-    enqueueSupabaseSync(() => syncDeleteMaterial(id));
+  const handleDeleteMaterial = async (id: string) => {
+    const target = materials.find((item) => item.id === id);
+    try {
+      await syncDeleteMaterial(id);
+      setMaterials((prev) => prev.filter((item) => item.id !== id));
+      setSupabaseError(null);
+      if (target) {
+        logAudit(
+          'delete',
+          'material',
+          id,
+          target.name,
+          `Xóa vật tư "${target.name}" khỏi danh sách BOM`
+        );
+      }
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi xóa vật tư trên Supabase')
+      );
+    }
   };
 
-  const handleSaveIncident = (
+  const handleSaveIncident = async (
     data: Omit<IncidentEntry, 'id'>,
     existingId?: string
   ) => {
-    if (existingId) {
-      const updated: IncidentEntry = { ...data, id: existingId };
-      setIncidents((prev) =>
-        prev.map((entry) => (entry.id === existingId ? updated : entry))
+    try {
+      if (existingId) {
+        const updated: IncidentEntry = { ...data, id: existingId };
+        await syncUpsertIncident(updated);
+        setIncidents((prev) =>
+          prev.map((entry) => (entry.id === existingId ? updated : entry))
+        );
+        setSupabaseError(null);
+        logAudit(
+          'update',
+          'incident',
+          existingId,
+          data.machineName,
+          `Cập nhật sự cố máy "${data.machineName}": Trạng thái ${data.status}`
+        );
+      } else {
+        const created: IncidentEntry = {
+          ...data,
+          id: createIncidentId(),
+        };
+        await syncUpsertIncident(created);
+        setIncidents((prev) => [created, ...prev]);
+        setSupabaseError(null);
+        logAudit(
+          'create',
+          'incident',
+          created.id,
+          created.machineName,
+          `Báo cáo sự cố mới máy "${created.machineName}": ${created.description}`
+        );
+      }
+      setIsIncidentModalOpen(false);
+      setEditingIncident(null);
+      setIncidentDefaultMachineId(undefined);
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi lưu thông tin sự cố lên Supabase')
       );
-      enqueueSupabaseSync(() => syncUpsertIncident(updated));
-    } else {
-      const created: IncidentEntry = {
-        ...data,
-        id: createIncidentId(),
-      };
-      setIncidents((prev) => [created, ...prev]);
-      enqueueSupabaseSync(() => syncUpsertIncident(created));
     }
-    setIsIncidentModalOpen(false);
-    setEditingIncident(null);
-    setIncidentDefaultMachineId(undefined);
   };
 
-  const handleIncidentStatusChange = (id: string, status: IncidentStatus) => {
+  const handleIncidentStatusChange = async (id: string, status: IncidentStatus) => {
     const target = incidents.find((entry) => entry.id === id);
-    setIncidents((prev) =>
-      prev.map((entry) => (entry.id === id ? { ...entry, status } : entry))
-    );
-    if (target) {
-      enqueueSupabaseSync(() => syncUpsertIncident({ ...target, status }));
+    if (!target) return;
+    const updated = { ...target, status };
+    try {
+      await syncUpsertIncident(updated);
+      setIncidents((prev) =>
+        prev.map((entry) => (entry.id === id ? updated : entry))
+      );
+      setSupabaseError(null);
+      logAudit(
+        'status_change',
+        'incident',
+        target.id,
+        target.machineName,
+        `Đổi trạng thái sự cố máy "${target.machineName}" từ "${target.status}" -> "${status}"`
+      );
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi cập nhật trạng thái sự cố trên Supabase')
+      );
     }
   };
 
-  const handleDeleteIncident = (id: string) => {
-    setIncidents((prev) => prev.filter((entry) => entry.id !== id));
-    enqueueSupabaseSync(() => syncDeleteIncident(id));
+  const handleDeleteIncident = async (id: string) => {
+    const target = incidents.find((entry) => entry.id === id);
+    try {
+      await syncDeleteIncident(id);
+      setIncidents((prev) => prev.filter((entry) => entry.id !== id));
+      setSupabaseError(null);
+      if (target) {
+        logAudit(
+          'delete',
+          'incident',
+          id,
+          target.machineName,
+          `Xóa nhật ký sự cố máy "${target.machineName}"`
+        );
+      }
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi xóa sự cố trên Supabase')
+      );
+    }
   };
 
-  const handleRestoreBackup = (payload: WorkspaceBackupPayload) => {
+  const handleRestoreBackup = async (payload: WorkspaceBackupPayload) => {
     const nextMachines = payload.machines ?? machines;
     const nextMaterials = payload.materials ?? materials;
     const nextIncidents = payload.incidents ?? incidents;
@@ -756,19 +1340,35 @@ export default function App() {
     if (payload.incidents) {
       setIncidents(payload.incidents);
     }
+    if (payload.auditLogs) {
+      setAuditLogs(payload.auditLogs);
+    }
     setDetailMachineId(null);
     setFilter(INITIAL_FILTER);
 
-    enqueueSupabaseSync(() =>
-      pushWorkspaceToSupabase({
+    logAudit(
+      'import',
+      'system',
+      'backup-restore',
+      'Phục hồi dữ liệu',
+      `Khôi phục không gian làm việc từ bản sao lưu (${payload.tasks.length} công việc, ${nextMachines.length} máy)`
+    );
+
+    try {
+      await pushWorkspaceToSupabase({
         members: payload.members,
         machines: nextMachines,
         tasks: payload.tasks,
         overtimeEntries: payload.overtimeEntries,
         materials: nextMaterials,
         incidents: nextIncidents,
-      })
-    );
+      });
+      setSupabaseError(null);
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi khôi phục sao lưu lên Supabase')
+      );
+    }
   };
 
   const handlePullSupabase = async (): Promise<string> => {
@@ -789,7 +1389,7 @@ export default function App() {
   };
 
   const handlePushSupabase = async (): Promise<string> => {
-    await pushWorkspaceToSupabase({
+    const res = await pushWorkspaceToSupabase({
       members,
       machines,
       tasks,
@@ -798,8 +1398,35 @@ export default function App() {
       incidents,
     });
     setSupabaseError(null);
-    return `Đã đồng bộ toàn bộ lên Supabase (${machines.length} máy, ${tasks.length} công việc, ${overtimeEntries.length} tăng ca, ${materials.length} vật tư, ${incidents.length} sự cố, ${members.length} thành viên).`;
+    logAudit(
+      'export',
+      'system',
+      'supabase-push',
+      'Đồng bộ Supabase',
+      `Đẩy toàn bộ ${res.totalCount} bản ghi thực tế lên Supabase (${res.machinesCount} máy, ${res.tasksCount} task, ${res.materialsCount} vật tư, ${res.incidentsCount} sự cố, ${res.overtimeCount} tăng ca, ${res.membersCount} user, ${res.attachmentsCount} file)`
+    );
+    return `Đã đồng bộ toàn bộ ${res.totalCount} bản ghi lên Supabase (${res.machinesCount} máy, ${res.tasksCount} công việc, ${res.materialsCount} vật tư, ${res.incidentsCount} sự cố, ${res.overtimeCount} tăng ca, ${res.membersCount} thành viên, ${res.attachmentsCount} file).`;
   };
+
+  if (isSupabaseLoading && members.length === 0) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-900 text-white">
+        <div className="flex flex-col items-center gap-3 p-6 text-center max-w-sm">
+          <div className="w-10 h-10 border-3 border-emerald-400 border-t-transparent rounded-full animate-spin" />
+          <h3 className="font-semibold text-base text-slate-100">Đang đồng bộ dữ liệu Supabase...</h3>
+          <p className="text-xs text-slate-400">
+            Ứng dụng đang nạp dữ liệu trực tiếp từ Supabase để đảm bảo mọi thiết bị hiển thị dữ liệu giống hệt nhau.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const activeMemberList = members.length > 0 ? members : DEFAULT_TEAM_MEMBERS;
+
+  if (!currentUser) {
+    return <LoginView members={activeMemberList} onLogin={handleLoginSuccess} />;
+  }
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
@@ -808,10 +1435,13 @@ export default function App() {
         isCollapsed={isSidebarCollapsed}
         isMobileOpen={isMobileMenuOpen}
         memberCount={members.length}
+        currentUser={currentUser}
         onSelectSection={setActiveSection}
         onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
         onCloseMobile={() => setIsMobileMenuOpen(false)}
         onOpenTeamModal={() => setIsTeamModalOpen(true)}
+        onOpenUserSwitchModal={() => setIsUserSwitchModalOpen(true)}
+        onLogout={handleLogout}
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
@@ -819,12 +1449,48 @@ export default function App() {
           activeSection={activeSection}
           memberCount={members.length}
           isDriveConnected={Boolean(driveAccessToken)}
+          currentUser={currentUser}
+          isPushingSupabase={isPushingSupabase}
+          isSupabaseConnected={isSupabaseConnected}
+          isSupabaseSyncing={isSupabaseSyncing}
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
           onOpenTeamModal={() => setIsTeamModalOpen(true)}
+          onOpenUserSwitchModal={() => setIsUserSwitchModalOpen(true)}
+          onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
+          onOpenSupabaseModal={() => setIsSupabaseModalOpen(true)}
+          onManualRefreshSupabase={() => void refreshWorkspace(false)}
+          onManualPushSupabase={handleManualPushSupabase}
           onQuickAdd={handleQuickAdd}
+          onLogout={handleLogout}
         />
 
         <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-6 space-y-5">
+          {pushToast && (
+            <div
+              role="alert"
+              className={`rounded-lg px-4 py-3 text-sm flex items-start justify-between gap-3 shadow-xs ${
+                pushToast.isError
+                  ? 'bg-red-50 border border-red-200 text-red-900'
+                  : 'bg-emerald-50 border border-emerald-300 text-emerald-900'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                {!pushToast.isError && (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                )}
+                <span>{pushToast.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPushToast(null)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer p-0.5"
+                aria-label="Đóng thông báo"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
           {storageError && (
             <div
               role="alert"
@@ -837,9 +1503,42 @@ export default function App() {
           {supabaseError && (
             <div
               role="alert"
-              className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 text-sm text-amber-900"
+              className="bg-red-50 border-2 border-red-300 rounded-xl p-4 text-sm text-red-900 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-in fade-in"
             >
-              {supabaseError}
+              <div className="flex items-start gap-3">
+                <div className="p-1.5 bg-red-100 rounded-lg text-red-700 shrink-0 mt-0.5">
+                  <AlertTriangle className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h4 className="font-semibold text-red-950">Lỗi kết nối / đồng bộ Supabase</h4>
+                  <p className="text-red-800 text-xs sm:text-sm mt-0.5">{supabaseError}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void refreshWorkspace(false)}
+                  className="px-3 py-1.5 text-xs font-medium bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 shadow-xs"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Thử lại</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsSupabaseModalOpen(true)}
+                  className="px-3 py-1.5 text-xs font-medium bg-white hover:bg-red-50 text-red-700 border border-red-300 rounded-lg transition-colors cursor-pointer"
+                >
+                  Kiểm tra cấu hình
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSupabaseError(null)}
+                  className="p-1 text-red-400 hover:text-red-700 cursor-pointer"
+                  aria-label="Đóng"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           )}
 
@@ -882,11 +1581,14 @@ export default function App() {
                 totalTaskCount={tasks.length}
                 members={members}
                 machines={machines}
+                currentUser={currentUser}
                 onStatusChange={handleInlineStatusChange}
                 onProgressChange={handleInlineProgressChange}
                 onEditTask={handleOpenEditModal}
                 onDeleteTask={setDeletingTask}
-                onPreviewAttachment={setPreviewAttachment}
+                onPreviewAttachment={handleOpenAttachment}
+                onPreviewImageGroup={handlePreviewImageGroup}
+                onDeleteAttachment={handleDeleteTaskAttachment}
                 onOpenMachineDetail={(machine) => setDetailMachineId(machine.id)}
                 onOpenAddModal={() => handleOpenAddModal()}
                 onResetFilter={handleResetFilter}
@@ -898,9 +1600,16 @@ export default function App() {
             <OvertimeView
               entries={overtimeEntries}
               members={members}
+              machines={machines}
+              tasks={tasks}
+              currentUser={currentUser}
               onAddEntry={handleAddOvertime}
               onUpdateEntry={handleUpdateOvertime}
               onDeleteEntry={handleDeleteOvertime}
+              onSaveBatch={handleSaveOvertimeBatch}
+              onAuditLog={(action, targetType, targetId, targetName, details) => {
+                logAudit(action, targetType, targetId, targetName, details);
+              }}
             />
           )}
 
@@ -941,10 +1650,21 @@ export default function App() {
               }}
               onStatusChange={handleIncidentStatusChange}
               onDeleteEntry={handleDeleteIncident}
-              onPreviewAttachment={setPreviewAttachment}
+              onPreviewAttachment={handleOpenAttachment}
               onOpenMachineDetail={(machine) => setDetailMachineId(machine.id)}
             />
           )}
+
+          {activeSection === 'audit' && (
+            <AuditLogView
+              logs={auditLogs}
+              members={members}
+              machines={machines}
+              currentUser={currentUser}
+            />
+          )}
+
+
 
           {activeSection === 'drive' && (
             <DriveView
@@ -990,6 +1710,7 @@ export default function App() {
         materials={materials}
         incidents={incidents}
         members={members}
+        auditLogs={auditLogs}
         onClose={() => setDetailMachineId(null)}
         onEditMachine={(machine) => {
           setEditingMachine(machine);
@@ -1006,7 +1727,7 @@ export default function App() {
           setIncidentDefaultMachineId(machine.id);
           setIsIncidentModalOpen(true);
         }}
-        onPreviewAttachment={setPreviewAttachment}
+        onPreviewAttachment={handleOpenAttachment}
       />
 
       <MachineFormModal
@@ -1034,6 +1755,7 @@ export default function App() {
         }}
         onQuickCreateMachine={handleQuickCreateMachine}
         onSave={handleSaveTask}
+        onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
       />
 
       <MaterialFormModal
@@ -1064,10 +1786,12 @@ export default function App() {
         }}
         onQuickCreateMachine={handleQuickCreateMachine}
         onSave={handleSaveIncident}
+        onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
       />
 
       <TeamModal
         isOpen={isTeamModalOpen}
+        currentUser={currentUser}
         members={members}
         onClose={() => setIsTeamModalOpen(false)}
         onUpdateMembers={handleUpdateMembers}
@@ -1082,6 +1806,59 @@ export default function App() {
       <AttachmentPreviewModal
         attachment={previewAttachment}
         onClose={() => setPreviewAttachment(null)}
+      />
+
+      <ImageLightboxModal
+        isOpen={isLightboxOpen}
+        images={lightboxImages}
+        initialIndex={lightboxInitialIndex}
+        onClose={() => setIsLightboxOpen(false)}
+      />
+
+      <GoogleDriveWebhookModal
+        isOpen={isDriveWebhookModalOpen}
+        onClose={() => setIsDriveWebhookModalOpen(false)}
+        onWebhookUpdated={() =>
+          setPushToast({
+            isError: false,
+            message: 'Đã lưu và kết nối cấu hình Google Drive Webhook thành công!',
+          })
+        }
+      />
+
+      <SupabaseConfigModal
+        isOpen={isSupabaseModalOpen}
+        onClose={() => setIsSupabaseModalOpen(false)}
+        onConfigSaved={() => {
+          setIsSupabaseConnected(true);
+          void refreshWorkspace(false);
+        }}
+      />
+
+      <UserSwitchModal
+        isOpen={isUserSwitchModalOpen}
+        currentUser={currentUser}
+        members={members}
+        onClose={() => setIsUserSwitchModalOpen(false)}
+        onLogout={handleLogout}
+        onSelectUser={(user) => {
+          setCurrentUser(user);
+          try {
+            window.localStorage.setItem(AUTH_SESSION_KEY, user.id);
+            window.localStorage.setItem(ACTIVE_USER_STORAGE_KEY, user.id);
+          } catch {
+            // ignore
+          }
+          logAudit(
+            'login',
+            'member',
+            user.id,
+            user.name,
+            `Đăng nhập/chuyển sang tài khoản ${user.name} (@${user.username}) - ${
+              user.isAdmin ? 'Admin cấp cao' : 'Kỹ sư'
+            }`
+          );
+        }}
       />
     </div>
   );
