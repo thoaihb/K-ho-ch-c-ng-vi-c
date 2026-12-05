@@ -3,12 +3,6 @@ import {
   Check,
   Circle,
   Cloud,
-  FileSpreadsheet,
-  FileText,
-  HardDrive,
-  Image as ImageIcon,
-  Layers,
-  Loader2,
   Paperclip,
   Plus,
   Trash2,
@@ -31,21 +25,6 @@ import {
   MachineSelectWithQuickAdd,
   QuickAddMachineInput,
 } from './MachineSelectWithQuickAdd';
-import {
-  isCadFile,
-  isExcelFile,
-  isImageFile,
-  isPdfFile,
-  isWordFile,
-} from '../utils/imageCompressor';
-import {
-  extractGoogleDriveFileId,
-  getGoogleDriveDirectImageUrl,
-  getGoogleDriveDownloadUrl,
-  getGoogleDriveWebhookUrl,
-  isDriveAttachment,
-  uploadFileToGoogleDriveWebhook,
-} from '../services/googleDriveWebhook';
 
 interface IncidentFormModalProps {
   isOpen: boolean;
@@ -57,7 +36,6 @@ interface IncidentFormModalProps {
   onClose: () => void;
   onQuickCreateMachine: (data: QuickAddMachineInput) => MachineProject;
   onSave: (data: Omit<IncidentEntry, 'id'>, existingId?: string) => void;
-  onOpenDriveWebhookModal?: () => void;
 }
 
 const MAX_INLINE_FILE_BYTES = 512 * 1024;
@@ -72,7 +50,6 @@ export function IncidentFormModal({
   onClose,
   onQuickCreateMachine,
   onSave,
-  onOpenDriveWebhookModal,
 }: IncidentFormModalProps) {
   const [occurredAt, setOccurredAt] = useState(getTodayIsoDate());
   const [repairTime, setRepairTime] = useState('');
@@ -85,24 +62,13 @@ export function IncidentFormModal({
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
   const [customFileName, setCustomFileName] = useState('');
   const [fileNotice, setFileNotice] = useState('');
-  const [isUploadingFiles, setIsUploadingFiles] = useState(false);
   const [isDrivePickerOpen, setIsDrivePickerOpen] = useState(false);
-  const [driveWebhookUrl, setDriveWebhookUrl] = useState(() => getGoogleDriveWebhookUrl());
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const machinesRef = useRef(machines);
   machinesRef.current = machines;
   const membersRef = useRef(members);
   membersRef.current = members;
-
-  useEffect(() => {
-    setDriveWebhookUrl(getGoogleDriveWebhookUrl());
-    const handleUrlChange = () => {
-      setDriveWebhookUrl(getGoogleDriveWebhookUrl());
-    };
-    window.addEventListener('drive-webhook-url-changed', handleUrlChange);
-    return () => window.removeEventListener('drive-webhook-url-changed', handleUrlChange);
-  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -159,43 +125,47 @@ export function IncidentFormModal({
     if (files.length === 0) return;
 
     setFileNotice('');
-    const webhookUrl = getGoogleDriveWebhookUrl();
+    const added: AttachmentItem[] = [];
+    let largeFileCount = 0;
 
-    if (!webhookUrl) {
-      setFileNotice(
-        '⚠ Chưa cấu hình Google Drive Webhook URL! Không thể tải file lên Drive. Vui lòng bấm "Cài đặt Drive Webhook" bên dưới để nhập Webhook URL của bạn trước.'
-      );
-      e.target.value = '';
-      return;
-    }
-
-    setIsUploadingFiles(true);
-    setFileNotice('Đang nén ảnh và chuẩn bị tải lên Google Drive...');
-    try {
-      const uploadedItems: AttachmentItem[] = [];
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        setFileNotice(
-          `Đang tải lên Google Drive (${i + 1}/${files.length}): ${file.name}...`
-        );
-        const att = await uploadFileToGoogleDriveWebhook(file, {
-          folderName: 'DU_AN_TU_DONG_HOA_FILES',
-          subFolder: machineName.trim() || 'Nhật ký sự cố',
-          onProgress: (statusMsg) => setFileNotice(statusMsg),
+    for (const file of files) {
+      if (file.size <= MAX_INLINE_FILE_BYTES) {
+        const dataUrl = await new Promise<string | undefined>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () =>
+            resolve(
+              typeof reader.result === 'string' ? reader.result : undefined
+            );
+          reader.onerror = () => resolve(undefined);
+          reader.readAsDataURL(file);
         });
-        uploadedItems.push(att);
+        added.push({
+          id: `inc-att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name,
+          size: file.size,
+          mimeType: file.type || 'application/octet-stream',
+          dataUrl,
+          addedAt: getTodayIsoDate(),
+        });
+      } else {
+        largeFileCount += 1;
+        added.push({
+          id: `inc-att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name,
+          size: file.size,
+          mimeType: file.type || 'application/octet-stream',
+          addedAt: getTodayIsoDate(),
+        });
       }
-      setAttachments((prev) => [...prev, ...uploadedItems]);
-      setFileNotice(
-        `✓ Đã tải lên Google Drive thành công ${uploadedItems.length} file vào thư mục DU_AN_TU_DONG_HOA_FILES!`
-      );
-    } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      setFileNotice(`Lỗi tải lên Google Drive: ${errorMsg}`);
-    } finally {
-      setIsUploadingFiles(false);
-      e.target.value = '';
     }
+
+    setAttachments((prev) => [...prev, ...added]);
+    if (largeFileCount > 0) {
+      setFileNotice(
+        'File lớn hơn 512 KB chỉ lưu thông tin tên file để tránh vượt giới hạn bộ nhớ trình duyệt.'
+      );
+    }
+    e.target.value = '';
   };
 
   const handleAddCustomAttachment = () => {
@@ -205,7 +175,6 @@ export function IncidentFormModal({
     const displayName = isUrl
       ? trimmed.split('/').filter(Boolean).pop() || trimmed
       : trimmed;
-    const driveFileId = isUrl ? extractGoogleDriveFileId(trimmed) : null;
 
     setAttachments((prev) => [
       ...prev,
@@ -215,14 +184,6 @@ export function IncidentFormModal({
         size: 0,
         mimeType: isUrl ? 'text/uri-list' : 'application/octet-stream',
         externalUrl: isUrl ? trimmed : undefined,
-        viewUrl: isUrl ? trimmed : undefined,
-        ...(driveFileId
-          ? {
-              driveFileId,
-              directImageUrl: getGoogleDriveDirectImageUrl(driveFileId),
-              downloadUrl: getGoogleDriveDownloadUrl(driveFileId),
-            }
-          : {}),
         addedAt: getTodayIsoDate(),
       },
     ]);
@@ -414,62 +375,17 @@ export function IncidentFormModal({
           </div>
 
           <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="block text-xs font-semibold text-slate-700">
-                File đính kèm (Ảnh hiện trường, ảnh sau khắc phục, tài liệu...)
-              </span>
-              {onOpenDriveWebhookModal && (
-                <button
-                  type="button"
-                  onClick={onOpenDriveWebhookModal}
-                  className={`inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer ${
-                    driveWebhookUrl
-                      ? 'text-emerald-700 hover:text-emerald-900'
-                      : 'text-amber-700 hover:text-amber-900 underline'
-                  }`}
-                >
-                  <HardDrive className="w-3.5 h-3.5" />
-                  <span>
-                    {driveWebhookUrl
-                      ? '✓ Đã kết nối Google Drive'
-                      : '⚠ Cài đặt Drive Webhook'}
-                  </span>
-                </button>
-              )}
-            </div>
-
-            {!driveWebhookUrl && onOpenDriveWebhookModal && (
-              <div className="mb-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center justify-between gap-2">
-                <span>
-                  Chưa cấu hình Webhook URL. File tải lên cần Webhook để lưu vào Google Drive cá nhân.
-                </span>
-                <button
-                  type="button"
-                  onClick={onOpenDriveWebhookModal}
-                  className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-semibold rounded shrink-0 cursor-pointer text-[11px]"
-                >
-                  Cài đặt ngay
-                </button>
-              </div>
-            )}
-
+            <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+              File đính kèm (Ảnh hiện trường, ảnh sau khắc phục, tài liệu PDF...)
+            </span>
             <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
-              <label
-                className={`inline-flex items-center justify-center gap-2 px-3.5 h-10 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0 ${
-                  isUploadingFiles ? 'opacity-60 pointer-events-none' : ''
-                }`}
-              >
-                {isUploadingFiles ? (
-                  <Loader2 className="w-4 h-4 text-blue-600 animate-spin" />
-                ) : (
-                  <Upload className="w-4 h-4 text-slate-500" aria-hidden="true" />
-                )}
-                <span>{isUploadingFiles ? 'Đang tải lên...' : 'Tải file lên'}</span>
+              <label className="inline-flex items-center justify-center gap-2 px-3.5 h-10 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0">
+                <Upload className="w-4 h-4 text-slate-500" aria-hidden="true" />
+                <span>Tải file lên</span>
                 <input
                   id="inc-file-upload"
                   type="file"
                   multiple
-                  disabled={isUploadingFiles}
                   onChange={handleFileUpload}
                   className="sr-only"
                 />
@@ -490,7 +406,7 @@ export function IncidentFormModal({
                 <input
                   type="text"
                   aria-label="Hoặc nhập tên tài liệu / đường dẫn"
-                  placeholder="Hoặc nhập tên tài liệu / link URL Google Drive..."
+                  placeholder="Hoặc nhập tên tài liệu / link URL..."
                   value={customFileName}
                   onChange={(e) => setCustomFileName(e.target.value)}
                   onKeyDown={(e) => {
@@ -513,75 +429,38 @@ export function IncidentFormModal({
             </div>
 
             {fileNotice && (
-              <p
-                className={`mt-2 text-xs font-medium rounded-md p-2.5 flex items-start gap-1.5 ${
-                  fileNotice.startsWith('✓')
-                    ? 'text-emerald-800 bg-emerald-50 border border-emerald-200'
-                    : fileNotice.startsWith('⚠') || fileNotice.startsWith('Lỗi')
-                    ? 'text-rose-800 bg-rose-50 border border-rose-200'
-                    : 'text-blue-700 bg-blue-50 border border-blue-200'
-                }`}
-              >
-                <span>{fileNotice}</span>
-              </p>
+              <p className="mt-1.5 text-xs text-amber-700">{fileNotice}</p>
             )}
 
             {attachments.length > 0 && (
-              <ul className="mt-2.5 divide-y divide-slate-200 border border-slate-200 rounded-lg bg-slate-50/50">
-                {attachments.map((att) => {
-                  const isImg = isImageFile(att.name, att.mimeType);
-                  const isCad = isCadFile(att.name);
-                  const isPdf = isPdfFile(att.name, att.mimeType);
-                  const isXls = isExcelFile(att.name, att.mimeType);
-                  const isDoc = isWordFile(att.name);
-                  const isDrive = isDriveAttachment(att);
-
-                  return (
-                    <li
-                      key={att.id}
-                      className="px-3 py-2 flex items-center justify-between gap-3 text-xs"
+              <ul className="mt-2.5 divide-y divide-slate-200 border border-slate-200 rounded-lg">
+                {attachments.map((att) => (
+                  <li
+                    key={att.id}
+                    className="px-3 py-2 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Paperclip
+                        className="w-3.5 h-3.5 text-slate-400 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="font-medium text-slate-800 truncate">
+                        {att.name}
+                      </span>
+                      <span className="font-mono text-slate-400 shrink-0">
+                        ({formatFileSize(att.size)})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveAttachment(att.id)}
+                      aria-label={`Gỡ file ${att.name}`}
+                      className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
                     >
-                      <div className="flex items-center gap-2 min-w-0">
-                        {isImg ? (
-                          <ImageIcon className="w-4 h-4 text-blue-600 shrink-0" />
-                        ) : isCad ? (
-                          <Layers className="w-4 h-4 text-amber-600 shrink-0" />
-                        ) : isPdf ? (
-                          <FileText className="w-4 h-4 text-rose-600 shrink-0" />
-                        ) : isXls ? (
-                          <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
-                        ) : isDoc ? (
-                          <FileText className="w-4 h-4 text-blue-600 shrink-0" />
-                        ) : (
-                          <Paperclip className="w-3 h-3 text-slate-400 shrink-0" />
-                        )}
-                        <span className="font-medium text-slate-800 truncate">
-                          {att.name}
-                        </span>
-                        <span className="font-mono text-slate-400 shrink-0">
-                          ({formatFileSize(att.size)})
-                        </span>
-                        {isDrive ? (
-                          <span className="text-[10px] px-1.5 py-0.5 bg-emerald-100 text-emerald-800 font-semibold rounded shrink-0 border border-emerald-200">
-                            ✓ Google Drive
-                          </span>
-                        ) : (
-                          <span className="text-[10px] px-1.5 py-0.5 bg-amber-100 text-amber-800 font-semibold rounded shrink-0 border border-amber-200">
-                            ⚠ Lưu tạm trình duyệt
-                          </span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveAttachment(att.id)}
-                        aria-label={`Gỡ file ${att.name}`}
-                        className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </li>
-                  );
-                })}
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
               </ul>
             )}
           </div>

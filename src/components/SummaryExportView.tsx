@@ -1,10 +1,7 @@
-import { ChangeEvent, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, useMemo, useState } from 'react';
 import {
-  Camera,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Cloud,
   Copy,
   Database,
@@ -13,10 +10,7 @@ import {
   FileJson,
   FileSpreadsheet,
   Loader2,
-  Printer,
   RefreshCw,
-  Share2,
-  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
@@ -40,34 +34,28 @@ import {
   uploadFileToDrive,
 } from '../services/googleDrive';
 import { GoogleSignInButton } from './GoogleSignInButton';
-import { isSupabaseConfigured } from '../services/supabaseClient';
-import { buildSupabaseInsertSql } from '../services/supabaseSync';
+import { buildMachinesCsv, computeMachineStats } from '../utils/machines';
+import {
+  buildIncidentsCsv,
+  buildMaterialsCsv,
+  computeIncidentStats,
+  computeMaterialStats,
+} from '../utils/operations';
 import {
   buildBackupJson,
   buildOvertimeCsv,
   buildWorkplanCsv,
+  computeMemberOvertimeBreakdown,
+  computeOvertimeStats,
+  formatHours,
+  formatMonthVi,
+  getMonthKey,
   parseAndValidateBackupJson,
   triggerTextDownload,
 } from '../utils/overtime';
-import { buildMachinesCsv } from '../utils/machines';
-import { buildIncidentsCsv, buildMaterialsCsv } from '../utils/operations';
-import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
-import {
-  DateFilterBasis,
-  PeriodRange,
-  buildMachinePerformanceList,
-  buildMemberPerformanceList,
-  buildTimeSeriesData,
-  computeKpiMetrics,
-  exportDashboardExcel,
-  filterTasksInPeriod,
-  getCurrentPeriod,
-} from '../utils/dashboardPeriod';
-import { PeriodSelector } from './dashboard/PeriodSelector';
-import { KpiCards } from './dashboard/KpiCards';
-import { DashboardCharts } from './dashboard/DashboardCharts';
-import { DetailedTasksTable } from './dashboard/DetailedTasksTable';
-import { renderOvertimeElementToCanvas } from '../utils/overtimeExport';
+import { isSupabaseConfigured } from '../services/supabaseClient';
+import { buildSupabaseInsertSql } from '../services/supabaseSync';
+import { computeSummaryStats, getTodayIsoDate } from '../utils/workplan';
 
 interface SummaryExportViewProps {
   tasks: WorkTask[];
@@ -96,28 +84,19 @@ export function SummaryExportView({
   onPushSupabase,
   onRestoreBackup,
 }: SummaryExportViewProps) {
-  // -------------------------------------------------------------------------
-  // Period & Filter State
-  // -------------------------------------------------------------------------
-  const [period, setPeriod] = useState<PeriodRange>(() => getCurrentPeriod('week'));
-  const [selectedMachineId, setSelectedMachineId] = useState<string>('all');
-  const [selectedAssigneeId, setSelectedAssigneeId] = useState<string>('all');
-  const [dateBasis, setDateBasis] = useState<DateFilterBasis>('either');
-
-  // UI state
+  const defaultMonth = getMonthKey(getTodayIsoDate());
+  const [selectedMonth, setSelectedMonth] = useState(defaultMonth);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
-  const [isCapturingImage, setIsCapturingImage] = useState(false);
-  const [isExportingExcel, setIsExportingExcel] = useState(false);
-  const [showBackupTools, setShowBackupTools] = useState(false);
-
-  // Backup & sync modal state
-  const [pendingRestore, setPendingRestore] = useState<WorkspaceBackupPayload | null>(null);
+  const [pendingRestore, setPendingRestore] =
+    useState<WorkspaceBackupPayload | null>(null);
   const [isSyncingDrive, setIsSyncingDrive] = useState(false);
   const [isSyncingDb, setIsSyncingDb] = useState(false);
-  const [supabaseSqlPreview, setSupabaseSqlPreview] = useState<string | null>(null);
+  const [supabaseSqlPreview, setSupabaseSqlPreview] = useState<string | null>(
+    null
+  );
   const [sqlCopied, setSqlCopied] = useState(false);
   const [driveOverwritePrompt, setDriveOverwritePrompt] = useState<{
     existingFile: DriveFile;
@@ -127,200 +106,119 @@ export function SummaryExportView({
     folderName: string;
   } | null>(null);
 
-  const reportContainerRef = useRef<HTMLDivElement>(null);
-
-  // -------------------------------------------------------------------------
-  // Calculations & Filtering
-  // -------------------------------------------------------------------------
-  // Tasks in current selected period
-  const tasksInPeriod = useMemo(() => {
-    return filterTasksInPeriod(
-      tasks,
-      period.startIso,
-      period.endIso,
-      dateBasis,
-      selectedMachineId,
-      selectedAssigneeId
-    );
-  }, [tasks, period, dateBasis, selectedMachineId, selectedAssigneeId]);
-
-  // Tasks in previous period (for % delta comparison)
-  const prevTasksInPeriod = useMemo(() => {
-    return filterTasksInPeriod(
-      tasks,
-      period.prevRange.startIso,
-      period.prevRange.endIso,
-      dateBasis,
-      selectedMachineId,
-      selectedAssigneeId
-    );
-  }, [tasks, period.prevRange, dateBasis, selectedMachineId, selectedAssigneeId]);
-
-  // KPI Metrics
-  const kpi = useMemo(() => {
-    return computeKpiMetrics(
-      tasksInPeriod,
-      prevTasksInPeriod,
-      overtimeEntries,
-      incidents,
-      period,
-      selectedMachineId,
-      selectedAssigneeId
-    );
-  }, [
-    tasksInPeriod,
-    prevTasksInPeriod,
-    overtimeEntries,
-    incidents,
-    period,
-    selectedMachineId,
-    selectedAssigneeId,
-  ]);
-
-  // Time-series points for Chart 1
-  const timeSeries = useMemo(() => {
-    return buildTimeSeriesData(
-      tasks,
-      overtimeEntries,
-      period,
-      dateBasis,
-      selectedMachineId,
-      selectedAssigneeId
-    );
-  }, [tasks, overtimeEntries, period, dateBasis, selectedMachineId, selectedAssigneeId]);
-
-  // Member Performance for Chart 3
-  const memberPerf = useMemo(() => {
-    return buildMemberPerformanceList(members, tasksInPeriod, overtimeEntries, period);
-  }, [members, tasksInPeriod, overtimeEntries, period]);
-
-  // Machine Performance for Chart 3
-  const machinePerf = useMemo(() => {
-    return buildMachinePerformanceList(machines, tasksInPeriod, incidents, period);
-  }, [machines, tasksInPeriod, incidents, period]);
-
-  // Reset secondary filters
-  const handleResetFilters = () => {
-    setSelectedMachineId('all');
-    setSelectedAssigneeId('all');
-    setDateBasis('either');
-  };
-
-  // -------------------------------------------------------------------------
-  // Export Actions
-  // -------------------------------------------------------------------------
-  // 1. Xuất Excel (.xlsx)
-  const handleExportExcel = async () => {
-    setIsExportingExcel(true);
-    setFeedback(null);
-    try {
-      await exportDashboardExcel(
-        period,
-        kpi,
-        tasksInPeriod,
-        members,
-        machines,
-        memberPerf,
-        machinePerf
-      );
-      setFeedback({
-        type: 'success',
-        message: `Đã xuất báo cáo Excel (.xlsx) chu kỳ ${period.label} thành công (${tasksInPeriod.length} hạng mục).`,
-      });
-    } catch (err) {
-      console.error('Excel export error:', err);
-      setFeedback({
-        type: 'error',
-        message: 'Không thể tạo tệp Excel. Vui lòng thử lại hoặc tải tệp CSV thay thế.',
-      });
-    } finally {
-      setIsExportingExcel(false);
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    if (defaultMonth) set.add(defaultMonth);
+    for (const entry of overtimeEntries) {
+      const m = getMonthKey(entry.date);
+      if (m) set.add(m);
     }
-  };
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [overtimeEntries, defaultMonth]);
 
-  // 2. Xuất CSV (.csv)
-  const handleExportCsv = () => {
-    const csv = buildWorkplanCsv(tasksInPeriod, members);
+  const workStats = useMemo(() => computeSummaryStats(tasks), [tasks]);
+  const machineStats = useMemo(() => computeMachineStats(machines), [machines]);
+  const materialStats = useMemo(
+    () => computeMaterialStats(materials),
+    [materials]
+  );
+  const incidentStats = useMemo(
+    () => computeIncidentStats(incidents),
+    [incidents]
+  );
+
+  const monthlyOvertimeEntries = useMemo(() => {
+    if (!selectedMonth) return overtimeEntries;
+    return overtimeEntries.filter(
+      (entry) => getMonthKey(entry.date) === selectedMonth
+    );
+  }, [overtimeEntries, selectedMonth]);
+
+  const overtimeStats = useMemo(
+    () => computeOvertimeStats(monthlyOvertimeEntries),
+    [monthlyOvertimeEntries]
+  );
+
+  const memberRows = useMemo(
+    () =>
+      computeMemberOvertimeBreakdown(
+        members,
+        tasks,
+        overtimeEntries,
+        selectedMonth
+      ),
+    [members, tasks, overtimeEntries, selectedMonth]
+  );
+
+  const handleExportWorkplanCsv = () => {
+    const csv = buildWorkplanCsv(tasks, members);
     triggerTextDownload(
-      `bao-cao-cong-viec-${period.label.toLowerCase().replace(/[^a-z0-9]/g, '-')}-${getTodayIsoDate()}.csv`,
+      `ke-hoach-cong-viec-${getTodayIsoDate()}.csv`,
       csv,
       'text/csv;charset=utf-8;'
     );
     setFeedback({
       type: 'success',
-      message: `Đã xuất file CSV cho chu kỳ ${period.label} (${tasksInPeriod.length} hạng mục).`,
+      message: `Đã xuất file CSV Kế hoạch công việc (${tasks.length} hạng mục).`,
     });
   };
 
-  // 3. Xuất báo cáo PDF / In ấn (A4 Landscape)
-  const handlePrintPdf = () => {
-    window.print();
+  const handleExportOvertimeCsv = (scope: 'month' | 'all') => {
+    const targetEntries =
+      scope === 'month' ? monthlyOvertimeEntries : overtimeEntries;
+    const csv = buildOvertimeCsv(targetEntries, members);
+    const suffix =
+      scope === 'month' && selectedMonth ? selectedMonth : 'toan-bo';
+    triggerTextDownload(
+      `bao-gio-tang-ca-${suffix}.csv`,
+      csv,
+      'text/csv;charset=utf-8;'
+    );
+    setFeedback({
+      type: 'success',
+      message: `Đã xuất file CSV Báo giờ tăng ca (${targetEntries.length} bản ghi).`,
+    });
   };
 
-  // 4. Copy ảnh báo cáo (Zalo)
-  const handleCopyZaloImage = async () => {
-    if (!reportContainerRef.current) return;
-    setIsCapturingImage(true);
-    setFeedback(null);
-
-    try {
-      const canvas = await renderOvertimeElementToCanvas(reportContainerRef.current);
-      const dataUrl = canvas.toDataURL('image/png');
-
-      const blob: Blob | null = await new Promise((resolve) => {
-        canvas.toBlob((b) => resolve(b), 'image/png');
-      });
-
-      if (!blob) {
-        throw new Error('Không tạo được Blob ảnh từ canvas');
-      }
-
-      // Try clipboard write
-      let copiedToClipboard = false;
-      if (typeof ClipboardItem !== 'undefined' && navigator?.clipboard?.write) {
-        try {
-          const item = new ClipboardItem({ 'image/png': blob });
-          await navigator.clipboard.write([item]);
-          copiedToClipboard = true;
-        } catch (clipErr) {
-          console.warn('Clipboard write blocked by iframe or browser permissions:', clipErr);
-        }
-      }
-
-      if (copiedToClipboard) {
-        setFeedback({
-          type: 'success',
-          message:
-            '✓ Đã sao chép ảnh báo cáo vào bộ nhớ tạm! Bạn có thể dán (Ctrl + V) trực tiếp vào khung chat Zalo.',
-        });
-      } else {
-        // Fallback: download PNG automatically
-        const a = document.createElement('a');
-        a.href = dataUrl;
-        a.download = `Bao-cao-KPI-${period.label.replace(/[^a-zA-Z0-9]/g, '-')}.png`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setFeedback({
-          type: 'success',
-          message:
-            'Đã tải ảnh báo cáo PNG về máy (do trình duyệt/iframe chặn copy trực tiếp). Bạn có thể gửi ảnh này vào Zalo!',
-        });
-      }
-    } catch (err) {
-      console.error('Image capture error:', err);
-      setFeedback({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Không thể chụp ảnh báo cáo.',
-      });
-    } finally {
-      setIsCapturingImage(false);
-    }
+  const handleExportMaterialsCsv = () => {
+    const csv = buildMaterialsCsv(materials);
+    triggerTextDownload(
+      `vat-tu-linh-kien-${getTodayIsoDate()}.csv`,
+      csv,
+      'text/csv;charset=utf-8;'
+    );
+    setFeedback({
+      type: 'success',
+      message: `Đã xuất file CSV Vật tư & Linh kiện (${materials.length} mục).`,
+    });
   };
 
-  // -------------------------------------------------------------------------
-  // Legacy / Advanced Backup & Sync Handlers
-  // -------------------------------------------------------------------------
+  const handleExportIncidentsCsv = () => {
+    const csv = buildIncidentsCsv(incidents, members);
+    triggerTextDownload(
+      `nhat-ky-su-co-${getTodayIsoDate()}.csv`,
+      csv,
+      'text/csv;charset=utf-8;'
+    );
+    setFeedback({
+      type: 'success',
+      message: `Đã xuất file CSV Nhật ký sự cố (${incidents.length} bản ghi).`,
+    });
+  };
+
+  const handleExportMachinesCsv = () => {
+    const csv = buildMachinesCsv(machines, tasks, materials, incidents);
+    triggerTextDownload(
+      `danh-muc-may-du-an-${getTodayIsoDate()}.csv`,
+      csv,
+      'text/csv;charset=utf-8;'
+    );
+    setFeedback({
+      type: 'success',
+      message: `Đã xuất file CSV Danh mục Máy / Dự án (${machines.length} máy).`,
+    });
+  };
+
   const handleDownloadBackupJson = () => {
     const json = buildBackupJson(
       members,
@@ -363,9 +261,12 @@ export function SummaryExportView({
   const handleConfirmRestore = () => {
     if (!pendingRestore) return;
     onRestoreBackup(pendingRestore);
+    const macCount = pendingRestore.machines?.length ?? 0;
+    const matCount = pendingRestore.materials?.length ?? 0;
+    const incCount = pendingRestore.incidents?.length ?? 0;
     setFeedback({
       type: 'success',
-      message: `Đã khôi phục thành công ${pendingRestore.tasks.length} công việc và dữ liệu liên quan.`,
+      message: `Đã khôi phục ${macCount} máy/dự án, ${pendingRestore.tasks.length} công việc, ${pendingRestore.overtimeEntries.length} bản ghi tăng ca, ${matCount} vật tư, ${incCount} sự cố và ${pendingRestore.members.length} thành viên.`,
     });
     setPendingRestore(null);
   };
@@ -421,12 +322,16 @@ export function SummaryExportView({
         driveAuth.onTokenExpired();
         setFeedback({
           type: 'error',
-          message: 'Phiên Google Drive đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.',
+          message:
+            'Phiên Google Drive đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.',
         });
       } else {
         setFeedback({
           type: 'error',
-          message: err instanceof Error ? err.message : 'Không thể lưu bản sao lưu lên Google Drive.',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Không thể lưu bản sao lưu lên Google Drive.',
         });
       }
     } finally {
@@ -474,12 +379,16 @@ export function SummaryExportView({
         driveAuth.onTokenExpired();
         setFeedback({
           type: 'error',
-          message: 'Phiên Google Drive đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.',
+          message:
+            'Phiên Google Drive đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.',
         });
       } else {
         setFeedback({
           type: 'error',
-          message: err instanceof Error ? err.message : 'Không thể cập nhật tệp trên Google Drive.',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Không thể cập nhật tệp trên Google Drive.',
         });
       }
     } finally {
@@ -497,19 +406,23 @@ export function SummaryExportView({
       incidents,
     });
 
-  const handleOpenSqlPreview = () => {
-    const sql = generateCurrentSql();
-    setSupabaseSqlPreview(sql);
-    setSqlCopied(false);
-  };
-
   const handleDownloadSupabaseSql = () => {
     const sql = generateCurrentSql();
     triggerTextDownload(
-      `supabase-data-${getTodayIsoDate()}.sql`,
+      `supabase-sync-${getTodayIsoDate()}.sql`,
       sql,
       'application/sql;charset=utf-8;'
     );
+    setFeedback({
+      type: 'success',
+      message:
+        'Đã xuất tệp SQL INSERT chuẩn cho 7 bảng Supabase từ dữ liệu hiện tại.',
+    });
+  };
+
+  const handleOpenSqlPreview = () => {
+    setSqlCopied(false);
+    setSupabaseSqlPreview(generateCurrentSql());
   };
 
   const handleCopySqlPreview = async () => {
@@ -521,469 +434,598 @@ export function SummaryExportView({
     } catch {
       setFeedback({
         type: 'error',
-        message: 'Không thể tự động sao chép. Vui lòng chọn và nhấn Ctrl+C thủ công.',
+        message:
+          'Không thể tự động sao chép. Vui lòng chọn và nhấn Ctrl+C thủ công.',
       });
     }
   };
 
   return (
-    <div className="space-y-5 print:space-y-4">
-      {/* Print CSS Rules */}
-      <style>{`
-        @media print {
-          @page {
-            size: A4 landscape;
-            margin: 10mm;
-          }
-          body {
-            background-color: #ffffff !important;
-            color: #000000 !important;
-            font-family: "Times New Roman", Times, serif !important;
-          }
-          header, nav, aside, .no-print {
-            display: none !important;
-          }
-          .print-full-width {
-            width: 100% !important;
-            max-width: 100% !important;
-            padding: 0 !important;
-            margin: 0 !important;
-          }
-        }
-      `}</style>
-
-      {/* Top Banner: Title & Primary Action Buttons */}
+    <div className="space-y-5">
+      {/* Month Selection Bar */}
       <section
-        aria-label="Thanh điều khiển xuất dữ liệu"
-        className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4 no-print"
+        aria-label="Kỳ thống kê báo cáo"
+        className="bg-white border border-slate-200 rounded-lg px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
       >
         <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-base font-bold text-slate-900">
-              Bảng điều khiển tổng hợp &amp; Báo cáo hoạt động
-            </h2>
-            <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-              <Sparkles className="w-3 h-3 text-blue-600" />
-              <span>Chu kỳ {period.type === 'week' ? 'Tuần' : period.type === 'month' ? 'Tháng' : period.type === 'year' ? 'Năm' : 'Tùy chọn'}</span>
-            </span>
-          </div>
+          <h2 className="text-sm font-bold text-slate-900">
+            Bảng điều khiển tổng quan hoạt động nhóm
+          </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Phân tích chuyên sâu chỉ số KPI, tiến độ thực hiện và xuất báo cáo biểu mẫu phục vụ họp giao ban &amp; gửi Zalo
+            Theo dõi tiến độ dự án, giờ tăng ca theo tháng, tình trạng vật tư
+            và nhật ký sự cố kỹ thuật
           </p>
         </div>
 
-        {/* 4 Professional Export Buttons */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Copy ảnh báo cáo Zalo */}
-          <button
-            type="button"
-            disabled={isCapturingImage}
-            onClick={() => void handleCopyZaloImage()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors cursor-pointer shadow-xs disabled:opacity-50 whitespace-nowrap"
-            title="Chụp ảnh biểu đồ và KPI để dán (Ctrl+V) gửi vào Zalo"
+        <div className="flex items-center gap-2">
+          <label
+            htmlFor="summary-month-select"
+            className="text-xs font-medium text-slate-600 whitespace-nowrap"
           >
-            {isCapturingImage ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Camera className="w-4 h-4 text-blue-100" />
-            )}
-            <span>{isCapturingImage ? 'Đang tạo ảnh...' : 'Copy ảnh Zalo'}</span>
-          </button>
-
-          {/* Xuất báo cáo PDF / In ấn */}
-          <button
-            type="button"
-            onClick={handlePrintPdf}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer shadow-xs whitespace-nowrap"
-            title="In báo cáo hoặc lưu thành file PDF (A4 ngang)"
+            Tháng thống kê:
+          </label>
+          <select
+            id="summary-month-select"
+            value={selectedMonth}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            className="h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
           >
-            <Printer className="w-4 h-4 text-slate-600" />
-            <span>Xuất PDF / In ấn</span>
-          </button>
-
-          {/* Xuất Excel (.xlsx) */}
-          <button
-            type="button"
-            disabled={isExportingExcel}
-            onClick={() => void handleExportExcel()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors cursor-pointer shadow-xs disabled:opacity-50 whitespace-nowrap"
-            title="Xuất file Excel (.xlsx) gồm Sheet Tổng quan KPI và Sheet Chi tiết công việc"
-          >
-            {isExportingExcel ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <FileSpreadsheet className="w-4 h-4 text-emerald-100" />
-            )}
-            <span>{isExportingExcel ? 'Đang tạo Excel...' : 'Xuất Excel (.xlsx)'}</span>
-          </button>
-
-          {/* Xuất CSV */}
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-            title="Xuất dữ liệu công việc dạng file CSV UTF-8"
-          >
-            <Download className="w-3.5 h-3.5 text-slate-500" />
-            <span>CSV</span>
-          </button>
+            <option value="">Tất cả các tháng</option>
+            {availableMonths.map((monthKey) => (
+              <option key={monthKey} value={monthKey}>
+                {formatMonthVi(monthKey)}
+              </option>
+            ))}
+          </select>
         </div>
       </section>
 
-      {/* Feedback Toast */}
       {feedback && (
         <div
           role={feedback.type === 'error' ? 'alert' : 'status'}
-          className={`border rounded-lg px-4 py-3 text-sm flex items-center justify-between gap-3 shadow-xs animate-in fade-in no-print ${
+          className={`border rounded-lg px-4 py-3 text-sm flex items-center gap-2 ${
             feedback.type === 'error'
               ? 'bg-red-50 border-red-200 text-red-800'
-              : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
           }`}
         >
-          <div className="flex items-center gap-2">
-            {feedback.type === 'success' && (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-            )}
-            <span>{feedback.message}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="text-slate-400 hover:text-slate-700 p-0.5 cursor-pointer"
-            aria-label="Đóng"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {feedback.type === 'success' && (
+            <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+          )}
+          <span>{feedback.message}</span>
         </div>
       )}
 
-      {/* 1. Flexible Period Selector Component */}
-      <div className="no-print">
-        <PeriodSelector
-          period={period}
-          onPeriodChange={setPeriod}
-          selectedMachineId={selectedMachineId}
-          onMachineChange={setSelectedMachineId}
-          selectedAssigneeId={selectedAssigneeId}
-          onAssigneeChange={setSelectedAssigneeId}
-          dateBasis={dateBasis}
-          onDateBasisChange={setDateBasis}
-          machines={machines}
-          members={members}
-          onResetFilters={handleResetFilters}
-        />
-      </div>
-
-      {/* ------------------------------------------------------------------ */}
-      {/* CAPTURABLE & PRINTABLE REPORT AREA (#dashboard-report-content)      */}
-      {/* ------------------------------------------------------------------ */}
-      <div
-        id="dashboard-report-content"
-        ref={reportContainerRef}
-        className="space-y-4 bg-white p-3 sm:p-5 rounded-2xl border border-slate-200 shadow-xs print:border-none print:shadow-none print:p-0 print-full-width"
+      {/* Overview Stat Grid */}
+      <section
+        aria-label="Thẻ thống kê nhanh"
+        className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-6 bg-white border border-slate-200 rounded-lg divide-y md:divide-y-0 md:divide-x divide-slate-200"
       >
-        {/* Printable / Snapshot Header Banner */}
-        <div className="pb-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-['Times_New_Roman',_Times,_serif]">
-          <div>
-            <h1 className="text-base sm:text-lg font-bold text-slate-950 uppercase tracking-wide">
-              BÁO CÁO TIẾN ĐỘ &amp; CHỈ SỐ KPI HOẠT ĐỘNG
-            </h1>
-            <p className="text-xs text-slate-600 font-serif">
-              Chu kỳ: <strong className="text-slate-900 font-bold">{period.label}</strong> ({period.subLabel}) · Cập nhật:{' '}
-              {formatDateVi(getTodayIsoDate())}
-            </p>
+        <div className="p-4 space-y-1.5">
+          <p className="text-xs font-medium text-indigo-700">
+            Danh mục Máy / Dự án
+          </p>
+          <p
+            data-testid="summary-machines-total"
+            className="text-2xl font-bold font-mono tabular-nums text-slate-900"
+          >
+            {machineStats.total}
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 font-mono tabular-nums">
+            <span>Triển khai: {machineStats.inProgress}</span>
+            <span aria-hidden="true">·</span>
+            <span className="text-emerald-700">Giao: {machineStats.delivered}</span>
           </div>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            {selectedMachineId !== 'all' && (
-              <span className="px-2 py-0.5 bg-blue-50 text-blue-800 border border-blue-200 rounded font-medium">
-                Máy: {machines.find((m) => m.id === selectedMachineId)?.name || selectedMachineId}
-              </span>
-            )}
-            {selectedAssigneeId !== 'all' && (
-              <span className="px-2 py-0.5 bg-teal-50 text-teal-800 border border-teal-200 rounded font-medium">
-                Phụ trách: {members.find((m) => m.id === selectedAssigneeId)?.name || selectedAssigneeId}
-              </span>
-            )}
-            <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded font-mono font-medium">
-              {tasksInPeriod.length} công việc
+        <div className="p-4 space-y-1.5">
+          <p className="text-xs font-medium text-slate-500">
+            Tổng hạng mục công việc
+          </p>
+          <p
+            data-testid="summary-total-tasks"
+            className="text-2xl font-bold font-mono tabular-nums text-slate-900"
+          >
+            {workStats.total}
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 font-mono tabular-nums">
+            <span>Đang làm: {workStats.inProgress}</span>
+            <span aria-hidden="true">·</span>
+            <span className="text-emerald-700">Xong: {workStats.completed}</span>
+            <span aria-hidden="true">·</span>
+            <span className="text-amber-700">Dừng: {workStats.paused}</span>
+          </div>
+        </div>
+
+        <div className="p-4 space-y-2">
+          <p className="text-xs font-medium text-blue-700">
+            Tiến độ trung bình
+          </p>
+          <p
+            data-testid="summary-avg-progress"
+            className="text-2xl font-bold font-mono tabular-nums text-slate-900"
+          >
+            {workStats.averageProgress}%
+          </p>
+          <div
+            className="h-2 w-full bg-slate-100 rounded-full overflow-hidden"
+            aria-hidden="true"
+          >
+            <div
+              className="h-full bg-[#2563EB] rounded-full transition-all duration-200"
+              style={{ width: `${workStats.averageProgress}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="p-4 space-y-1.5">
+          <p className="text-xs font-medium text-emerald-700">
+            Tăng ca {selectedMonth ? formatMonthVi(selectedMonth) : 'toàn bộ'}
+          </p>
+          <div className="flex items-baseline gap-2">
+            <span
+              data-testid="summary-overtime-hours"
+              className="text-2xl font-bold font-mono tabular-nums text-slate-900"
+            >
+              {formatHours(overtimeStats.totalHours)}
+            </span>
+            <span className="text-xs font-mono tabular-nums font-semibold text-blue-700">
+              ({formatHours(overtimeStats.totalWeightedHours)} quy đổi)
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+            {overtimeStats.count} lượt ghi nhận
+          </p>
+        </div>
+
+        <div className="p-4 space-y-1.5">
+          <p className="text-xs font-medium text-amber-700">
+            Vật tư & Linh kiện
+          </p>
+          <p
+            data-testid="summary-materials-total"
+            className="text-2xl font-bold font-mono tabular-nums text-slate-900"
+          >
+            {materialStats.total}
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums text-slate-600">
+            <span className="text-amber-700">
+              Cần đặt: {materialStats.toOrder}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="text-blue-700">Đặt: {materialStats.ordered}</span>
+            <span aria-hidden="true">·</span>
+            <span className="text-emerald-700">
+              Kho: {materialStats.inStock}
             </span>
           </div>
         </div>
 
-        {/* 2. Full 5 KPI Cards System */}
-        <KpiCards kpi={kpi} period={period} />
+        <div className="p-4 space-y-1.5">
+          <p className="text-xs font-medium text-red-700">Nhật ký sự cố</p>
+          <p
+            data-testid="summary-incidents-total"
+            className="text-2xl font-bold font-mono tabular-nums text-slate-900"
+          >
+            {incidentStats.total}
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums text-slate-600">
+            <span className="text-red-700">
+              Xử lý: {incidentStats.inProgress}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="text-emerald-700">
+              Xong: {incidentStats.resolved}
+            </span>
+          </div>
+        </div>
+      </section>
 
-        {/* 3. Visual SVG Charts (Timeline, Donut, Horizontal Breakdown) */}
-        <DashboardCharts
-          period={period}
-          kpi={kpi}
-          timeSeries={timeSeries}
-          memberPerf={memberPerf}
-          machinePerf={machinePerf}
-        />
-
-        {/* 4. Detailed Tasks Table (Styled in Times New Roman) */}
-        <DetailedTasksTable
-          tasks={tasksInPeriod}
-          members={members}
-          machines={machines}
-        />
-      </div>
-
-      {/* ------------------------------------------------------------------ */}
-      {/* Collapsible Section: Sao lưu dữ liệu & Công cụ hệ thống           */}
-      {/* ------------------------------------------------------------------ */}
+      {/* Export & Backup Actions */}
       <section
-        aria-label="Sao lưu dữ liệu và đồng bộ hệ thống"
-        className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs no-print"
+        aria-label="Xuất báo cáo và sao lưu dữ liệu"
+        className="bg-white border border-slate-200 rounded-lg p-5 space-y-4"
       >
-        <button
-          type="button"
-          onClick={() => setShowBackupTools((prev) => !prev)}
-          className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-slate-50 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center gap-2.5">
-            <div className="p-1.5 bg-slate-100 rounded-lg text-slate-700">
-              <Database className="w-4 h-4" />
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">
+            Xuất báo cáo & Sao lưu dữ liệu
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Tệp CSV sử dụng chuẩn UTF-8 BOM mở trực tiếp trên Excel; tệp JSON
+            sao lưu toàn bộ công việc, tăng ca, vật tư, sự cố và thành viên.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <button
+            type="button"
+            onClick={handleExportMachinesCsv}
+            className="flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Xuất CSV Danh mục Máy</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportWorkplanCsv}
+            className="flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-slate-600 shrink-0" aria-hidden="true" />
+            <span>Xuất CSV Công việc</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleExportOvertimeCsv('month')}
+            className="flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Download
+              className="w-4 h-4 text-slate-600 shrink-0"
+              aria-hidden="true"
+            />
+            <span>
+              Xuất CSV Tăng ca ({selectedMonth ? 'tháng' : 'tất cả'})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportMaterialsCsv}
+            className="flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Download
+              className="w-4 h-4 text-slate-600 shrink-0"
+              aria-hidden="true"
+            />
+            <span>Xuất CSV Vật tư & Linh kiện</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportIncidentsCsv}
+            className="flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Download
+              className="w-4 h-4 text-slate-600 shrink-0"
+              aria-hidden="true"
+            />
+            <span>Xuất CSV Nhật ký sự cố</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadBackupJson}
+            className="flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <FileJson
+              className="w-4 h-4 text-slate-600 shrink-0"
+              aria-hidden="true"
+            />
+            <span>Sao lưu toàn bộ (JSON)</span>
+          </button>
+
+          <label className="flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-800 bg-slate-50 border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap">
+            <Upload
+              className="w-4 h-4 text-slate-600 shrink-0"
+              aria-hidden="true"
+            />
+            <span>Khôi phục từ JSON</span>
+            <input
+              type="file"
+              accept="application/json,.json"
+              onChange={handleSelectRestoreFile}
+              className="sr-only"
+            />
+          </label>
+        </div>
+
+        {driveAuth && (
+          <div className="pt-4 border-t border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0 mt-0.5">
+                <Cloud className="w-4 h-4 text-[#2563EB]" aria-hidden="true" />
+              </div>
+              <div>
+                <h4 className="text-sm font-semibold text-slate-900">
+                  Đồng bộ &amp; Sao lưu Google Drive
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {driveAuth.accessToken
+                    ? `Đang kết nối${
+                        driveAuth.userEmail ? ` (${driveAuth.userEmail})` : ''
+                      }. Lưu trực tiếp bản sao lưu JSON vào thư mục "${APP_DRIVE_FOLDER_NAME}".`
+                    : `Kết nối Google Drive để lưu bản sao lưu JSON và báo cáo trực tiếp vào thư mục "${APP_DRIVE_FOLDER_NAME}".`}
+                </p>
+              </div>
+            </div>
+
+            {!driveAuth.accessToken ? (
+              <div className="shrink-0">
+                <GoogleSignInButton
+                  onClick={() => void driveAuth.onSignIn()}
+                  isLoading={driveAuth.isSigningIn}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={isSyncingDrive}
+                  onClick={() => void handleQuickBackupToDrive()}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  {isSyncingDrive ? (
+                    <Loader2
+                      className="w-3.5 h-3.5 animate-spin"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <FileJson className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>Lưu sao lưu JSON lên Drive</span>
+                </button>
+                {onOpenDriveTab && (
+                  <button
+                    type="button"
+                    onClick={onOpenDriveTab}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Cloud className="w-3.5 h-3.5 text-[#2563EB]" aria-hidden="true" />
+                    <span>Mở Google Drive</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="pt-4 border-t border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0 mt-0.5">
+              <Database
+                className="w-4 h-4 text-emerald-700"
+                aria-hidden="true"
+              />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Công cụ sao lưu toàn diện &amp; Đồng bộ Supabase / Google Drive
-              </h3>
-              <p className="text-xs text-slate-500">
-                Xuất tệp JSON sao lưu toàn bộ, lưu trữ đám mây Google Drive và đồng bộ SQL 7 bảng Supabase
+              <h4 className="text-sm font-semibold text-slate-900">
+                Đồng bộ &amp; Xuất SQL cho Supabase (7 bảng)
+              </h4>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {isSupabaseConfigured()
+                  ? 'Tự động đồng bộ theo từng thao tác. Bạn có thể đẩy dữ liệu hiện tại lên Supabase hoặc xuất câu lệnh SQL INSERT chuẩn tên cột.'
+                  : 'Xuất hoặc sao chép câu lệnh SQL INSERT từ dữ liệu hiện tại để chạy trực tiếp trong Supabase SQL Editor cho 7 bảng.'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
-            <span>{showBackupTools ? 'Thu gọn' : 'Mở rộng'}</span>
-            {showBackupTools ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-          </div>
-        </button>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenSqlPreview}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FileCode2
+                className="w-3.5 h-3.5 text-emerald-700"
+                aria-hidden="true"
+              />
+              <span>Xem &amp; Sao chép SQL</span>
+            </button>
 
-        {showBackupTools && (
-          <div className="p-5 border-t border-slate-200 space-y-4 bg-slate-50/50">
-            {/* Quick CSV & JSON backup buttons */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  const csv = buildMachinesCsv(machines, tasks, materials, incidents);
-                  triggerTextDownload(`danh-muc-may-${getTodayIsoDate()}.csv`, csv, 'text/csv;charset=utf-8;');
-                  setFeedback({ type: 'success', message: 'Đã xuất file CSV Danh mục Máy / Dự án.' });
-                }}
-                className="flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
-              >
-                <FileSpreadsheet className="w-4 h-4 text-blue-600" />
-                <span>Xuất CSV Danh mục Máy</span>
-              </button>
+            <button
+              type="button"
+              onClick={handleDownloadSupabaseSql}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Tải file .SQL</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const csv = buildOvertimeCsv(overtimeEntries, members);
-                  triggerTextDownload(`bao-cao-tang-ca-toan-bo-${getTodayIsoDate()}.csv`, csv, 'text/csv;charset=utf-8;');
-                  setFeedback({ type: 'success', message: 'Đã xuất file CSV Báo giờ tăng ca toàn bộ.' });
-                }}
-                className="flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
-              >
-                <Download className="w-4 h-4 text-purple-600" />
-                <span>Xuất CSV Báo giờ tăng ca</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDownloadBackupJson}
-                className="flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
-              >
-                <FileJson className="w-4 h-4 text-amber-600" />
-                <span>Sao lưu toàn bộ (JSON)</span>
-              </button>
-
-              <label className="flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer">
-                <Upload className="w-4 h-4 text-emerald-600" />
-                <span>Khôi phục từ file JSON</span>
-                <input
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={handleSelectRestoreFile}
-                  className="sr-only"
-                />
-              </label>
-            </div>
-
-            {/* Google Drive Quick Backup */}
-            {driveAuth && (
-              <div className="pt-3 border-t border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div className="flex items-start gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0 mt-0.5">
-                    <Cloud className="w-4 h-4 text-blue-600" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-bold text-slate-900">Google Drive Backup</h4>
-                    <p className="text-[11px] text-slate-500">
-                      {driveAuth.accessToken
-                        ? `Đang kết nối: ${driveAuth.userEmail || 'Tài khoản Google'}. Lưu bản sao lưu vào thư mục "${APP_DRIVE_FOLDER_NAME}".`
-                        : 'Đăng nhập Google Drive để lưu bản sao lưu JSON tự động.'}
-                    </p>
-                  </div>
-                </div>
-
-                {!driveAuth.accessToken ? (
-                  <GoogleSignInButton
-                    onClick={() => void driveAuth.onSignIn()}
-                    isLoading={driveAuth.isSigningIn}
+            {isSupabaseConfigured() && onPullSupabase && onPushSupabase && (
+              <>
+                <button
+                  type="button"
+                  disabled={isSyncingDb}
+                  onClick={async () => {
+                    setIsSyncingDb(true);
+                    setFeedback(null);
+                    try {
+                      const msg = await onPullSupabase();
+                      setFeedback({ type: 'success', message: msg });
+                    } catch (err) {
+                      setFeedback({
+                        type: 'error',
+                        message:
+                          err instanceof Error
+                            ? err.message
+                            : 'Không thể tải dữ liệu từ Supabase.',
+                      });
+                    } finally {
+                      setIsSyncingDb(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${isSyncingDb ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
                   />
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isSyncingDrive}
-                      onClick={() => void handleQuickBackupToDrive()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      {isSyncingDrive ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cloud className="w-3.5 h-3.5" />}
-                      <span>Lưu JSON lên Drive</span>
-                    </button>
-                    {onOpenDriveTab && (
-                      <button
-                        type="button"
-                        onClick={onOpenDriveTab}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
-                      >
-                        <span>Mở Drive</span>
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
+                  <span>Tải từ Supabase</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSyncingDb}
+                  onClick={async () => {
+                    setIsSyncingDb(true);
+                    setFeedback(null);
+                    try {
+                      const msg = await onPushSupabase();
+                      setFeedback({ type: 'success', message: msg });
+                    } catch (err) {
+                      setFeedback({
+                        type: 'error',
+                        message:
+                          err instanceof Error
+                            ? err.message
+                            : 'Không thể đẩy dữ liệu lên Supabase.',
+                      });
+                    } finally {
+                      setIsSyncingDb(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  {isSyncingDb ? (
+                    <Loader2
+                      className="w-3.5 h-3.5 animate-spin"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>Đẩy dữ liệu lên Supabase</span>
+                </button>
+              </>
             )}
-
-            {/* Supabase SQL & Push/Pull */}
-            <div className="pt-3 border-t border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex items-start gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0 mt-0.5">
-                  <Database className="w-4 h-4 text-emerald-700" />
-                </div>
-                <div>
-                  <h4 className="text-xs font-bold text-slate-900">Supabase Sync &amp; SQL</h4>
-                  <p className="text-[11px] text-slate-500">
-                    {isSupabaseConfigured()
-                      ? 'Dữ liệu được cập nhật tức thì với Supabase. Bạn có thể xuất file SQL hoặc đẩy toàn bộ dữ liệu.'
-                      : 'Xuất câu lệnh SQL INSERT để chạy trong Supabase SQL Editor cho 7 bảng.'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleOpenSqlPreview}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
-                >
-                  <FileCode2 className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>Xem SQL</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleDownloadSupabaseSql}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Tải .SQL</span>
-                </button>
-
-                {isSupabaseConfigured() && onPullSupabase && onPushSupabase && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={isSyncingDb}
-                      onClick={async () => {
-                        setIsSyncingDb(true);
-                        setFeedback(null);
-                        try {
-                          const msg = await onPullSupabase();
-                          setFeedback({ type: 'success', message: msg });
-                        } catch (err) {
-                          setFeedback({
-                            type: 'error',
-                            message: err instanceof Error ? err.message : 'Không thể tải dữ liệu từ Supabase.',
-                          });
-                        } finally {
-                          setIsSyncingDb(false);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer disabled:opacity-50"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isSyncingDb ? 'animate-spin' : ''}`} />
-                      <span>Tải từ Supabase</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isSyncingDb}
-                      onClick={async () => {
-                        setIsSyncingDb(true);
-                        setFeedback(null);
-                        try {
-                          const msg = await onPushSupabase();
-                          setFeedback({ type: 'success', message: msg });
-                        } catch (err) {
-                          setFeedback({
-                            type: 'error',
-                            message: err instanceof Error ? err.message : 'Không thể đẩy dữ liệu lên Supabase.',
-                          });
-                        } finally {
-                          setIsSyncingDb(false);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer disabled:opacity-50"
-                    >
-                      {isSyncingDb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                      <span>Đẩy lên Supabase</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
           </div>
-        )}
+        </div>
       </section>
 
-      {/* ------------------------------------------------------------------ */}
-      {/* MODALS                                                             */}
-      {/* ------------------------------------------------------------------ */}
+      {/* Member Breakdown Table */}
+      <section
+        aria-label="Tổng hợp theo thành viên"
+        className="bg-white border border-slate-200 rounded-lg overflow-hidden"
+      >
+        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+          <h3 className="text-sm font-bold text-slate-900">
+            Phân bổ công việc & giờ tăng ca theo thành viên
+          </h3>
+          <span className="text-xs font-mono tabular-nums text-slate-500">
+            {members.length} thành viên
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                <th scope="col" className="py-3 px-4 text-center w-12">
+                  STT
+                </th>
+                <th scope="col" className="py-3 px-4">
+                  Thành viên
+                </th>
+                <th scope="col" className="py-3 px-4">
+                  Vai trò
+                </th>
+                <th
+                  scope="col"
+                  className="py-3 px-4 text-right whitespace-nowrap"
+                >
+                  Số công việc
+                </th>
+                <th
+                  scope="col"
+                  className="py-3 px-4 text-right whitespace-nowrap"
+                >
+                  Tiến độ TB
+                </th>
+                <th
+                  scope="col"
+                  className="py-3 px-4 text-right whitespace-nowrap"
+                >
+                  Tăng ca thực tế
+                </th>
+                <th
+                  scope="col"
+                  className="py-3 px-4 text-right whitespace-nowrap"
+                >
+                  Tăng ca quy đổi
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {memberRows.map((row, idx) => (
+                <tr key={row.member.id} className="hover:bg-slate-50/70">
+                  <td className="py-3 px-4 text-center font-mono tabular-nums text-xs text-slate-500">
+                    {idx + 1}
+                  </td>
+                  <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
+                    {row.member.name}
+                  </td>
+                  <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">
+                    {row.member.role}
+                  </td>
+                  <td className="py-3 px-4 text-right font-mono tabular-nums text-xs text-slate-800">
+                    {row.taskCount}
+                  </td>
+                  <td className="py-3 px-4 text-right font-mono tabular-nums text-xs text-slate-800">
+                    {row.averageTaskProgress}%
+                  </td>
+                  <td className="py-3 px-4 text-right font-mono tabular-nums text-xs font-semibold text-slate-900">
+                    {formatHours(row.overtimeHours)}
+                  </td>
+                  <td className="py-3 px-4 text-right font-mono tabular-nums text-xs font-semibold text-blue-700">
+                    {formatHours(row.weightedOvertimeHours)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       {/* Restore JSON Confirmation Modal */}
       {pendingRestore && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 no-print"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="restore-modal-title"
         >
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md overflow-hidden shadow-xl">
             <div className="px-6 py-4 border-b border-slate-200">
-              <h2 id="restore-modal-title" className="text-base font-bold text-slate-900">
+              <h2
+                id="restore-modal-title"
+                className="text-base font-bold text-slate-900"
+              >
                 Xác nhận khôi phục dữ liệu
               </h2>
             </div>
+
             <div className="p-6 space-y-2 text-sm text-slate-700">
               <p>
-                Dữ liệu hiện tại sẽ được thay thế bằng bản sao lưu từ ngày{' '}
-                <strong className="font-mono">{pendingRestore.exportedAt}</strong>:
+                Dữ liệu hiện tại trên trình duyệt sẽ được thay thế bằng bản sao
+                lưu từ ngày{' '}
+                <strong className="font-mono">
+                  {pendingRestore.exportedAt}
+                </strong>
+                :
               </p>
-              <ul className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1 text-xs font-mono text-slate-800">
+              <ul className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1 text-xs font-mono tabular-nums text-slate-800">
                 <li>• Thành viên nhóm: {pendingRestore.members.length}</li>
-                {pendingRestore.machines && <li>• Danh mục Máy / Dự án: {pendingRestore.machines.length}</li>}
+                {pendingRestore.machines && (
+                  <li>
+                    • Danh mục Máy / Dự án: {pendingRestore.machines.length}
+                  </li>
+                )}
                 <li>• Hạng mục công việc: {pendingRestore.tasks.length}</li>
-                <li>• Bản ghi tăng ca: {pendingRestore.overtimeEntries.length}</li>
-                {pendingRestore.materials && <li>• Vật tư &amp; linh kiện: {pendingRestore.materials.length}</li>}
-                {pendingRestore.incidents && <li>• Nhật ký sự cố: {pendingRestore.incidents.length}</li>}
+                <li>
+                  • Bản ghi tăng ca: {pendingRestore.overtimeEntries.length}
+                </li>
+                {pendingRestore.materials && (
+                  <li>
+                    • Vật tư & linh kiện: {pendingRestore.materials.length}
+                  </li>
+                )}
+                {pendingRestore.incidents && (
+                  <li>• Nhật ký sự cố: {pendingRestore.incidents.length}</li>
+                )}
               </ul>
             </div>
+
             <div className="px-6 py-3.5 border-t border-slate-200 flex items-center justify-end gap-3">
               <button
                 type="button"
@@ -995,7 +1037,7 @@ export function SummaryExportView({
               <button
                 type="button"
                 onClick={handleConfirmRestore}
-                className="px-4 py-2 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 cursor-pointer"
+                className="px-4 py-2 text-sm font-semibold text-white bg-[#2563EB] rounded-lg hover:bg-blue-700 cursor-pointer"
               >
                 Xác nhận khôi phục
               </button>
@@ -1004,25 +1046,34 @@ export function SummaryExportView({
         </div>
       )}
 
-      {/* Drive Overwrite Prompt Modal */}
+      {/* Drive Overwrite Confirmation Modal */}
       {driveOverwritePrompt && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 no-print"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="summary-drive-overwrite-title"
         >
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md overflow-hidden shadow-xl">
             <div className="px-6 py-4 border-b border-slate-200">
-              <h2 id="summary-drive-overwrite-title" className="text-base font-bold text-slate-900">
+              <h2
+                id="summary-drive-overwrite-title"
+                className="text-base font-bold text-slate-900"
+              >
                 Bản sao lưu hôm nay đã tồn tại trên Drive
               </h2>
             </div>
             <div className="p-6 text-sm text-slate-700 space-y-2">
               <p>
-                Thư mục <strong className="text-slate-900">{driveOverwritePrompt.folderName}</strong> đã có tệp{' '}
-                <strong className="font-mono text-slate-900">{driveOverwritePrompt.fileName}</strong>. Bạn muốn ghi đè
-                bản cũ hay lưu thành tệp mới?
+                Thư mục{' '}
+                <strong className="text-slate-900">
+                  {driveOverwritePrompt.folderName}
+                </strong>{' '}
+                đã có tệp{' '}
+                <strong className="font-mono text-slate-900">
+                  {driveOverwritePrompt.fileName}
+                </strong>
+                . Bạn muốn ghi đè bản cũ hay lưu thành tệp mới kèm giờ?
               </p>
             </div>
             <div className="px-6 py-3.5 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2.5">
@@ -1039,25 +1090,25 @@ export function SummaryExportView({
                 onClick={() => void handleConfirmDriveOverwrite('new')}
                 className="px-3.5 py-2 text-sm font-semibold text-slate-800 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 cursor-pointer"
               >
-                Lưu tệp mới
+                Lưu thành tệp mới
               </button>
               <button
                 type="button"
                 disabled={isSyncingDrive}
                 onClick={() => void handleConfirmDriveOverwrite('overwrite')}
-                className="px-4 py-2 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 cursor-pointer"
+                className="px-4 py-2 text-sm font-semibold text-white bg-[#2563EB] rounded-lg hover:bg-blue-700 cursor-pointer"
               >
-                Ghi đè
+                Ghi đè bản hiện có
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Supabase SQL Preview Modal */}
+      {/* Supabase SQL Export Preview Modal */}
       {supabaseSqlPreview && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 no-print"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="supabase-sql-modal-title"
@@ -1065,11 +1116,14 @@ export function SummaryExportView({
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-xl">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
               <div>
-                <h2 id="supabase-sql-modal-title" className="text-base font-bold text-slate-900">
+                <h2
+                  id="supabase-sql-modal-title"
+                  className="text-base font-bold text-slate-900"
+                >
                   Câu lệnh SQL INSERT cho 7 bảng Supabase
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Được tạo trực tiếp từ dữ liệu hiện có trong ứng dụng
+                  Được tạo trực tiếp từ dữ liệu hiện có trong ứng dụng / localStorage
                 </p>
               </div>
               <button
@@ -1104,7 +1158,7 @@ export function SummaryExportView({
                 onClick={handleDownloadSupabaseSql}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-slate-700 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 cursor-pointer"
               >
-                <Download className="w-4 h-4" />
+                <Download className="w-4 h-4" aria-hidden="true" />
                 <span>Tải tệp .SQL</span>
               </button>
               <button
@@ -1112,7 +1166,11 @@ export function SummaryExportView({
                 onClick={() => void handleCopySqlPreview()}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 cursor-pointer"
               >
-                {sqlCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                {sqlCopied ? (
+                  <Check className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Copy className="w-4 h-4" aria-hidden="true" />
+                )}
                 <span>{sqlCopied ? 'Đã sao chép' : 'Sao chép SQL'}</span>
               </button>
             </div>

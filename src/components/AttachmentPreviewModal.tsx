@@ -115,16 +115,14 @@ export function AttachmentPreviewModal({
         </div>
 
         <div className="px-6 py-3.5 border-t border-slate-200 flex items-center justify-end gap-3">
-          {(attachment.downloadUrl || attachment.dataUrl || attachment.externalUrl) && (
+          {attachment.dataUrl && (
             <a
-              href={attachment.downloadUrl || attachment.dataUrl || attachment.externalUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+              href={attachment.dataUrl}
               download={attachment.name}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800"
             >
               <Download className="w-4 h-4" aria-hidden="true" />
-              <span>Tải xuống / Mở</span>
+              <span>Tải xuống</span>
             </a>
           )}
           <button
