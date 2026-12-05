@@ -211,3 +211,30 @@ test('storage helpers load defaults on empty/corrupt data and persist round-trip
   assert.equal(migrated[0].progress, 100);
   assert.equal(migrated[1].progress, 0);
 });
+
+test('loadMembersFromStorage prevents duplicate mem-1 keys on legacy data and duplicate rows', () => {
+  const map = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      map.set(k, v);
+    },
+  };
+
+  // Case 1: Legacy stored list already uses mem-1 for another member without Thoai
+  map.set(
+    MEMBERS_STORAGE_KEY,
+    JSON.stringify([
+      { id: 'mem-1', name: 'Nguyễn Minh Tuấn', role: 'Trưởng nhóm' },
+      { id: 'mem-2', name: 'Trần Thị Lan Anh', role: 'Kỹ sư' },
+      { id: 'mem-1', name: 'Bản ghi trùng ID', role: 'Kỹ sư' },
+    ])
+  );
+
+  const loaded = loadMembersFromStorage(mockStorage);
+  const ids = loaded.map((m) => m.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(ids.filter((id) => id === 'mem-1').length, 1);
+  assert.ok(loaded.some((m) => m.name.includes('Bùi Văn Thoại')));
+  assert.ok(loaded.some((m) => m.id === 'mem-1' && m.name === 'Nguyễn Minh Tuấn'));
+});

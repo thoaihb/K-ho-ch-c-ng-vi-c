@@ -68,6 +68,7 @@ interface OvertimeViewProps {
   ) => void;
   onDeleteEntry: (id: string) => void;
   onSaveBatch?: (entries: OvertimeEntry[]) => Promise<void>;
+  onDeleteBatch?: (ids: string[]) => Promise<void>;
   onAuditLog?: (
     action: AuditAction,
     targetType: AuditTargetType,
@@ -87,6 +88,7 @@ export function OvertimeView({
   onUpdateEntry,
   onDeleteEntry,
   onSaveBatch,
+  onDeleteBatch,
   onAuditLog,
 }: OvertimeViewProps) {
   // Active Tab
@@ -172,11 +174,21 @@ export function OvertimeView({
     const entriesToDelete = entries.filter(
       (e) => e.date === report.date && !validIds.has(e.id)
     );
-    for (const oldEntry of entriesToDelete) {
-      try {
-        await onDeleteEntry(oldEntry.id);
-      } catch {
-        // bỏ qua lỗi nếu bản ghi chưa tồn tại trên remote
+    if (entriesToDelete.length > 0) {
+      if (onDeleteBatch) {
+        try {
+          await onDeleteBatch(entriesToDelete.map((e) => e.id));
+        } catch {
+          // bỏ qua lỗi nếu bản ghi chưa tồn tại trên remote
+        }
+      } else {
+        for (const oldEntry of entriesToDelete) {
+          try {
+            await onDeleteEntry(oldEntry.id);
+          } catch {
+            // bỏ qua lỗi nếu bản ghi chưa tồn tại trên remote
+          }
+        }
       }
     }
 
@@ -196,15 +208,31 @@ export function OvertimeView({
       }
     }
 
-    // 6. Audit log entry
-    const activeCount = report.members.filter((m) => m.isAttending && !m.isLeave).length;
-    const leaveCount = report.members.filter((m) => m.isLeave).length;
+    // 6. Ghi duy nhất 1 bản ghi Audit Log tổng hợp cho thao tác lưu bảng tăng ca ngày
+    const activeMembers = report.members.filter(
+      (m) => m.isAttending && !m.isLeave && !isBuiVanThoai(m.memberName)
+    );
+    const leaveMembers = report.members.filter((m) => m.isLeave);
+    const totalHours = Math.round(
+      activeMembers.reduce((sum, m) => sum + getEffectiveMemberHours(m), 0) * 100
+    ) / 100;
+    const memberSummary = activeMembers
+      .map((m) => `${m.memberName} (${getEffectiveMemberHours(m)}h)`)
+      .join(', ');
+    const reasonText = report.reason?.trim() ? ` — Lý do: ${report.reason.trim()}` : '';
+    const detailSummary = [
+      `Lưu chấm công tăng ca ngày ${formatDateVi(report.date)}: ${activeMembers.length} người tăng ca (tổng ${totalHours}h), ${leaveMembers.length} người nghỉ`,
+      memberSummary ? `Chi tiết: ${memberSummary}` : '',
+    ]
+      .filter(Boolean)
+      .join('. ') + reasonText;
+
     onAuditLog?.(
       'update',
       'overtime',
       report.date,
-      `Báo cáo tăng ca ngày ${report.date}`,
-      `Lưu chấm công tăng ca ngày ${report.date} (${activeCount} tăng ca, ${leaveCount} nghỉ) - Người cập nhật: ${currentUser?.name || 'Admin'}`
+      `Báo cáo tăng ca ngày ${formatDateVi(report.date)}`,
+      detailSummary
     );
   };
 

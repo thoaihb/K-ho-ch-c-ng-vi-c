@@ -169,38 +169,49 @@ export async function testSupabaseConnection(): Promise<{
   }
 }
 
+export interface SupabaseRawErrorInfo {
+  code: string;
+  message: string;
+  details: string;
+  hint: string;
+}
+
+export function extractSupabaseErrorInfo(err: unknown): SupabaseRawErrorInfo {
+  if (err && typeof err === 'object') {
+    const obj = err as Record<string, unknown>;
+    return {
+      code: obj.code !== undefined && obj.code !== null ? String(obj.code) : '',
+      message:
+        obj.message !== undefined && obj.message !== null
+          ? String(obj.message)
+          : err instanceof Error
+          ? err.message
+          : '',
+      details:
+        obj.details !== undefined && obj.details !== null
+          ? String(obj.details)
+          : '',
+      hint:
+        obj.hint !== undefined && obj.hint !== null ? String(obj.hint) : '',
+    };
+  }
+  return {
+    code: '',
+    message: err instanceof Error ? err.message : String(err ?? ''),
+    details: '',
+    hint: '',
+  };
+}
+
 export function formatSupabaseError(err: unknown, context: string): string {
-  const message =
-    err && typeof err === 'object' && 'message' in err
-      ? String((err as { message?: unknown }).message ?? '')
-      : err instanceof Error
-      ? err.message
-      : '';
-  const code =
-    err && typeof err === 'object' && 'code' in err
-      ? String((err as { code?: unknown }).code ?? '')
-      : '';
+  const { code, message, details, hint } = extractSupabaseErrorInfo(err);
+  const parts: string[] = [];
+  if (code) parts.push(`[${code}]`);
+  if (message) parts.push(message);
+  if (details) parts.push(`Details: ${details}`);
+  if (hint) parts.push(`Hint: ${hint}`);
 
-  if (
-    code === '42501' ||
-    /row-level security|permission denied|violates row-level security/i.test(
-      message
-    )
-  ) {
-    return `${context}: Bảng Supabase đang bật RLS (Row Level Security) nhưng chưa có policy cho anon. Vui lòng vào Supabase -> Authentication -> Policies (hoặc SQL Editor) để cho phép quyền SELECT/INSERT/UPDATE/DELETE cho anon role.`;
-  }
-
-  if (
-    code === '42P01' ||
-    /relation .* does not exist|could not find the table/i.test(message)
-  ) {
-    return `${context}: Chưa tìm thấy bảng dữ liệu trên Supabase. Vui lòng chạy lại script SQL tạo 7 bảng trong SQL Editor.`;
-  }
-
-  if (/Failed to fetch|NetworkError|fetch failed/i.test(message)) {
-    return `${context}: Không thể kết nối mạng tới Supabase URL. Vui lòng kiểm tra lại URL và đường truyền Internet.`;
-  }
-
-  return message ? `${context}: ${message}` : context;
+  const rawSummary = parts.join(' | ');
+  return rawSummary ? `${context}: ${rawSummary}` : context;
 }
 

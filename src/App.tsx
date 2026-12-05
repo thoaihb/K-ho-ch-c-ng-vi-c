@@ -39,13 +39,17 @@ import {
   isSupabaseConfigured,
 } from './services/supabaseClient';
 import {
+  AuditLogErrorState,
+  fetchAuditLogsFromSupabase,
   fetchWorkspaceFromSupabase,
+  insertAuditLogToSupabase,
   pushWorkspaceToSupabase,
   subscribeToSupabaseRealtime,
   syncDeleteIncident,
   syncDeleteMachine,
   syncDeleteMaterial,
   syncDeleteOvertime,
+  syncDeleteOvertimeBatch,
   syncDeleteTask,
   syncSaveAllMembers,
   syncUpsertIncident,
@@ -54,6 +58,7 @@ import {
   syncUpsertOvertime,
   syncUpsertOvertimeBatch,
   syncUpsertTask,
+  toAuditLogErrorState,
 } from './services/supabaseSync';
 import {
   AppSection,
@@ -95,6 +100,7 @@ import {
   clampProgress,
   computeSummaryStats,
   createTaskId,
+  deduplicateMembersById,
   filterTasks,
   getTodayIsoDate,
   loadMembersFromStorage,
@@ -221,8 +227,18 @@ export default function App() {
 
   const [isUserSwitchModalOpen, setIsUserSwitchModalOpen] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() =>
-    loadAuditLogsFromStorage(window.localStorage)
+    configured ? [] : loadAuditLogsFromStorage(window.localStorage)
   );
+  const [isAuditLoading, setIsAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState<AuditLogErrorState | null>(null);
+  const currentUserRef = useRef<TeamMember | null>(currentUser);
+  currentUserRef.current = currentUser;
+  const membersRef = useRef<TeamMember[]>(members);
+  membersRef.current = members;
+  const recentAuditSignatureRef = useRef<{ sig: string; at: number } | null>(
+    null
+  );
+
   const [isPushingSupabase, setIsPushingSupabase] = useState(false);
   const [pushToast, setPushToast] = useState<{
     message: string;
@@ -235,6 +251,30 @@ export default function App() {
   const [driveAuthError, setDriveAuthError] = useState<string | null>(null);
   const [driveUploadTrigger, setDriveUploadTrigger] = useState(0);
 
+  const refreshAuditLogs = async (memberList: TeamMember[] = membersRef.current) => {
+    if (!isSupabaseConfigured()) {
+      setAuditError(null);
+      return;
+    }
+    setIsAuditLoading(true);
+    try {
+      const remoteLogs = await fetchAuditLogsFromSupabase(memberList);
+      if (remoteLogs) {
+        setAuditLogs(remoteLogs);
+      }
+      setAuditError(null);
+    } catch (err) {
+      setAuditError(
+        toAuditLogErrorState(
+          err,
+          'Không thể tải lịch sử thay đổi (audit_logs) từ Supabase'
+        )
+      );
+    } finally {
+      setIsAuditLoading(false);
+    }
+  };
+
   const logAudit = (
     action: AuditAction,
     targetType: AuditTargetType,
@@ -242,15 +282,35 @@ export default function App() {
     targetName: string,
     details: string,
     machineCode?: string,
-    machineName?: string
+    machineName?: string,
+    performerOverride?: TeamMember
   ) => {
-    const performer = currentUser ?? {
-      id: 'system',
-      name: 'Hệ thống',
-      username: 'system',
-      role: 'System',
-      isAdmin: true,
-    };
+    const activeActor = performerOverride ?? currentUserRef.current ?? currentUser;
+    const performer = activeActor
+      ? {
+          id: activeActor.id,
+          name: activeActor.name,
+          username: activeActor.username,
+          role: activeActor.role,
+        }
+      : {
+          id: 'system',
+          name: 'Hệ thống',
+          username: 'system',
+          role: 'Hệ thống',
+        };
+
+    const sig = `${performer.id}|${performer.name}|${action}|${targetType}|${targetId}|${details}`;
+    const nowMs = Date.now();
+    if (
+      recentAuditSignatureRef.current &&
+      recentAuditSignatureRef.current.sig === sig &&
+      nowMs - recentAuditSignatureRef.current.at < 1200
+    ) {
+      return;
+    }
+    recentAuditSignatureRef.current = { sig, at: nowMs };
+
     const entry = createAuditEntry(
       performer,
       action,
@@ -261,7 +321,31 @@ export default function App() {
       machineCode,
       machineName
     );
-    setAuditLogs((prev) => [entry, ...prev]);
+    setAuditLogs((prev) => [entry, ...prev].slice(0, 500));
+
+    if (isSupabaseConfigured()) {
+      void insertAuditLogToSupabase(entry, membersRef.current)
+        .then((saved) => {
+          setAuditError(null);
+          if (!saved) return;
+          setAuditLogs((prev) => {
+            const withoutDupes = prev.filter(
+              (item) => item.id !== entry.id && item.id !== saved.id
+            );
+            return [saved, ...withoutDupes]
+              .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+              .slice(0, 500);
+          });
+        })
+        .catch((err) => {
+          setAuditError(
+            toAuditLogErrorState(
+              err,
+              'Không thể ghi lịch sử thao tác lên Supabase (audit_logs)'
+            )
+          );
+        });
+    }
   };
 
   const handleManualPushSupabase = async () => {
@@ -302,6 +386,7 @@ export default function App() {
   };
 
   const handleLoginSuccess = (user: TeamMember, rememberMe: boolean) => {
+    currentUserRef.current = user;
     setCurrentUser(user);
     try {
       if (rememberMe) {
@@ -321,19 +406,26 @@ export default function App() {
       user.id,
       user.name,
       `Đăng nhập thành công vào hệ thống (@${user.username}) - ${
-        user.isAdmin ? 'Admin cấp cao' : 'Kỹ sư'
-      }`
+        user.isAdmin ? 'Admin cấp cao' : user.role || 'Kỹ sư'
+      }`,
+      undefined,
+      undefined,
+      user
     );
   };
 
   const handleLogout = () => {
-    if (currentUser) {
+    const actor = currentUserRef.current ?? currentUser;
+    if (actor) {
       logAudit(
         'login',
         'member',
-        currentUser.id,
-        currentUser.name,
-        `Đăng xuất khỏi hệ thống (@${currentUser.username})`
+        actor.id,
+        actor.name,
+        `Đăng xuất khỏi hệ thống (@${actor.username})`,
+        undefined,
+        undefined,
+        actor
       );
     }
     try {
@@ -342,6 +434,7 @@ export default function App() {
     } catch {
       // ignore
     }
+    currentUserRef.current = null;
     setCurrentUser(null);
   };
 
@@ -368,16 +461,20 @@ export default function App() {
       setSupabaseError(null);
 
       // Cập nhật members
+      let resolvedMembers = membersRef.current;
       if (res.data.members.length > 0) {
-        setMembers(res.data.members);
+        const uniqueMembers = deduplicateMembersById(res.data.members);
+        resolvedMembers = uniqueMembers;
+        setMembers(uniqueMembers);
         // Đồng bộ session user hiện tại
         try {
           const sessionUserId =
             window.sessionStorage.getItem(AUTH_SESSION_KEY) ||
             window.localStorage.getItem(AUTH_SESSION_KEY);
           if (sessionUserId) {
-            const found = res.data.members.find((m) => m.id === sessionUserId);
+            const found = uniqueMembers.find((m) => m.id === sessionUserId);
             if (found && !found.isLocked) {
+              currentUserRef.current = found;
               setCurrentUser(found);
             }
           }
@@ -386,6 +483,8 @@ export default function App() {
         }
       } else {
         // Nếu DB chưa có user nào, khởi tạo default để Admin đăng nhập
+        resolvedMembers =
+          membersRef.current.length > 0 ? membersRef.current : DEFAULT_TEAM_MEMBERS;
         setMembers((prev) => (prev.length > 0 ? prev : DEFAULT_TEAM_MEMBERS));
       }
 
@@ -395,6 +494,9 @@ export default function App() {
       setOvertimeEntries(res.data.overtimeEntries);
       setMaterials(res.data.materials);
       setIncidents(res.data.incidents);
+
+      // Đồng bộ bảng audit_logs từ Supabase
+      await refreshAuditLogs(resolvedMembers);
     } catch (err) {
       setIsSupabaseConnected(false);
       const errMsg = formatSupabaseError(err, 'Lỗi kết nối dữ liệu Supabase');
@@ -416,24 +518,38 @@ export default function App() {
 
     window.addEventListener('supabase-config-changed', handleConfigChange);
 
-    // Lắng nghe thay đổi thời gian thực (Supabase Realtime) trên 7 bảng
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    // Lắng nghe thay đổi thời gian thực (Supabase Realtime) trên 8 bảng (gồm audit_logs)
+    let workspaceDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let auditDebounceTimer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribeRealtime = subscribeToSupabaseRealtime((table) => {
       console.log(
         `[Supabase Realtime] Bảng "${table}" có thay đổi, tự động tải lại dữ liệu...`
       );
-      if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => {
+      if (table === 'audit_logs') {
+        if (auditDebounceTimer) clearTimeout(auditDebounceTimer);
+        auditDebounceTimer = setTimeout(() => {
+          void refreshAuditLogs();
+        }, 250);
+        return;
+      }
+      if (workspaceDebounceTimer) clearTimeout(workspaceDebounceTimer);
+      workspaceDebounceTimer = setTimeout(() => {
         void refreshWorkspace(true);
       }, 400);
     });
 
     return () => {
       window.removeEventListener('supabase-config-changed', handleConfigChange);
-      if (debounceTimer) clearTimeout(debounceTimer);
+      if (workspaceDebounceTimer) clearTimeout(workspaceDebounceTimer);
+      if (auditDebounceTimer) clearTimeout(auditDebounceTimer);
       unsubscribeRealtime();
     };
   }, []);
+
+  useEffect(() => {
+    if (activeSection !== 'audit' || !isSupabaseConfigured()) return;
+    void refreshAuditLogs();
+  }, [activeSection]);
 
   useEffect(() => {
     const unsubscribe = initAuth(
@@ -820,7 +936,7 @@ export default function App() {
         }
         const details =
           diffs.length > 0
-            ? diffs.join(', ')
+            ? `Công việc "${taskData.mainContent}": ${diffs.join(', ')}`
             : `Cập nhật nội dung chi tiết công việc "${taskData.mainContent}"`;
 
         logAudit(
@@ -882,7 +998,7 @@ export default function App() {
         'task',
         target.id,
         target.mainContent,
-        `Cập nhật trạng thái từ "${target.status}" -> "${status}"`,
+        `Công việc "${target.mainContent}": Đổi trạng thái từ "${target.status}" -> "${status}"`,
         machine?.code,
         machine?.name
       );
@@ -912,7 +1028,7 @@ export default function App() {
         'task',
         target.id,
         target.mainContent,
-        `Cập nhật tiến độ từ ${target.progress}% -> ${clamped}%`,
+        `Công việc "${target.mainContent}": Cập nhật tiến độ từ ${target.progress}% -> ${clamped}%`,
         machine?.code,
         machine?.name
       );
@@ -1011,20 +1127,25 @@ export default function App() {
     }
   };
 
-  const handleUpdateMembers = async (nextMembers: TeamMember[]) => {
+  const handleUpdateMembers = async (
+    nextMembers: TeamMember[],
+    logInfo?: { action: 'create' | 'update' | 'delete'; details: string }
+  ) => {
     const previousMembers = members;
+    const deduplicated = deduplicateMembersById(nextMembers);
     try {
-      await syncSaveAllMembers(nextMembers, previousMembers);
-      setMembers(nextMembers);
+      await syncSaveAllMembers(deduplicated, previousMembers);
+      setMembers(deduplicated);
       setSupabaseError(null);
       logAudit(
-        'permission_change',
+        logInfo?.action ?? 'permission_change',
         'member',
         'team-update',
         'Thành viên & Phân quyền',
-        `Cập nhật danh sách tài khoản và ma trận phân quyền (${nextMembers.length} thành viên)`
+        logInfo?.details ??
+          `Cập nhật danh sách tài khoản và ma trận phân quyền (${deduplicated.length} thành viên)`
       );
-      const validIds = new Set(nextMembers.map((m) => m.id));
+      const validIds = new Set(deduplicated.map((m) => m.id));
       if (filter.assigneeId !== 'all' && !validIds.has(filter.assigneeId)) {
         setFilter((prev) => ({ ...prev, assigneeId: 'all' }));
       }
@@ -1138,11 +1259,30 @@ export default function App() {
     }
   };
 
+  const handleDeleteOvertimeBatch = async (ids: string[]): Promise<void> => {
+    if (ids.length === 0) return;
+    try {
+      await syncDeleteOvertimeBatch(ids);
+      const idSet = new Set(ids);
+      setOvertimeEntries((prev) => prev.filter((entry) => !idSet.has(entry.id)));
+      setSupabaseError(null);
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi xóa các bản ghi tăng ca cũ trên Supabase')
+      );
+      throw err;
+    }
+  };
+
   const handleSaveMaterial = async (
     data: Omit<MaterialItem, 'id' | 'updatedAt'>,
     existingId?: string
   ) => {
     const today = getTodayIsoDate();
+    const machine = machines.find(
+      (m) => m.id === data.machineId || m.name === data.projectName
+    );
+    const machineName = machine?.name || data.projectName || undefined;
     try {
       if (existingId) {
         const updated: MaterialItem = { ...data, id: existingId, updatedAt: today };
@@ -1156,7 +1296,9 @@ export default function App() {
           'material',
           existingId,
           data.name,
-          `Cập nhật vật tư "${data.name}" (${data.specCode || 'N/A'}): SL ${data.quantity}, Trạng thái: ${data.status}`
+          `Cập nhật vật tư "${data.name}" (${data.specCode || 'N/A'}): SL ${data.quantity}, Trạng thái: ${data.status}`,
+          machine?.code,
+          machineName
         );
       } else {
         const created: MaterialItem = {
@@ -1172,7 +1314,9 @@ export default function App() {
           'material',
           created.id,
           created.name,
-          `Thêm vật tư mới "${created.name}" (${created.specCode || 'N/A'}): SL ${created.quantity}`
+          `Thêm vật tư mới "${created.name}" (${created.specCode || 'N/A'}): SL ${created.quantity}`,
+          machine?.code,
+          machineName
         );
       }
       setIsMaterialModalOpen(false);
@@ -1189,6 +1333,10 @@ export default function App() {
     const today = getTodayIsoDate();
     const target = materials.find((item) => item.id === id);
     if (!target) return;
+    const machine = machines.find(
+      (m) => m.id === target.machineId || m.name === target.projectName
+    );
+    const machineName = machine?.name || target.projectName || undefined;
     const updated = { ...target, status, updatedAt: today };
     try {
       await syncUpsertMaterial(updated);
@@ -1201,7 +1349,9 @@ export default function App() {
         'material',
         target.id,
         target.name,
-        `Đổi trạng thái vật tư "${target.name}" từ "${target.status}" -> "${status}"`
+        `Đổi trạng thái vật tư "${target.name}" từ "${target.status}" -> "${status}"`,
+        machine?.code,
+        machineName
       );
     } catch (err) {
       setSupabaseError(
@@ -1212,6 +1362,12 @@ export default function App() {
 
   const handleDeleteMaterial = async (id: string) => {
     const target = materials.find((item) => item.id === id);
+    const machine = target
+      ? machines.find(
+          (m) => m.id === target.machineId || m.name === target.projectName
+        )
+      : undefined;
+    const machineName = machine?.name || target?.projectName || undefined;
     try {
       await syncDeleteMaterial(id);
       setMaterials((prev) => prev.filter((item) => item.id !== id));
@@ -1222,7 +1378,9 @@ export default function App() {
           'material',
           id,
           target.name,
-          `Xóa vật tư "${target.name}" khỏi danh sách BOM`
+          `Xóa vật tư "${target.name}" khỏi danh sách BOM`,
+          machine?.code,
+          machineName
         );
       }
     } catch (err) {
@@ -1236,6 +1394,10 @@ export default function App() {
     data: Omit<IncidentEntry, 'id'>,
     existingId?: string
   ) => {
+    const machine = machines.find(
+      (m) => m.id === data.machineId || m.name === data.machineName
+    );
+    const machineName = machine?.name || data.machineName || undefined;
     try {
       if (existingId) {
         const updated: IncidentEntry = { ...data, id: existingId };
@@ -1249,7 +1411,9 @@ export default function App() {
           'incident',
           existingId,
           data.machineName,
-          `Cập nhật sự cố máy "${data.machineName}": Trạng thái ${data.status}`
+          `Cập nhật sự cố máy "${data.machineName}": Trạng thái ${data.status}`,
+          machine?.code,
+          machineName
         );
       } else {
         const created: IncidentEntry = {
@@ -1264,7 +1428,9 @@ export default function App() {
           'incident',
           created.id,
           created.machineName,
-          `Báo cáo sự cố mới máy "${created.machineName}": ${created.description}`
+          `Báo cáo sự cố mới máy "${created.machineName}": ${created.description}`,
+          machine?.code,
+          machineName
         );
       }
       setIsIncidentModalOpen(false);
@@ -1280,6 +1446,10 @@ export default function App() {
   const handleIncidentStatusChange = async (id: string, status: IncidentStatus) => {
     const target = incidents.find((entry) => entry.id === id);
     if (!target) return;
+    const machine = machines.find(
+      (m) => m.id === target.machineId || m.name === target.machineName
+    );
+    const machineName = machine?.name || target.machineName || undefined;
     const updated = { ...target, status };
     try {
       await syncUpsertIncident(updated);
@@ -1292,7 +1462,9 @@ export default function App() {
         'incident',
         target.id,
         target.machineName,
-        `Đổi trạng thái sự cố máy "${target.machineName}" từ "${target.status}" -> "${status}"`
+        `Đổi trạng thái sự cố máy "${target.machineName}" từ "${target.status}" -> "${status}"`,
+        machine?.code,
+        machineName
       );
     } catch (err) {
       setSupabaseError(
@@ -1303,6 +1475,12 @@ export default function App() {
 
   const handleDeleteIncident = async (id: string) => {
     const target = incidents.find((entry) => entry.id === id);
+    const machine = target
+      ? machines.find(
+          (m) => m.id === target.machineId || m.name === target.machineName
+        )
+      : undefined;
+    const machineName = machine?.name || target?.machineName || undefined;
     try {
       await syncDeleteIncident(id);
       setIncidents((prev) => prev.filter((entry) => entry.id !== id));
@@ -1313,7 +1491,9 @@ export default function App() {
           'incident',
           id,
           target.machineName,
-          `Xóa nhật ký sự cố máy "${target.machineName}"`
+          `Xóa nhật ký sự cố máy "${target.machineName}"`,
+          machine?.code,
+          machineName
         );
       }
     } catch (err) {
@@ -1328,7 +1508,7 @@ export default function App() {
     const nextMaterials = payload.materials ?? materials;
     const nextIncidents = payload.incidents ?? incidents;
 
-    setMembers(payload.members);
+    setMembers(deduplicateMembersById(payload.members));
     setTasks(payload.tasks);
     setOvertimeEntries(payload.overtimeEntries);
     if (payload.machines) {
@@ -1377,7 +1557,7 @@ export default function App() {
       return 'Cơ sở dữ liệu Supabase hiện đang trống. Hãy bấm "Đẩy dữ liệu lên Supabase" để đồng bộ dự án hiện tại.';
     }
     if (res.data.members.length > 0) {
-      setMembers(res.data.members);
+      setMembers(deduplicateMembersById(res.data.members));
     }
     setMachines(res.data.machines);
     setTasks(res.data.tasks);
@@ -1607,6 +1787,7 @@ export default function App() {
               onUpdateEntry={handleUpdateOvertime}
               onDeleteEntry={handleDeleteOvertime}
               onSaveBatch={handleSaveOvertimeBatch}
+              onDeleteBatch={handleDeleteOvertimeBatch}
               onAuditLog={(action, targetType, targetId, targetName, details) => {
                 logAudit(action, targetType, targetId, targetName, details);
               }}
@@ -1661,6 +1842,10 @@ export default function App() {
               members={members}
               machines={machines}
               currentUser={currentUser}
+              isSupabaseConnected={isSupabaseConnected}
+              isLoading={isAuditLoading}
+              error={auditError}
+              onRefresh={() => void refreshAuditLogs()}
             />
           )}
 
@@ -1842,6 +2027,7 @@ export default function App() {
         onClose={() => setIsUserSwitchModalOpen(false)}
         onLogout={handleLogout}
         onSelectUser={(user) => {
+          currentUserRef.current = user;
           setCurrentUser(user);
           try {
             window.localStorage.setItem(AUTH_SESSION_KEY, user.id);
@@ -1855,8 +2041,11 @@ export default function App() {
             user.id,
             user.name,
             `Đăng nhập/chuyển sang tài khoản ${user.name} (@${user.username}) - ${
-              user.isAdmin ? 'Admin cấp cao' : 'Kỹ sư'
-            }`
+              user.isAdmin ? 'Admin cấp cao' : user.role || 'Kỹ sư'
+            }`,
+            undefined,
+            undefined,
+            user
           );
         }}
       />

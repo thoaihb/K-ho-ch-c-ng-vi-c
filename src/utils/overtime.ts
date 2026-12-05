@@ -27,6 +27,7 @@ import {
 import {
   StorageLike,
   clampProgress,
+  deduplicateMembersById,
   formatDateVi,
   getTodayIsoDate,
 } from './workplan';
@@ -405,8 +406,8 @@ export function parseAndValidateBackupJson(rawText: string): {
       };
     }
 
-    const validMembers = parsed.members
-      .filter((m): m is TeamMember => {
+    const validMembers = deduplicateMembersById(
+      parsed.members.filter((m): m is TeamMember => {
         if (!m || typeof m !== 'object') return false;
         const item = m as Record<string, unknown>;
         return (
@@ -416,7 +417,7 @@ export function parseAndValidateBackupJson(rawText: string): {
           typeof item.role === 'string'
         );
       })
-      .slice(0, MAX_TEAM_MEMBERS);
+    ).slice(0, MAX_TEAM_MEMBERS);
 
     if (validMembers.length === 0) {
       return {

@@ -1,10 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  extractSupabaseErrorInfo,
+  formatSupabaseError,
+} from './supabaseClient';
+import {
+  AUDIT_LOGS_SETUP_SQL,
+  AuditLogSyncError,
   assembleWorkspaceFromRows,
   buildSupabaseInsertSql,
+  isAuditSchemaOrPermissionError,
   mapAttachmentFromRow,
   mapAttachmentToRow,
+  mapAuditLogFromRow,
+  mapAuditLogToInsertPayload,
   mapIncidentToRow,
   mapMachineFromRow,
   mapMachineToRow,
@@ -16,7 +25,9 @@ import {
   prepareNormalizedSupabaseRows,
   sanitizeSafeDataUrl,
   sanitizeSafeExternalUrl,
+  toAuditLogErrorState,
 } from './supabaseSync';
+import { createAuditEntry } from '../utils/auditLog';
 import { extractMachinesFromTasks } from '../utils/machines';
 import {
   DEFAULT_INCIDENT_ENTRIES,
@@ -324,4 +335,134 @@ test('buildSupabaseInsertSql produces valid idempotent INSERT statements for all
   assert.ok(sql.includes("Kiểm tra tín hiệu ''E-Stop'' trước FAT"));
   assert.equal(sql.includes('weighted_hours,'), false);
 });
+
+test('audit log mappers preserve non-admin member attribution and map Supabase audit_logs rows cleanly', () => {
+  const member = DEFAULT_TEAM_MEMBERS[1]; // Nguyễn Văn Bằng - Kỹ sư Lắp ráp & Cơ khí
+  const entry = createAuditEntry(
+    {
+      id: member.id,
+      name: member.name,
+      username: member.username,
+      role: member.role,
+    },
+    'status_change',
+    'task',
+    'task-2',
+    'Máy cấp phôi tự động',
+    'Công việc "Máy cấp phôi tự động": Đổi trạng thái từ "Đang thực hiện" -> "Hoàn thành"',
+    'MAY-01',
+    'Máy cấp phôi tự động'
+  );
+
+  const payload = mapAuditLogToInsertPayload(entry);
+  assert.equal(payload.user_name, 'Nguyễn Văn Bằng');
+  assert.equal(payload.user_role, 'Kỹ sư Lắp ráp & Cơ khí');
+  assert.equal(payload.action, 'status_change');
+  assert.equal(payload.entity_type, 'task');
+  assert.equal(payload.machine_name, 'Máy cấp phôi tự động');
+  assert.ok(payload.details.includes('Hoàn thành'));
+
+  const mapped = mapAuditLogFromRow(
+    {
+      id: 42,
+      created_at: '2026-12-04T10:30:00.000Z',
+      user_name: 'Lê Mạnh Chiến',
+      user_role: 'Kỹ sư Hàn tự động',
+      action: 'create',
+      entity_type: 'incident',
+      machine_name: 'Robot hàn MIG',
+      details: 'Báo cáo sự cố mới máy "Robot hàn MIG": Lỗi cấp dây',
+    },
+    DEFAULT_TEAM_MEMBERS
+  );
+
+  assert.equal(mapped.id, '42');
+  assert.equal(mapped.userId, 'mem-3');
+  assert.equal(mapped.userName, 'Lê Mạnh Chiến');
+  assert.equal(mapped.userUsername, 'chien.le');
+  assert.equal(mapped.userRole, 'Kỹ sư Hàn tự động');
+  assert.equal(mapped.targetType, 'incident');
+  assert.equal(mapped.machineName, 'Robot hàn MIG');
+  assert.equal(mapped.details, 'Báo cáo sự cố mới máy "Robot hàn MIG": Lỗi cấp dây');
+});
+
+test('extractSupabaseErrorInfo and formatSupabaseError preserve real error code, message, details, and hint', () => {
+  const rawErr = {
+    code: '42501',
+    message: 'permission denied for table audit_logs',
+    details: 'role anon has no GRANT on table public.audit_logs',
+    hint: 'GRANT ALL ON TABLE public.audit_logs TO anon, authenticated;',
+  };
+  const info = extractSupabaseErrorInfo(rawErr);
+  assert.equal(info.code, '42501');
+  assert.equal(info.message, 'permission denied for table audit_logs');
+  assert.equal(info.details, 'role anon has no GRANT on table public.audit_logs');
+  assert.equal(
+    info.hint,
+    'GRANT ALL ON TABLE public.audit_logs TO anon, authenticated;'
+  );
+
+  const formatted = formatSupabaseError(rawErr, 'Lỗi tải audit_logs');
+  assert.ok(formatted.includes('[42501]'));
+  assert.ok(formatted.includes('permission denied for table audit_logs'));
+  assert.ok(formatted.includes('Details: role anon has no GRANT on table public.audit_logs'));
+  assert.equal(formatted.includes('chưa có policy cho anon'), false);
+});
+
+test('AuditLogSyncError and toAuditLogErrorState detect missing table/column/grant codes and expose standard SQL', () => {
+  for (const code of ['42P01', 'PGRST205', '42703', 'PGRST204', '42501']) {
+    const err = new AuditLogSyncError('Không thể tải audit_logs', {
+      code,
+      message: `Raw error ${code}`,
+      details: 'Schema details',
+      hint: '',
+    });
+    assert.equal(err.needsSqlSetup, true);
+    assert.equal(isAuditSchemaOrPermissionError({ code, message: '', details: '', hint: '' }), true);
+
+    const state = toAuditLogErrorState(err);
+    assert.equal(state.code, code);
+    assert.equal(state.message, `Raw error ${code}`);
+    assert.equal(state.details, 'Schema details');
+    assert.equal(state.needsSqlSetup, true);
+  }
+
+  const networkState = toAuditLogErrorState(new Error('Failed to fetch'));
+  assert.equal(networkState.needsSqlSetup, false);
+  assert.equal(networkState.message, 'Failed to fetch');
+
+  assert.ok(AUDIT_LOGS_SETUP_SQL.includes('CREATE TABLE IF NOT EXISTS public.audit_logs'));
+  assert.ok(AUDIT_LOGS_SETUP_SQL.includes('GRANT ALL ON TABLE public.audit_logs TO anon, authenticated;'));
+});
+
+test('audit_logs mappers support timestamp fallback and strip undefined values from insert payload', () => {
+  const fromTimestampRow = mapAuditLogFromRow(
+    {
+      id: 'row-ts-1',
+      timestamp: '2026-12-04T08:15:00.000Z',
+      user_name: 'Phạm Hữu Thái',
+      user_role: 'Kỹ sư Tự động hóa',
+      action: 'update',
+      entity_type: 'material',
+      details: 'Cập nhật vật tư PLC',
+    },
+    DEFAULT_TEAM_MEMBERS
+  );
+  assert.equal(fromTimestampRow.timestamp, '2026-12-04T08:15:00.000Z');
+  assert.equal(fromTimestampRow.userName, 'Phạm Hữu Thái');
+
+  const payload = mapAuditLogToInsertPayload(fromTimestampRow);
+  assert.deepEqual(Object.keys(payload).sort(), [
+    'action',
+    'details',
+    'entity_type',
+    'machine_name',
+    'user_name',
+    'user_role',
+  ]);
+  for (const value of Object.values(payload)) {
+    assert.notEqual(value, undefined);
+  }
+});
+
 

@@ -282,6 +282,7 @@ export interface AuditLogEntry {
   userId: string;
   userName: string;
   userUsername: string;
+  userRole?: string;
   action: AuditAction;
   targetType: AuditTargetType;
   targetId: string;

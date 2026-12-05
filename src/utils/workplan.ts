@@ -479,6 +479,18 @@ export function loadTasksFromStorage(storage: StorageLike): WorkTask[] {
   }
 }
 
+export function deduplicateMembersById(members: TeamMember[]): TeamMember[] {
+  const seen = new Set<string>();
+  const result: TeamMember[] = [];
+  for (const member of members) {
+    const id = member.id?.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id === member.id ? member : { ...member, id });
+  }
+  return result;
+}
+
 export function loadMembersFromStorage(storage: StorageLike): TeamMember[] {
   try {
     const raw = storage.getItem(MEMBERS_STORAGE_KEY);
@@ -489,10 +501,11 @@ export function loadMembersFromStorage(storage: StorageLike): TeamMember[] {
     if (!Array.isArray(parsed)) {
       return DEFAULT_TEAM_MEMBERS;
     }
-    const valid = parsed
-      .map((item, idx) => normalizeTeamMember(item, idx))
-      .filter((m): m is TeamMember => m !== null)
-      .slice(0, MAX_TEAM_MEMBERS);
+    const valid = deduplicateMembersById(
+      parsed
+        .map((item, idx) => normalizeTeamMember(item, idx))
+        .filter((m): m is TeamMember => m !== null)
+    ).slice(0, MAX_TEAM_MEMBERS);
     if (valid.length === 0) return DEFAULT_TEAM_MEMBERS;
 
     const hasThoai = valid.some((m) =>
@@ -500,7 +513,22 @@ export function loadMembersFromStorage(storage: StorageLike): TeamMember[] {
       m.name.toLowerCase().includes('thoai')
     );
     if (!hasThoai && DEFAULT_TEAM_MEMBERS[0]) {
-      return [DEFAULT_TEAM_MEMBERS[0], ...valid].slice(0, MAX_TEAM_MEMBERS);
+      const defaultAdmin = DEFAULT_TEAM_MEMBERS[0];
+      const takenIds = new Set(valid.map((m) => m.id));
+      let adminId = defaultAdmin.id;
+      if (takenIds.has(adminId)) {
+        adminId = 'mem-admin-thoai';
+        let suffix = 2;
+        while (takenIds.has(adminId)) {
+          adminId = `mem-admin-thoai-${suffix}`;
+          suffix += 1;
+        }
+      }
+      const adminMember: TeamMember =
+        adminId === defaultAdmin.id
+          ? defaultAdmin
+          : { ...defaultAdmin, id: adminId };
+      return [adminMember, ...valid].slice(0, MAX_TEAM_MEMBERS);
     }
     return valid;
   } catch {

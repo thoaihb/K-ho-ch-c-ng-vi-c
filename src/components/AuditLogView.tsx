@@ -1,14 +1,20 @@
 import { useMemo, useState } from 'react';
 import {
-  Calendar,
-  Clock,
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
   Download,
-  Filter,
   History,
+  RefreshCw,
   RotateCcw,
   Search,
-  User,
 } from 'lucide-react';
+import {
+  AUDIT_LOGS_SETUP_SQL,
+  AuditLogErrorState,
+} from '../services/supabaseSync';
 import {
   AuditAction,
   AuditFilter,
@@ -20,18 +26,19 @@ import {
 import {
   AUDIT_ACTION_LABELS,
   AUDIT_TARGET_LABELS,
-  buildAuditCsv,
-  filterAuditLogs,
 } from '../utils/auditLog';
-import { getInitials } from '../utils/rbac';
-import { triggerTextDownload } from '../utils/overtime';
+import { escapeCsvCell, triggerTextDownload } from '../utils/overtime';
 import { getTodayIsoDate } from '../utils/workplan';
 
 interface AuditLogViewProps {
   logs: AuditLogEntry[];
   members: TeamMember[];
   machines: MachineProject[];
-  currentUser?: TeamMember | null;
+  currentUser: TeamMember | null;
+  isSupabaseConnected?: boolean;
+  isLoading?: boolean;
+  error?: AuditLogErrorState | string | null;
+  onRefresh?: () => void;
 }
 
 const INITIAL_AUDIT_FILTER: AuditFilter = {
@@ -44,39 +51,18 @@ const INITIAL_AUDIT_FILTER: AuditFilter = {
   search: '',
 };
 
-function getActionBadgeStyle(action: AuditAction): string {
+function getActionBadgeClass(action: AuditAction): string {
   switch (action) {
     case 'create':
-      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-    case 'status_change':
-      return 'bg-blue-50 text-blue-700 border-blue-200';
-    case 'progress_change':
-      return 'bg-cyan-50 text-cyan-700 border-cyan-200';
-    case 'assign':
-      return 'bg-indigo-50 text-indigo-700 border-indigo-200';
-    case 'update':
-      return 'bg-purple-50 text-purple-700 border-purple-200';
+      return 'bg-emerald-50 text-emerald-800 border-emerald-200';
     case 'delete':
-      return 'bg-red-50 text-red-700 border-red-200';
-    default:
-      return 'bg-slate-100 text-slate-700 border-slate-200';
-  }
-}
-
-function getTargetBadgeStyle(targetType: AuditTargetType): string {
-  switch (targetType) {
-    case 'machine':
-      return 'bg-blue-50 text-[#2563EB] border-blue-100';
-    case 'task':
-      return 'bg-indigo-50 text-indigo-700 border-indigo-100';
-    case 'material':
-      return 'bg-amber-50 text-amber-700 border-amber-100';
-    case 'incident':
-      return 'bg-rose-50 text-rose-700 border-rose-100';
-    case 'overtime':
-      return 'bg-emerald-50 text-emerald-700 border-emerald-100';
-    case 'member':
-      return 'bg-purple-50 text-purple-700 border-purple-100';
+      return 'bg-rose-50 text-rose-800 border-rose-200';
+    case 'status_change':
+    case 'progress_change':
+    case 'progress_update':
+      return 'bg-blue-50 text-blue-800 border-blue-200';
+    case 'permission_change':
+      return 'bg-purple-50 text-purple-800 border-purple-200';
     default:
       return 'bg-slate-100 text-slate-700 border-slate-200';
   }
@@ -86,15 +72,151 @@ export function AuditLogView({
   logs,
   members,
   machines,
-  currentUser,
+  isSupabaseConnected = false,
+  isLoading = false,
+  error = null,
+  onRefresh,
 }: AuditLogViewProps) {
   const [filter, setFilter] = useState<AuditFilter>(INITIAL_AUDIT_FILTER);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [copiedSql, setCopiedSql] = useState(false);
+  const [showSqlPreview, setShowSqlPreview] = useState(true);
 
-  const filteredLogs = useMemo(
-    () => filterAuditLogs(logs, filter),
-    [logs, filter]
+  const normalizedError = useMemo<AuditLogErrorState | null>(() => {
+    if (!error) return null;
+    if (typeof error === 'string') {
+      return {
+        summary: error,
+        code: '',
+        message: error,
+        details: '',
+        hint: '',
+        needsSqlSetup:
+          /42P01|PGRST205|42703|PGRST204|42501|does not exist|could not find|permission denied|schema cache/i.test(
+            error
+          ),
+      };
+    }
+    return error;
+  }, [error]);
+
+  const handleCopyStandardSql = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(AUDIT_LOGS_SETUP_SQL);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+      setCopiedSql(true);
+      window.setTimeout(() => setCopiedSql(false), 2500);
+    } catch {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = AUDIT_LOGS_SETUP_SQL;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+        setCopiedSql(true);
+        window.setTimeout(() => setCopiedSql(false), 2500);
+      } catch {
+        setShowSqlPreview(true);
+      }
+    }
+  };
+
+  const performerOptions = useMemo(() => {
+    const seenNames = new Set<string>();
+    const options: Array<{ value: string; label: string }> = [];
+
+    for (const m of members) {
+      const name = m.name.trim();
+      if (!name) continue;
+      const norm = name.toLowerCase();
+      if (seenNames.has(norm)) continue;
+      seenNames.add(norm);
+      options.push({
+        value: name,
+        label: m.role ? `${name} (${m.role})` : name,
+      });
+    }
+
+    for (const log of logs) {
+      const name = log.userName.trim();
+      if (!name) continue;
+      const norm = name.toLowerCase();
+      if (seenNames.has(norm)) continue;
+      seenNames.add(norm);
+      options.push({
+        value: name,
+        label: log.userRole ? `${name} (${log.userRole})` : name,
+      });
+    }
+
+    return options;
+  }, [members, logs]);
+
+  const selectedMachine = useMemo(
+    () =>
+      filter.machineId !== 'all'
+        ? machines.find((m) => m.id === filter.machineId)
+        : undefined,
+    [filter.machineId, machines]
   );
+
+  const filteredLogs = useMemo(() => {
+    const q = filter.search.trim().toLowerCase();
+    const selectedUserNorm =
+      filter.userId !== 'all' ? filter.userId.trim().toLowerCase() : '';
+    const selectedMemberByName = selectedUserNorm
+      ? members.find((m) => m.name.trim().toLowerCase() === selectedUserNorm)
+      : undefined;
+
+    return logs.filter((log) => {
+      if (filter.userId !== 'all') {
+        const logNameNorm = log.userName.trim().toLowerCase();
+        const matchesName = logNameNorm === selectedUserNorm;
+        const matchesId =
+          log.userId === filter.userId ||
+          (selectedMemberByName && log.userId === selectedMemberByName.id);
+        if (!matchesName && !matchesId) return false;
+      }
+
+      if (filter.targetType !== 'all' && log.targetType !== filter.targetType)
+        return false;
+      if (filter.action !== 'all' && log.action !== filter.action) return false;
+
+      if (selectedMachine) {
+        const matchMachine =
+          log.targetId === selectedMachine.id ||
+          log.machineCode === selectedMachine.code ||
+          log.machineName === selectedMachine.name ||
+          log.targetName === selectedMachine.name;
+        if (!matchMachine) return false;
+      }
+
+      const logDate = log.timestamp.slice(0, 10);
+      if (filter.startDate && logDate < filter.startDate) return false;
+      if (filter.endDate && logDate > filter.endDate) return false;
+
+      if (q) {
+        const haystack = [
+          log.userName,
+          log.userRole || '',
+          log.userUsername,
+          log.targetName,
+          log.details,
+          log.machineCode || '',
+          log.machineName || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [logs, filter, selectedMachine, members]);
 
   const hasActiveFilter =
     filter.userId !== 'all' ||
@@ -103,365 +225,366 @@ export function AuditLogView({
     filter.action !== 'all' ||
     filter.startDate !== '' ||
     filter.endDate !== '' ||
-    filter.search.trim().length > 0;
+    filter.search.trim() !== '';
 
   const handleExportCsv = () => {
-    const csv = buildAuditCsv(filteredLogs);
+    const headers = [
+      'Thời gian',
+      'Người thực hiện',
+      'Vai trò',
+      'Hành động',
+      'Phân hệ',
+      'Đối tượng',
+      'Máy/Dự án',
+      'Chi tiết thay đổi',
+    ];
+    const rows = filteredLogs.map((l) => [
+      l.formattedTime,
+      l.userName,
+      l.userRole || '',
+      AUDIT_ACTION_LABELS[l.action] ?? l.action,
+      AUDIT_TARGET_LABELS[l.targetType] ?? l.targetType,
+      l.targetName,
+      l.machineName || l.machineCode || '',
+      l.details,
+    ]);
+    const csv = `\uFEFF${[headers, ...rows]
+      .map((r) => r.map(escapeCsvCell).join(','))
+      .join('\r\n')}`;
     triggerTextDownload(
-      `nhat-ky-lich-su-${getTodayIsoDate()}.csv`,
+      `lich-su-thay-doi-${getTodayIsoDate()}.csv`,
       csv,
       'text/csv;charset=utf-8;'
     );
-    setFeedback(`Đã xuất file CSV lịch sử thay đổi (${filteredLogs.length} bản ghi).`);
-    setTimeout(() => setFeedback(null), 3000);
   };
-
-  const handleResetFilter = () => {
-    setFilter(INITIAL_AUDIT_FILTER);
-  };
-
-  const memberMap = useMemo(
-    () => new Map(members.map((m) => [m.id, m])),
-    [members]
-  );
 
   return (
     <div className="space-y-5">
-      {/* Header bar */}
-      <section
-        aria-label="Tiêu đề nhật ký lịch sử thay đổi"
-        className="bg-white border border-slate-200 rounded-lg p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4"
-      >
+      {/* Header & Summary */}
+      <section className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
-            <History className="w-5 h-5 text-[#2563EB]" aria-hidden="true" />
+          <div className="w-9 h-9 rounded-lg bg-purple-50 border border-purple-200 flex items-center justify-center shrink-0">
+            <History className="w-5 h-5 text-purple-700" aria-hidden="true" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-slate-900">
-              Nhật ký Lưu vết &amp; Lịch sử thay đổi (Audit Log)
+            <h2 className="text-sm font-bold text-slate-900">
+              Nhật ký thay đổi hệ thống (Audit Log)
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Tự động ghi nhận mọi thao tác thêm, sửa, đổi trạng thái, tiến độ và xóa dữ liệu kèm dấu thời gian và người thực hiện.
+            <p className="text-xs text-slate-500">
+              Hiển thị {filteredLogs.length}/{logs.length} bản ghi thao tác gần nhất
+              {isSupabaseConnected ? ' · Đồng bộ Realtime từ Supabase' : ''}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="text-xs font-mono tabular-nums text-slate-600 bg-slate-100 border border-slate-200 px-2.5 py-1.5 rounded-md">
-            Tổng cộng: <strong>{logs.length}</strong> bản ghi
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {isSupabaseConnected && onRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={isLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-emerald-600 ${
+                  isLoading ? 'animate-spin' : ''
+                }`}
+              />
+              <span>{isLoading ? 'Đang tải...' : 'Làm mới'}</span>
+            </button>
+          )}
 
           <button
             type="button"
             onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+            disabled={filteredLogs.length === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer disabled:opacity-50"
           >
-            <Download className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
-            <span>Xuất CSV Lịch sử</span>
+            <Download className="w-3.5 h-3.5 text-slate-500" />
+            <span>Xuất CSV Audit Log</span>
           </button>
         </div>
       </section>
 
-      {feedback && (
+      {normalizedError && (
         <div
-          role="status"
-          className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg px-4 py-2.5 text-xs font-medium"
+          role="alert"
+          className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-3.5 text-xs text-amber-950 space-y-3"
         >
-          {feedback}
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1.5 min-w-0">
+                <div className="font-semibold text-amber-950">
+                  {normalizedError.summary}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px] font-mono bg-white/80 border border-amber-200 rounded-lg px-3 py-2 text-slate-800 break-words">
+                  <div>
+                    <span className="font-semibold text-slate-600">error.code: </span>
+                    <span>{normalizedError.code || '(không có)'}</span>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-slate-600">error.message: </span>
+                    <span>{normalizedError.message || '(không có)'}</span>
+                  </div>
+                  {normalizedError.details && (
+                    <div className="sm:col-span-2">
+                      <span className="font-semibold text-slate-600">error.details: </span>
+                      <span>{normalizedError.details}</span>
+                    </div>
+                  )}
+                  {normalizedError.hint && (
+                    <div className="sm:col-span-2">
+                      <span className="font-semibold text-slate-600">error.hint: </span>
+                      <span>{normalizedError.hint}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {normalizedError.needsSqlSetup && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyStandardSql()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg cursor-pointer shadow-2xs"
+                >
+                  {copiedSql ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Đã sao chép lệnh SQL</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Sao chép lệnh SQL chuẩn</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSqlPreview((prev) => !prev)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-amber-900 bg-amber-100 hover:bg-amber-200 rounded-lg cursor-pointer"
+                >
+                  <span>{showSqlPreview ? 'Ẩn SQL' : 'Xem SQL'}</span>
+                  {showSqlPreview ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {normalizedError.needsSqlSetup && showSqlPreview && (
+            <div className="space-y-1.5">
+              <p className="text-[11px] text-amber-900">
+                Chạy đoạn SQL dưới đây trong <strong>Supabase → SQL Editor → Run</strong> để tạo bảng, bổ sung cột còn thiếu và cấp quyền <code>anon</code>:
+              </p>
+              <pre className="p-3 rounded-lg bg-slate-900 text-slate-100 text-[11px] font-mono overflow-x-auto leading-relaxed max-h-56">
+                {AUDIT_LOGS_SETUP_SQL}
+              </pre>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Filter Toolbar */}
-      <section
-        aria-label="Bộ lọc lịch sử thay đổi"
-        className="bg-white border border-slate-200 rounded-lg p-4 space-y-3"
-      >
-        <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-700 pb-1 border-b border-slate-100">
-          <span className="inline-flex items-center gap-1.5">
-            <Filter className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-            <span>Bộ lọc tra cứu lịch sử</span>
-          </span>
+      {/* Filters */}
+      <section className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <select
+            aria-label="Lọc theo người thực hiện"
+            value={filter.userId}
+            onChange={(e) =>
+              setFilter((prev) => ({ ...prev, userId: e.target.value }))
+            }
+            className="h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-800"
+          >
+            <option value="all">Tất cả thành viên</option>
+            {performerOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Lọc theo phân hệ"
+            value={filter.targetType}
+            onChange={(e) =>
+              setFilter((prev) => ({
+                ...prev,
+                targetType: e.target.value as 'all' | AuditTargetType,
+              }))
+            }
+            className="h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-800"
+          >
+            <option value="all">Tất cả phân hệ</option>
+            {(Object.keys(AUDIT_TARGET_LABELS) as AuditTargetType[]).map(
+              (key) => (
+                <option key={key} value={key}>
+                  {AUDIT_TARGET_LABELS[key]}
+                </option>
+              )
+            )}
+          </select>
+
+          <select
+            aria-label="Lọc theo hành động"
+            value={filter.action}
+            onChange={(e) =>
+              setFilter((prev) => ({
+                ...prev,
+                action: e.target.value as 'all' | AuditAction,
+              }))
+            }
+            className="h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-800"
+          >
+            <option value="all">Tất cả hành động</option>
+            {(Object.keys(AUDIT_ACTION_LABELS) as AuditAction[]).map((act) => (
+              <option key={act} value={act}>
+                {AUDIT_ACTION_LABELS[act]}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Lọc theo máy hoặc dự án"
+            value={filter.machineId}
+            onChange={(e) =>
+              setFilter((prev) => ({ ...prev, machineId: e.target.value }))
+            }
+            className="h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-800"
+          >
+            <option value="all">Tất cả Máy / Dự án</option>
+            {machines.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.code} — {m.name}
+              </option>
+            ))}
+          </select>
+
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              placeholder="Tìm nội dung thay đổi..."
+              value={filter.search}
+              onChange={(e) =>
+                setFilter((prev) => ({ ...prev, search: e.target.value }))
+              }
+              className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-900"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            <span>Từ ngày:</span>
+            <input
+              type="date"
+              value={filter.startDate}
+              onChange={(e) =>
+                setFilter((prev) => ({ ...prev, startDate: e.target.value }))
+              }
+              className="h-8 px-2 text-xs font-mono border border-slate-300 rounded-md"
+            />
+            <span>Đến ngày:</span>
+            <input
+              type="date"
+              value={filter.endDate}
+              onChange={(e) =>
+                setFilter((prev) => ({ ...prev, endDate: e.target.value }))
+              }
+              className="h-8 px-2 text-xs font-mono border border-slate-300 rounded-md"
+            />
+          </div>
+
           {hasActiveFilter && (
             <button
               type="button"
-              onClick={handleResetFilter}
-              className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:text-blue-800 font-medium cursor-pointer"
+              onClick={() => setFilter(INITIAL_AUDIT_FILTER)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
             >
-              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+              <RotateCcw className="w-3.5 h-3.5" />
               <span>Xóa bộ lọc</span>
             </button>
           )}
         </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {/* Member */}
-          <div>
-            <label
-              htmlFor="audit-filter-user"
-              className="block text-[11px] font-medium text-slate-500 mb-1"
-            >
-              Người thực hiện:
-            </label>
-            <select
-              id="audit-filter-user"
-              value={filter.userId}
-              onChange={(e) =>
-                setFilter((prev) => ({ ...prev, userId: e.target.value }))
-              }
-              className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
-            >
-              <option value="all">Tất cả thành viên</option>
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} (@{m.username})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Machine */}
-          <div>
-            <label
-              htmlFor="audit-filter-machine"
-              className="block text-[11px] font-medium text-slate-500 mb-1"
-            >
-              Máy / Dự án liên quan:
-            </label>
-            <select
-              id="audit-filter-machine"
-              value={filter.machineId}
-              onChange={(e) =>
-                setFilter((prev) => ({ ...prev, machineId: e.target.value }))
-              }
-              className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
-            >
-              <option value="all">Tất cả máy / dự án</option>
-              {machines.map((mac) => (
-                <option key={mac.id} value={mac.code}>
-                  {mac.code} - {mac.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Target Type */}
-          <div>
-            <label
-              htmlFor="audit-filter-target"
-              className="block text-[11px] font-medium text-slate-500 mb-1"
-            >
-              Loại đối tượng:
-            </label>
-            <select
-              id="audit-filter-target"
-              value={filter.targetType}
-              onChange={(e) =>
-                setFilter((prev) => ({
-                  ...prev,
-                  targetType: e.target.value as AuditFilter['targetType'],
-                }))
-              }
-              className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
-            >
-              <option value="all">Tất cả đối tượng</option>
-              <option value="machine">Máy / Dự án</option>
-              <option value="task">Kế hoạch công việc</option>
-              <option value="material">Vật tư & Linh kiện</option>
-              <option value="incident">Nhật ký sự cố</option>
-              <option value="overtime">Báo giờ tăng ca</option>
-              <option value="member">Tài khoản & Phân quyền</option>
-            </select>
-          </div>
-
-          {/* Action */}
-          <div>
-            <label
-              htmlFor="audit-filter-action"
-              className="block text-[11px] font-medium text-slate-500 mb-1"
-            >
-              Hành động:
-            </label>
-            <select
-              id="audit-filter-action"
-              value={filter.action}
-              onChange={(e) =>
-                setFilter((prev) => ({
-                  ...prev,
-                  action: e.target.value as AuditFilter['action'],
-                }))
-              }
-              className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
-            >
-              <option value="all">Tất cả hành động</option>
-              <option value="create">Thêm mới</option>
-              <option value="status_change">Đổi trạng thái</option>
-              <option value="progress_change">Cập nhật tiến độ</option>
-              <option value="assign">Phân công</option>
-              <option value="update">Chỉnh sửa</option>
-              <option value="delete">Xóa</option>
-            </select>
-          </div>
-
-          {/* Search */}
-          <div>
-            <label
-              htmlFor="audit-filter-search"
-              className="block text-[11px] font-medium text-slate-500 mb-1"
-            >
-              Tìm kiếm nội dung:
-            </label>
-            <div className="relative">
-              <Search
-                className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2"
-                aria-hidden="true"
-              />
-              <input
-                id="audit-filter-search"
-                type="search"
-                placeholder="Tìm nội dung, tên..."
-                value={filter.search}
-                onChange={(e) =>
-                  setFilter((prev) => ({ ...prev, search: e.target.value }))
-                }
-                className="w-full h-8 pl-8 pr-2.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
-              />
-            </div>
-          </div>
-        </div>
       </section>
 
-      {/* Main Table */}
+      {/* Log List */}
       {filteredLogs.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-lg px-6 py-14 text-center">
-          <History
-            className="w-10 h-10 text-slate-300 mx-auto mb-3"
-            aria-hidden="true"
-          />
-          <h3 className="text-base font-semibold text-slate-900">
-            {logs.length > 0
-              ? 'Không có lịch sử phù hợp với bộ lọc'
-              : 'Chưa có bản ghi lịch sử nào'}
+        <div className="bg-white border border-slate-200 rounded-xl px-6 py-12 text-center">
+          <h3 className="text-sm font-semibold text-slate-900">
+            {isLoading
+              ? 'Đang tải lịch sử thay đổi từ Supabase...'
+              : 'Chưa có bản ghi lịch sử phù hợp'}
           </h3>
-          <p className="mt-1 text-xs text-slate-500 max-w-sm mx-auto">
-            {logs.length > 0
-              ? 'Thử thay đổi người thực hiện, đối tượng hoặc từ khóa tìm kiếm.'
-              : 'Mọi thao tác thay đổi máy, công việc, trạng thái, tiến độ và phân công sẽ được tự động ghi lại tại đây.'}
+          <p className="mt-1 text-xs text-slate-500">
+            Mọi thao tác thêm, sửa, xóa, đổi trạng thái hoặc đồng bộ sẽ tự động được ghi nhận tại đây.
           </p>
-          {hasActiveFilter && (
-            <button
-              type="button"
-              onClick={handleResetFilter}
-              className="mt-4 px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-            >
-              Xóa bộ lọc
-            </button>
-          )}
         </div>
       ) : (
-        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
+            <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                  <th scope="col" className="py-3 px-3 text-center w-12">
-                    STT
-                  </th>
-                  <th scope="col" className="py-3 px-3 w-40 whitespace-nowrap">
-                    Thời gian thực hiện
-                  </th>
-                  <th scope="col" className="py-3 px-3 w-48">
-                    Người thực hiện
-                  </th>
-                  <th scope="col" className="py-3 px-3 w-36 whitespace-nowrap">
-                    Hành động
-                  </th>
-                  <th scope="col" className="py-3 px-3 w-48">
-                    Đối tượng &amp; Máy
-                  </th>
-                  <th scope="col" className="py-3 px-3 min-w-[280px]">
-                    Nội dung thay đổi chi tiết
-                  </th>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                  <th className="py-3 px-3 w-40 whitespace-nowrap">Thời gian</th>
+                  <th className="py-3 px-3 w-48">Người thực hiện</th>
+                  <th className="py-3 px-3 w-32 whitespace-nowrap">Hành động</th>
+                  <th className="py-3 px-3 w-36 whitespace-nowrap">Phân hệ</th>
+                  <th className="py-3 px-3 min-w-[160px]">Đối tượng / Máy</th>
+                  <th className="py-3 px-3 min-w-[260px]">Chi tiết thay đổi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredLogs.map((log, idx) => {
-                  const member = memberMap.get(log.userId);
-                  const color = member?.avatarColor || '#2563EB';
-                  const initials = getInitials(log.userName);
-
-                  return (
-                    <tr
-                      key={log.id}
-                      className="align-top hover:bg-slate-50/70 transition-colors"
-                    >
-                      <td className="py-3 px-3 text-center font-mono tabular-nums text-xs text-slate-400">
-                        {idx + 1}
-                      </td>
-
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <div className="font-mono tabular-nums text-xs font-semibold text-slate-800 flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                          <span>{log.formattedTime}</span>
+                {filteredLogs.map((log) => (
+                  <tr key={log.id} className="align-top hover:bg-slate-50/70">
+                    <td className="py-3 px-3 font-mono text-slate-600 whitespace-nowrap">
+                      {log.formattedTime}
+                    </td>
+                    <td className="py-3 px-3">
+                      <div className="font-semibold text-slate-900">
+                        {log.userName}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {log.userRole || `@${log.userUsername}`}
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap">
+                      <span
+                        className={`inline-block px-2 py-0.5 text-[10px] font-semibold rounded border ${getActionBadgeClass(
+                          log.action
+                        )}`}
+                      >
+                        {AUDIT_ACTION_LABELS[log.action] ?? log.action}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-slate-600 whitespace-nowrap">
+                      {AUDIT_TARGET_LABELS[log.targetType] ?? log.targetType}
+                    </td>
+                    <td className="py-3 px-3 font-medium text-slate-800">
+                      <span>{log.targetName}</span>
+                      {log.machineName && log.machineName !== log.targetName && (
+                        <div className="text-[11px] text-blue-700 mt-0.5">
+                          Máy: {log.machineName}
                         </div>
-                      </td>
-
-                      <td className="py-3 px-3">
-                        <div className="flex items-center gap-2.5">
-                          <div
-                            className="w-7 h-7 rounded-full flex items-center justify-center font-bold text-white text-[10px] shrink-0"
-                            style={{ backgroundColor: color }}
-                          >
-                            {initials}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="font-medium text-xs text-slate-900 truncate">
-                              {log.userName}
-                            </div>
-                            <div className="text-[11px] font-mono text-slate-500">
-                              @{log.userUsername}
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <span
-                          className={`inline-block px-2 py-0.5 text-[11px] font-semibold rounded border ${getActionBadgeStyle(
-                            log.action
-                          )}`}
-                        >
-                          {AUDIT_ACTION_LABELS[log.action] ?? log.action}
+                      )}
+                      {log.machineCode && (
+                        <span className="ml-1.5 text-[10px] font-mono text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                          {log.machineCode}
                         </span>
-                      </td>
-
-                      <td className="py-3 px-3">
-                        <div className="space-y-1">
-                          <span
-                            className={`inline-block px-1.5 py-0.5 text-[10px] font-medium rounded border ${getTargetBadgeStyle(
-                              log.targetType
-                            )}`}
-                          >
-                            {AUDIT_TARGET_LABELS[log.targetType] ?? log.targetType}
-                          </span>
-                          {log.machineCode && (
-                            <div className="text-xs font-mono font-semibold text-slate-700">
-                              [{log.machineCode}]
-                            </div>
-                          )}
-                          <div className="text-xs text-slate-800 font-medium leading-snug truncate max-w-[200px]">
-                            {log.targetName}
-                          </div>
-                        </div>
-                      </td>
-
-                      <td className="py-3 px-3">
-                        <p className="text-xs text-slate-800 leading-relaxed font-mono whitespace-pre-wrap bg-slate-50 border border-slate-200/80 rounded-md p-2">
-                          {log.details}
-                        </p>
-                      </td>
-                    </tr>
-                  );
-                })}
+                      )}
+                    </td>
+                    <td className="py-3 px-3 text-slate-700 leading-relaxed">
+                      {log.details}
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

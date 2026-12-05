@@ -1,5 +1,8 @@
 import {
   AttachmentItem,
+  AuditAction,
+  AuditLogEntry,
+  AuditTargetType,
   INCIDENT_STATUSES,
   IncidentEntry,
   IncidentStatus,
@@ -17,15 +20,28 @@ import {
   TeamMember,
   WorkTask,
 } from '../types/workplan';
+import {
+  AUDIT_TARGET_LABELS,
+  formatAuditTimestamp,
+} from '../utils/auditLog';
 import { findMachineForRecord } from '../utils/machines';
-import { getDefaultMemberPermissions, normalizeTeamMember } from '../utils/rbac';
-import { clampProgress, getTodayIsoDate } from '../utils/workplan';
+import {
+  getDefaultMemberPermissions,
+  normalizeTeamMember,
+  slugifyUsername,
+} from '../utils/rbac';
+import { clampProgress, deduplicateMembersById, getTodayIsoDate } from '../utils/workplan';
 import {
   extractGoogleDriveFileId,
   getGoogleDriveDirectImageUrl,
   getGoogleDriveDownloadUrl,
 } from './googleDriveWebhook';
-import { formatSupabaseError, getSupabaseClient } from './supabaseClient';
+import {
+  SupabaseRawErrorInfo,
+  extractSupabaseErrorInfo,
+  formatSupabaseError,
+  getSupabaseClient,
+} from './supabaseClient';
 import {
   DailyOvertimeReport,
   createEmptyDailyReport,
@@ -448,7 +464,9 @@ export function assembleWorkspaceFromRows(rows: {
     }
   }
 
-  const members = rows.members.map(mapMemberFromRow);
+  const members = deduplicateMembersById(
+    rows.members.map((m, idx) => mapMemberFromRow(m, idx))
+  );
   const machines = rows.machines.map(mapMachineFromRow);
   const tasks = rows.tasks.map((t) =>
     mapTaskFromRow(t, taskAttMap.get(t.id) ?? [])
@@ -567,14 +585,16 @@ export interface PreparedSupabaseRows {
 export function prepareNormalizedSupabaseRows(
   snapshot: WorkspaceSnapshot
 ): PreparedSupabaseRows {
+  const seenMemberIds = new Set<string>();
   const seenMemberNames = new Set<string>();
   const members: TeamMemberRow[] = [];
   for (const m of snapshot.members) {
     const row = mapMemberToRow(m);
-    if (!row.name) continue;
-    const key = row.name.toLowerCase();
-    if (seenMemberNames.has(key)) continue;
-    seenMemberNames.add(key);
+    if (!row.id || !row.name) continue;
+    const nameKey = row.name.toLowerCase();
+    if (seenMemberIds.has(row.id) || seenMemberNames.has(nameKey)) continue;
+    seenMemberIds.add(row.id);
+    seenMemberNames.add(nameKey);
     members.push(row);
   }
   const validMemberIds = new Set(members.map((m) => m.id));
@@ -1209,6 +1229,18 @@ export async function syncDeleteOvertime(entryId: string): Promise<void> {
   }
 }
 
+export async function syncDeleteOvertimeBatch(entryIds: string[]): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || entryIds.length === 0) return;
+  const { error } = await client
+    .from('overtime_entries')
+    .delete()
+    .in('id', entryIds);
+  if (error) {
+    throw new Error(formatSupabaseError(error, 'Lỗi xóa các bản ghi tăng ca cũ trên Supabase'));
+  }
+}
+
 export async function syncUpsertMaterial(item: MaterialItem): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
@@ -1274,9 +1306,356 @@ export async function syncDeleteIncident(entryId: string): Promise<void> {
   }
 }
 
+export const AUDIT_LOGS_SETUP_SQL = `-- Tạo bảng audit_logs chuẩn (nếu chưa có)
+CREATE TABLE IF NOT EXISTS public.audit_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  user_name TEXT NOT NULL,
+  user_role TEXT NOT NULL DEFAULT 'Kỹ sư Tự động hóa',
+  action TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  machine_name TEXT,
+  details TEXT NOT NULL DEFAULT ''
+);
+
+-- Bổ sung cột còn thiếu nếu bảng đã tồn tại từ trước
+ALTER TABLE public.audit_logs ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE public.audit_logs ADD COLUMN IF NOT EXISTS user_name TEXT;
+ALTER TABLE public.audit_logs ADD COLUMN IF NOT EXISTS user_role TEXT DEFAULT 'Kỹ sư Tự động hóa';
+ALTER TABLE public.audit_logs ADD COLUMN IF NOT EXISTS action TEXT;
+ALTER TABLE public.audit_logs ADD COLUMN IF NOT EXISTS entity_type TEXT;
+ALTER TABLE public.audit_logs ADD COLUMN IF NOT EXISTS machine_name TEXT;
+ALTER TABLE public.audit_logs ADD COLUMN IF NOT EXISTS details TEXT DEFAULT '';
+
+-- Cấp quyền đầy đủ cho role anon và authenticated + cấu hình RLS policy
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT ALL ON TABLE public.audit_logs TO anon, authenticated;
+
+ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow anon full access on audit_logs" ON public.audit_logs;
+CREATE POLICY "Allow anon full access on audit_logs"
+  ON public.audit_logs
+  FOR ALL
+  TO anon, authenticated
+  USING (true)
+  WITH CHECK (true);
+
+-- Bật Realtime cho bảng audit_logs
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.audit_logs;
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+END $$;`;
+
+export function isAuditSchemaOrPermissionError(
+  info: SupabaseRawErrorInfo
+): boolean {
+  const code = info.code.toUpperCase();
+  if (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    code === '42703' ||
+    code === 'PGRST204' ||
+    code === '42501'
+  ) {
+    return true;
+  }
+  return /does not exist|could not find the table|could not find the .* column|permission denied|row-level security|schema cache/i.test(
+    `${info.message} ${info.details} ${info.hint}`
+  );
+}
+
+export interface AuditLogErrorState {
+  summary: string;
+  code: string;
+  message: string;
+  details: string;
+  hint: string;
+  needsSqlSetup: boolean;
+}
+
+export class AuditLogSyncError extends Error {
+  code: string;
+  rawMessage: string;
+  details: string;
+  hint: string;
+  needsSqlSetup: boolean;
+
+  constructor(context: string, info: SupabaseRawErrorInfo) {
+    const parts: string[] = [];
+    if (info.code) parts.push(`[${info.code}]`);
+    if (info.message) parts.push(info.message);
+    if (info.details) parts.push(`Details: ${info.details}`);
+    if (info.hint) parts.push(`Hint: ${info.hint}`);
+    super(parts.length > 0 ? `${context}: ${parts.join(' | ')}` : context);
+    this.name = 'AuditLogSyncError';
+    this.code = info.code;
+    this.rawMessage = info.message;
+    this.details = info.details;
+    this.hint = info.hint;
+    this.needsSqlSetup = isAuditSchemaOrPermissionError(info);
+  }
+}
+
+export function toAuditLogErrorState(
+  err: unknown,
+  fallbackSummary = 'Lỗi kết nối bảng audit_logs trên Supabase'
+): AuditLogErrorState {
+  if (err instanceof AuditLogSyncError) {
+    return {
+      summary: err.message,
+      code: err.code,
+      message: err.rawMessage,
+      details: err.details,
+      hint: err.hint,
+      needsSqlSetup: err.needsSqlSetup,
+    };
+  }
+  const info = extractSupabaseErrorInfo(err);
+  return {
+    summary: formatSupabaseError(err, fallbackSummary),
+    code: info.code,
+    message: info.message,
+    details: info.details,
+    hint: info.hint,
+    needsSqlSetup: isAuditSchemaOrPermissionError(info),
+  };
+}
+
+export interface AuditLogRow {
+  id?: string | number;
+  created_at?: string;
+  timestamp?: string;
+  user_name: string;
+  user_role?: string | null;
+  action: string;
+  entity_type: string;
+  machine_name?: string | null;
+  details: string;
+  user_id?: string | null;
+  user_username?: string | null;
+  target_id?: string | null;
+  target_name?: string | null;
+  machine_code?: string | null;
+}
+
+export interface AuditLogInsertPayload {
+  user_name: string;
+  user_role: string;
+  action: string;
+  entity_type: string;
+  machine_name: string | null;
+  details: string;
+}
+
+function stripUndefinedFields<T extends object>(obj: T): T {
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      clean[k] = v;
+    }
+  }
+  return clean as T;
+}
+
+export function mapAuditLogToInsertPayload(
+  entry: AuditLogEntry
+): AuditLogInsertPayload {
+  const resolvedMachineName =
+    entry.machineName?.trim() ||
+    (entry.targetType === 'machine' ? entry.targetName?.trim() : '') ||
+    null;
+
+  return stripUndefinedFields<AuditLogInsertPayload>({
+    user_name: entry.userName?.trim() || 'Thành viên',
+    user_role: entry.userRole?.trim() || 'Kỹ sư Tự động hóa',
+    action: String(entry.action || 'update'),
+    entity_type: String(entry.targetType || 'system'),
+    machine_name: resolvedMachineName,
+    details: String(entry.details ?? ''),
+  });
+}
+
+export function mapAuditLogFromRow(
+  row: AuditLogRow,
+  members: TeamMember[] = []
+): AuditLogEntry {
+  const rawTimestamp =
+    typeof row.created_at === 'string' && row.created_at.trim()
+      ? row.created_at.trim()
+      : typeof row.timestamp === 'string' && row.timestamp.trim()
+      ? row.timestamp.trim()
+      : new Date().toISOString();
+  const parsedDate = new Date(rawTimestamp);
+  const formattedTime = Number.isNaN(parsedDate.getTime())
+    ? formatAuditTimestamp(new Date())
+    : formatAuditTimestamp(parsedDate);
+
+  const rawUserName = (row.user_name ?? '').trim();
+  const normalizedUserName = rawUserName.toLowerCase();
+  const matchedMember =
+    members.find((m) => row.user_id && m.id === row.user_id) ||
+    members.find(
+      (m) =>
+        row.user_username &&
+        m.username?.toLowerCase() === row.user_username.trim().toLowerCase()
+    ) ||
+    members.find((m) => m.name.trim().toLowerCase() === normalizedUserName);
+
+  const userName = rawUserName || matchedMember?.name || 'Thành viên';
+  const userId =
+    (typeof row.user_id === 'string' && row.user_id.trim()) ||
+    matchedMember?.id ||
+    userName;
+  const userUsername =
+    (typeof row.user_username === 'string' && row.user_username.trim()) ||
+    matchedMember?.username ||
+    slugifyUsername(userName);
+  const userRole =
+    (typeof row.user_role === 'string' && row.user_role.trim()) ||
+    matchedMember?.role ||
+    '';
+
+  const rawEntity =
+    row.entity_type ||
+    ((row as unknown as Record<string, unknown>).target_type as string) ||
+    'system';
+  const targetType = rawEntity as AuditTargetType;
+  const action = (row.action || 'update') as AuditAction;
+  const machineName =
+    typeof row.machine_name === 'string' && row.machine_name.trim()
+      ? row.machine_name.trim()
+      : undefined;
+  const targetName =
+    (typeof row.target_name === 'string' && row.target_name.trim()) ||
+    machineName ||
+    AUDIT_TARGET_LABELS[targetType] ||
+    'Hệ thống';
+
+  return {
+    id:
+      row.id !== undefined && row.id !== null && String(row.id).trim() !== ''
+        ? String(row.id)
+        : `sb-audit-${rawTimestamp}-${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: rawTimestamp,
+    formattedTime,
+    userId,
+    userName,
+    userUsername,
+    ...(userRole ? { userRole } : {}),
+    action,
+    targetType,
+    targetId: (typeof row.target_id === 'string' && row.target_id) || '',
+    targetName,
+    ...(typeof row.machine_code === 'string' && row.machine_code.trim()
+      ? { machineCode: row.machine_code.trim() }
+      : {}),
+    ...(machineName ? { machineName } : {}),
+    details: row.details || '',
+  };
+}
+
+function isMissingColumnOrderError(err: unknown): boolean {
+  const info = extractSupabaseErrorInfo(err);
+  const code = info.code.toUpperCase();
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    /column .* does not exist|could not find the .* column/i.test(
+      `${info.message} ${info.details}`
+    )
+  );
+}
+
+export async function fetchAuditLogsFromSupabase(
+  members: TeamMember[] = [],
+  limit = 500
+): Promise<AuditLogEntry[] | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  let { data, error } = await client
+    .from('audit_logs')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  // Fallback linh hoạt nếu bảng sử dụng cột timestamp thay vì created_at
+  if (error && isMissingColumnOrderError(error)) {
+    const byTimestamp = await client
+      .from('audit_logs')
+      .select('*')
+      .order('timestamp', { ascending: false })
+      .limit(limit);
+    data = byTimestamp.data;
+    error = byTimestamp.error;
+
+    if (error && isMissingColumnOrderError(error)) {
+      const unordered = await client
+        .from('audit_logs')
+        .select('*')
+        .limit(limit);
+      data = unordered.data;
+      error = unordered.error;
+    }
+  }
+
+  if (error) {
+    throw new AuditLogSyncError(
+      'Không thể tải lịch sử thay đổi (audit_logs) từ Supabase',
+      extractSupabaseErrorInfo(error)
+    );
+  }
+
+  return ((data ?? []) as AuditLogRow[])
+    .map((row) => mapAuditLogFromRow(row, members))
+    .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+}
+
+export async function insertAuditLogToSupabase(
+  entry: AuditLogEntry,
+  members: TeamMember[] = []
+): Promise<AuditLogEntry | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  const payload = mapAuditLogToInsertPayload(entry);
+  let { data, error } = await client
+    .from('audit_logs')
+    .insert(payload)
+    .select('*')
+    .single();
+
+  // Dự phòng trường hợp cột id trong Supabase chưa đặt DEFAULT gen_random_uuid()
+  if (
+    error &&
+    (error.code === '23502' || /null value in column "id"/i.test(error.message || ''))
+  ) {
+    const retryPayload = stripUndefinedFields({ id: entry.id, ...payload });
+    const retryRes = await client
+      .from('audit_logs')
+      .insert(retryPayload)
+      .select('*')
+      .single();
+    data = retryRes.data;
+    error = retryRes.error;
+  }
+
+  if (error) {
+    throw new AuditLogSyncError(
+      'Không thể ghi lịch sử thao tác lên Supabase (audit_logs)',
+      extractSupabaseErrorInfo(error)
+    );
+  }
+
+  return data ? mapAuditLogFromRow(data as AuditLogRow, members) : null;
+}
+
 /**
  * Đăng ký kênh Realtime Supabase lắng nghe toàn bộ thay đổi (INSERT, UPDATE, DELETE)
- * trên 7 bảng dữ liệu chính để đồng bộ đa thiết bị (Vercel, AI Studio, Mobile).
+ * trên các bảng dữ liệu chính và audit_logs để đồng bộ đa thiết bị.
  */
 export function subscribeToSupabaseRealtime(
   onTableChange: (table: string) => void
@@ -1293,6 +1672,7 @@ export function subscribeToSupabaseRealtime(
     'materials',
     'incidents',
     'attachments',
+    'audit_logs',
   ];
 
   tables.forEach((tableName) => {
@@ -1311,7 +1691,7 @@ export function subscribeToSupabaseRealtime(
 
   channel.subscribe((status, err) => {
     if (status === 'SUBSCRIBED') {
-      console.log('[Supabase Realtime] Đã kết nối kênh Realtime thành công cho 7 bảng.');
+      console.log('[Supabase Realtime] Đã kết nối kênh Realtime thành công cho 8 bảng (bao gồm audit_logs).');
     } else if (status === 'CHANNEL_ERROR') {
       console.warn('[Supabase Realtime] Lỗi kênh Realtime:', err);
     }

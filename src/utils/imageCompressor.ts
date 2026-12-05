@@ -1,203 +1,221 @@
-/**
- * Tiện ích nén ảnh phía client (Client-side Compression) và xử lý file đính kèm.
- * Quy chuẩn:
- * - Ảnh: Tối đa 1600px (giữ nguyên tỷ lệ), nén xuống khoảng 200KB - 350KB (chất lượng 0.75 - 0.8)
- * - File khác (.dwg, .pdf, .xlsx...): Giữ nguyên file gốc, giới hạn tối đa 25MB
- */
+const IMAGE_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.bmp',
+  '.svg',
+  '.heic',
+]);
 
-export const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024; // 25 MB
-export const TARGET_MAX_IMAGE_DIMENSION = 1600; // 1600px
-export const TARGET_MIN_IMAGE_BYTES = 180 * 1024; // ~180 KB
-export const TARGET_MAX_IMAGE_BYTES = 360 * 1024; // ~360 KB
+const CAD_EXTENSIONS = new Set([
+  '.dwg',
+  '.dxf',
+  '.step',
+  '.stp',
+  '.iges',
+  '.igs',
+  '.stl',
+  '.sldprt',
+  '.sldasm',
+  '.slddrw',
+]);
 
-export interface CompressionResult {
-  file: File;
-  blob: Blob;
-  base64: string; // Clean base64 string without data: URL prefix
-  originalSize: number;
-  compressedSize: number;
-  width: number;
-  height: number;
-  mimeType: string;
-  isCompressed: boolean;
+const PDF_EXTENSIONS = new Set(['.pdf']);
+
+const EXCEL_EXTENSIONS = new Set(['.xls', '.xlsx', '.xlsm', '.csv']);
+
+const WORD_EXTENSIONS = new Set(['.doc', '.docx', '.rtf']);
+
+function getFileExtension(name: string): string {
+  const clean = name.split('?')[0].split('#')[0].trim().toLowerCase();
+  const dot = clean.lastIndexOf('.');
+  return dot >= 0 ? clean.slice(dot) : '';
 }
 
-export function isImageFile(
-  fileOrName: File | string,
-  mimeType?: string
-): boolean {
-  const name = typeof fileOrName === 'string' ? fileOrName : fileOrName.name;
-  const mime = typeof fileOrName === 'string' ? mimeType : fileOrName.type;
-  if (mime && mime.startsWith('image/')) {
+export function isImageFile(name: string, mimeType?: string): boolean {
+  if (mimeType && mimeType.toLowerCase().startsWith('image/')) {
     return true;
   }
-  const ext = name.split('.').pop()?.toLowerCase() || '';
-  return ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'svg'].includes(ext);
+  return IMAGE_EXTENSIONS.has(getFileExtension(name));
 }
 
 export function isCadFile(name: string): boolean {
-  const ext = name.split('.').pop()?.toLowerCase() || '';
-  return ['dwg', 'dxf', 'step', 'stp', 'iges', 'igs', 'sldprt', 'sldasm'].includes(ext);
+  return CAD_EXTENSIONS.has(getFileExtension(name));
 }
 
-export function isPdfFile(name: string, mime?: string): boolean {
-  if (mime === 'application/pdf') return true;
-  return name.toLowerCase().endsWith('.pdf');
+export function isPdfFile(name: string, mimeType?: string): boolean {
+  if (mimeType && mimeType.toLowerCase() === 'application/pdf') {
+    return true;
+  }
+  return PDF_EXTENSIONS.has(getFileExtension(name));
 }
 
-export function isExcelFile(name: string, mime?: string): boolean {
-  const ext = name.split('.').pop()?.toLowerCase() || '';
-  return ['xlsx', 'xls', 'csv'].includes(ext);
+export function isExcelFile(name: string, mimeType?: string): boolean {
+  if (
+    mimeType &&
+    (mimeType.includes('spreadsheet') ||
+      mimeType.includes('excel') ||
+      mimeType === 'text/csv')
+  ) {
+    return true;
+  }
+  return EXCEL_EXTENSIONS.has(getFileExtension(name));
 }
 
-export function isWordFile(name: string): boolean {
-  const ext = name.split('.').pop()?.toLowerCase() || '';
-  return ['docx', 'doc'].includes(ext);
+export function isWordFile(name: string, mimeType?: string): boolean {
+  if (
+    mimeType &&
+    (mimeType.includes('wordprocessingml') || mimeType === 'application/msword')
+  ) {
+    return true;
+  }
+  return WORD_EXTENSIONS.has(getFileExtension(name));
 }
 
-export function isArchiveFile(name: string): boolean {
-  const ext = name.split('.').pop()?.toLowerCase() || '';
-  return ['zip', 'rar', '7z', 'tar', 'gz'].includes(ext);
+export interface CompressedImageResult {
+  blob: Blob;
+  base64: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  originalSize: number;
+  compressedSize: number;
 }
 
-/**
- * Nén ảnh trên trình duyệt bằng Canvas API
- */
+function readBlobAsBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () =>
+      reject(new Error('Không thể đọc dữ liệu file để tải lên.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function fileToBase64(file: Blob): Promise<string> {
+  return readBlobAsBase64(file);
+}
+
 export async function compressImageFile(
   file: File,
-  options?: {
-    maxDimension?: number;
-    initialQuality?: number;
-  }
-): Promise<CompressionResult> {
-  const maxDim = options?.maxDimension || TARGET_MAX_IMAGE_DIMENSION;
-  const initialQuality = options?.initialQuality || 0.78;
+  options?: { maxWidth?: number; maxHeight?: number; quality?: number }
+): Promise<CompressedImageResult> {
+  const maxWidth = options?.maxWidth ?? 1600;
+  const maxHeight = options?.maxHeight ?? 1600;
+  const quality = options?.quality ?? 0.82;
 
-  // Nếu môi trường không hỗ trợ Image / Canvas (ví dụ test unit node), chuyển đổi đơn giản
-  if (typeof window === 'undefined' || typeof document === 'undefined') {
-    const rawBase64 = await fileToBase64(file);
+  if (
+    typeof document === 'undefined' ||
+    file.type === 'image/svg+xml' ||
+    file.type === 'image/gif'
+  ) {
+    const base64 = await readBlobAsBase64(file);
     return {
-      file,
       blob: file,
-      base64: rawBase64,
-      originalSize: file.size,
-      compressedSize: file.size,
+      base64,
+      mimeType: file.type || 'image/png',
       width: 0,
       height: 0,
-      mimeType: file.type || 'image/jpeg',
-      isCompressed: false,
+      originalSize: file.size,
+      compressedSize: file.size,
     };
   }
 
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
-
     img.onload = async () => {
       URL.revokeObjectURL(objectUrl);
       try {
-        let width = img.naturalWidth || img.width;
-        let height = img.naturalHeight || img.height;
-
-        // Tính tỷ lệ co giãn giữ nguyên aspect ratio
-        if (width > maxDim || height > maxDim) {
-          const ratio = Math.min(maxDim / width, maxDim / height);
-          width = Math.round(width * ratio);
-          height = Math.round(height * ratio);
+        let { width, height } = img;
+        if (width > maxWidth || height > maxHeight) {
+          const ratio = Math.min(maxWidth / width, maxHeight / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
         }
 
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
-
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          throw new Error('Không thể khởi tạo Canvas 2D context để nén ảnh.');
+          const base64 = await readBlobAsBase64(file);
+          resolve({
+            blob: file,
+            base64,
+            mimeType: file.type || 'image/jpeg',
+            width: img.width,
+            height: img.height,
+            originalSize: file.size,
+            compressedSize: file.size,
+          });
+          return;
         }
 
-        // Vẽ nền trắng để phòng trường hợp PNG trong suốt chuyển sang JPEG không bị đen nền
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
+        const outputMime =
+          file.type === 'image/png' && file.size < 350 * 1024
+            ? 'image/png'
+            : 'image/jpeg';
 
-        // Nén lần 1 với chất lượng tiêu chuẩn
-        let quality = initialQuality;
-        let blob = await canvasToBlob(canvas, 'image/jpeg', quality);
+        canvas.toBlob(
+          async (blob) => {
+            if (!blob) {
+              const base64 = await readBlobAsBase64(file);
+              resolve({
+                blob: file,
+                base64,
+                mimeType: file.type || 'image/jpeg',
+                width,
+                height,
+                originalSize: file.size,
+                compressedSize: file.size,
+              });
+              return;
+            }
 
-        // Nếu dung lượng vẫn > 360KB và chất lượng còn cao, nén tiếp lần 2
-        if (blob.size > TARGET_MAX_IMAGE_BYTES && quality > 0.65) {
-          quality = 0.68;
-          blob = await canvasToBlob(canvas, 'image/jpeg', quality);
-        }
-
-        const base64 = await blobToBase64(blob);
-        const newFileName = file.name.replace(/\.[^/.]+$/, '') + '.jpg';
-        const compressedFile = new File([blob], newFileName, {
-          type: 'image/jpeg',
-          lastModified: Date.now(),
-        });
-
+            const chosenBlob = blob.size <= file.size ? blob : file;
+            const base64 = await readBlobAsBase64(chosenBlob);
+            resolve({
+              blob: chosenBlob,
+              base64,
+              mimeType: chosenBlob.type || outputMime,
+              width,
+              height,
+              originalSize: file.size,
+              compressedSize: chosenBlob.size,
+            });
+          },
+          outputMime,
+          quality
+        );
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = async () => {
+      URL.revokeObjectURL(objectUrl);
+      try {
+        const base64 = await readBlobAsBase64(file);
         resolve({
-          file: compressedFile,
-          blob,
+          blob: file,
           base64,
+          mimeType: file.type || 'application/octet-stream',
+          width: 0,
+          height: 0,
           originalSize: file.size,
-          compressedSize: blob.size,
-          width,
-          height,
-          mimeType: 'image/jpeg',
-          isCompressed: blob.size < file.size || width !== (img.naturalWidth || img.width),
+          compressedSize: file.size,
         });
       } catch (err) {
         reject(err);
       }
     };
-
-    img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      reject(new Error(`Không thể đọc định dạng hình ảnh "${file.name}".`));
-    };
-
     img.src = objectUrl;
   });
-}
-
-function canvasToBlob(
-  canvas: HTMLCanvasElement,
-  mimeType: string,
-  quality: number
-): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error('Canvas export sang Blob thất bại.'));
-      },
-      mimeType,
-      quality
-    );
-  });
-}
-
-/**
- * Đọc File hoặc Blob thành chuỗi Base64 sạch (không kèm tiền tố data:...)
- */
-export function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        const parts = reader.result.split(',');
-        resolve(parts.length > 1 ? parts[1] : reader.result);
-      } else {
-        reject(new Error('FileReader không trả về chuỗi.'));
-      }
-    };
-    reader.onerror = () => reject(reader.error || new Error('Lỗi đọc file.'));
-    reader.readAsDataURL(blob);
-  });
-}
-
-export function fileToBase64(file: File): Promise<string> {
-  return blobToBase64(file);
 }
