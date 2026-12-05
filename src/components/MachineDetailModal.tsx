@@ -1,9 +1,10 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ClipboardList,
-  Clock,
+  ExternalLink,
   History,
   Package,
+  PackagePlus,
   Paperclip,
   Pencil,
   Plus,
@@ -20,11 +21,17 @@ import {
   WorkTask,
 } from '../types/workplan';
 import { AUDIT_ACTION_LABELS } from '../utils/auditLog';
-import { computeMachineProfile } from '../utils/machines';
+import {
+  BomMaterialSelection,
+  computeMachineProfile,
+} from '../utils/machines';
+import { normalizeMaterialUnit, sanitizeSafeHttpUrl } from '../utils/materialExcel';
 import { clampProgress, formatDateVi, formatFileSize } from '../utils/workplan';
+import { MachineMaterialPickerModal } from './MachineMaterialPickerModal';
 
 interface MachineDetailModalProps {
   machine: MachineProject | null;
+  allMachines?: MachineProject[];
   tasks: WorkTask[];
   materials: MaterialItem[];
   incidents: IncidentEntry[];
@@ -34,6 +41,10 @@ interface MachineDetailModalProps {
   onEditMachine: (machine: MachineProject) => void;
   onQuickAddTask: (machine: MachineProject) => void;
   onQuickAddMaterial: (machine: MachineProject) => void;
+  onAddMaterialsToBom?: (
+    machine: MachineProject,
+    selections: BomMaterialSelection[]
+  ) => Promise<void>;
   onQuickAddIncident: (machine: MachineProject) => void;
   onPreviewAttachment: (attachment: AttachmentItem) => void;
 }
@@ -65,6 +76,7 @@ function getStatusBadgeClass(status: string): string {
 
 export function MachineDetailModal({
   machine,
+  allMachines,
   tasks,
   materials,
   incidents,
@@ -74,17 +86,24 @@ export function MachineDetailModal({
   onEditMachine,
   onQuickAddTask,
   onQuickAddMaterial,
+  onAddMaterialsToBom,
   onQuickAddIncident,
   onPreviewAttachment,
 }: MachineDetailModalProps) {
+  const [isBomPickerOpen, setIsBomPickerOpen] = useState(false);
+
   useEffect(() => {
-    if (!machine) return;
+    setIsBomPickerOpen(false);
+  }, [machine?.id]);
+
+  useEffect(() => {
+    if (!machine || isBomPickerOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [machine, onClose]);
+  }, [machine, isBomPickerOpen, onClose]);
 
   const memberMap = useMemo(
     () => new Map(members.map((m) => [m.id, m])),
@@ -329,7 +348,7 @@ export function MachineDetailModal({
 
           {/* Section 2: Danh sách BOM (Vật tư & Linh kiện) */}
           <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-3">
+            <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Package
                   className="w-4 h-4 text-amber-600"
@@ -340,14 +359,26 @@ export function MachineDetailModal({
                   {profile.materials.length})
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => onQuickAddMaterial(machine)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Thêm nhanh vật tư vào BOM</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {onAddMaterialsToBom && (
+                  <button
+                    type="button"
+                    onClick={() => setIsBomPickerOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg cursor-pointer"
+                  >
+                    <PackagePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>+ Chọn từ danh sách vật tư chung</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onQuickAddMaterial(machine)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Thêm nhanh vật tư vào BOM</span>
+                </button>
+              </div>
             </div>
 
             {profile.materials.length === 0 ? (
@@ -365,39 +396,66 @@ export function MachineDetailModal({
                         Mã hiệu / Thông số
                       </th>
                       <th className="py-2.5 px-3 w-24 text-right">Số lượng</th>
+                      <th className="py-2.5 px-3 w-24 text-center">Nhà CC / Link</th>
                       <th className="py-2.5 px-3 w-28">Trạng thái</th>
                       <th className="py-2.5 px-3 min-w-[150px]">Ghi chú</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {profile.materials.map((item, idx) => (
-                      <tr key={item.id} className="align-top">
-                        <td className="py-2.5 px-3 text-center font-mono text-slate-500">
-                          {idx + 1}
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-900">
-                          {item.name}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-slate-700">
-                          {item.specCode}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-900 whitespace-nowrap">
-                          {item.quantity} {item.unit}
-                        </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span
-                            className={`inline-block px-2 py-0.5 text-[11px] font-semibold border rounded ${getStatusBadgeClass(
-                              item.status
-                            )}`}
-                          >
-                            {item.status}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 text-slate-600">
-                          {item.notes || '—'}
-                        </td>
-                      </tr>
-                    ))}
+                    {profile.materials.map((item, idx) => {
+                      const safeLink = sanitizeSafeHttpUrl(item.supplierLink);
+                      return (
+                        <tr key={item.id} className="align-top">
+                          <td className="py-2.5 px-3 text-center font-mono text-slate-500">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold text-slate-900">
+                              {item.name}
+                            </div>
+                            {item.nameCn && (
+                              <div className="text-[11px] text-slate-500 mt-0.5 whitespace-pre-line">
+                                {item.nameCn}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-700">
+                            {item.specCode}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-900 whitespace-nowrap">
+                            {item.quantity} {normalizeMaterialUnit(item.unit)}
+                          </td>
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                            {safeLink ? (
+                              <a
+                                href={safeLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={safeLink}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-purple-700 bg-purple-50 border border-purple-200 hover:bg-purple-100 rounded"
+                              >
+                                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                                <span>Link</span>
+                              </a>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span
+                              className={`inline-block px-2 py-0.5 text-[11px] font-semibold border rounded ${getStatusBadgeClass(
+                                item.status
+                              )}`}
+                            >
+                              {item.status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-600">
+                            {item.notes || '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -596,6 +654,17 @@ export function MachineDetailModal({
           </button>
         </div>
       </div>
+
+      {onAddMaterialsToBom && (
+        <MachineMaterialPickerModal
+          isOpen={isBomPickerOpen}
+          machine={machine}
+          allMaterials={materials}
+          machines={allMachines && allMachines.length > 0 ? allMachines : [machine]}
+          onClose={() => setIsBomPickerOpen(false)}
+          onConfirm={(selections) => onAddMaterialsToBom(machine, selections)}
+        />
+      )}
     </div>
   );
 }

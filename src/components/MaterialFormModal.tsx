@@ -35,7 +35,10 @@ import {
 } from '../types/workplan';
 import { isImageFile } from '../utils/imageCompressor';
 import { findMachineForRecord } from '../utils/machines';
-import { sanitizeSafeHttpUrl } from '../utils/materialExcel';
+import {
+  normalizeMaterialUnit,
+  sanitizeSafeHttpUrl,
+} from '../utils/materialExcel';
 import { getTodayIsoDate } from '../utils/workplan';
 import {
   MachineSelectWithQuickAdd,
@@ -56,7 +59,7 @@ interface MaterialFormModalProps {
   onOpenDriveWebhookModal?: () => void;
 }
 
-const UNIT_PRESETS = ['Cái', 'Bộ', 'm', 'Cuộn', 'Hộp', 'Chiếc'];
+const UNIT_PRESETS = ['PCS', 'SET', 'm', 'bộ', 'cuộn', 'hộp'];
 
 export function MaterialFormModal({
   isOpen,
@@ -72,7 +75,7 @@ export function MaterialFormModal({
   const [nameCn, setNameCn] = useState('');
   const [specCode, setSpecCode] = useState('');
   const [quantity, setQuantity] = useState('1');
-  const [unit, setUnit] = useState('Cái');
+  const [unit, setUnit] = useState('PCS');
   const [supplierLink, setSupplierLink] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [machineId, setMachineId] = useState('');
@@ -115,7 +118,7 @@ export function MaterialFormModal({
       setNameCn(editingItem.nameCn || '');
       setSpecCode(editingItem.specCode);
       setQuantity(String(editingItem.quantity));
-      setUnit(editingItem.unit);
+      setUnit(normalizeMaterialUnit(editingItem.unit));
       setSupplierLink(editingItem.supplierLink || '');
       setImageUrl(editingItem.imageUrl || '');
       setMachineId(matched?.id ?? editingItem.machineId ?? '');
@@ -130,7 +133,7 @@ export function MaterialFormModal({
       setNameCn('');
       setSpecCode('');
       setQuantity('1');
-      setUnit('Cái');
+      setUnit('PCS');
       setSupplierLink('');
       setImageUrl('');
       setMachineId(preselected?.id ?? '');
@@ -279,7 +282,7 @@ export function MaterialFormModal({
           ...(nameCn.trim() ? { nameCn: nameCn.trim() } : {}),
           specCode: specCode.trim(),
           quantity: Math.round(parsedQty * 100) / 100,
-          unit: unit.trim() || 'Cái',
+          unit: normalizeMaterialUnit(unit),
           ...(normalizedSupplierLink
             ? { supplierLink: normalizedSupplierLink }
             : {}),
@@ -421,7 +424,7 @@ export function MaterialFormModal({
               <input
                 id="mat-unit"
                 type="text"
-                placeholder="Cái, Bộ, m..."
+                placeholder="PCS, SET, m, bộ..."
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
                 className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"

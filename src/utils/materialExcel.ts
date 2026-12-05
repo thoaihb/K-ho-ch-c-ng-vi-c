@@ -38,13 +38,37 @@ export interface ParsedMaterialExcelResult {
 
 const CJK_REGEX = /[\u4e00-\u9fa5]/;
 
+const BARE_SUPPLIER_DOMAIN_PREFIX_RE =
+  /^(?:www\.)?(?:(?:item|m|h5|world|shop\d+|detail)\.)?(?:taobao\.com|1688\.com|tmall\.com|tb\.cn)(?:[/?#:].*|$)/i;
+
+const EMBEDDED_URL_CANDIDATE_RE =
+  /(?:https?:\/\/|\/\/|(?:www\.)?(?:(?:item|m|h5|world|shop\d+|detail)\.)?(?:taobao\.com|1688\.com|tmall\.com|tb\.cn)\/)[^\s"'<>)]*/i;
+
 export function sanitizeSafeHttpUrl(raw?: string | null): string | undefined {
   if (!raw) return undefined;
-  const trimmed = raw.trim();
+  let trimmed = String(raw)
+    .trim()
+    .replace(/&amp;/gi, '&');
+  if (!trimmed) return undefined;
+  if (/^(?:javascript|data|vbscript|file):/i.test(trimmed)) {
+    return undefined;
+  }
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
+  if (trimmed.startsWith('//') && trimmed.length > 4) {
+    return `https:${trimmed}`;
+  }
+  if (BARE_SUPPLIER_DOMAIN_PREFIX_RE.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
   return undefined;
+}
+
+function isGoogleDriveOrImageHostUrl(url: string): boolean {
+  return /(?:drive\.google\.com|lh3\.googleusercontent\.com|docs\.google\.com)/i.test(
+    url
+  );
 }
 
 export function normalizeExcelHeader(raw: unknown): string {
@@ -114,39 +138,72 @@ export function splitBilingualMaterialName(raw: string): {
   };
 }
 
+export function normalizeMaterialUnit(rawUnit?: unknown): string {
+  const trimmed =
+    rawUnit !== null && rawUnit !== undefined ? String(rawUnit).trim() : '';
+  if (!trimmed || /^c[aá]i$/i.test(trimmed)) {
+    return 'PCS';
+  }
+  return trimmed;
+}
+
 export function parseQuantityAndUnit(
   rawQty: unknown,
   rawUnit?: unknown
 ): { quantity: number; unit: string } {
   const explicitUnit =
     rawUnit !== null && rawUnit !== undefined ? String(rawUnit).trim() : '';
+  const hasNonLegacyExplicitUnit =
+    explicitUnit.length > 0 && !/^c[aá]i$/i.test(explicitUnit);
 
   if (typeof rawQty === 'number' && Number.isFinite(rawQty) && rawQty > 0) {
     return {
       quantity: Math.round(rawQty * 100) / 100,
-      unit: explicitUnit || 'Cái',
+      unit: normalizeMaterialUnit(explicitUnit),
     };
   }
 
   const text = String(rawQty ?? '').trim();
   if (!text) {
-    return { quantity: 1, unit: explicitUnit || 'Cái' };
+    return { quantity: 1, unit: normalizeMaterialUnit(explicitUnit) };
   }
 
   const match = text.match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
   if (match) {
     const num = Number(match[1].replace(',', '.'));
     const embeddedUnit = match[2].trim();
+    const hasNonLegacyEmbeddedUnit =
+      embeddedUnit.length > 0 && !/^c[aá]i$/i.test(embeddedUnit);
+
+    let resolvedUnit = 'PCS';
+    if (hasNonLegacyExplicitUnit) {
+      resolvedUnit = normalizeMaterialUnit(explicitUnit);
+    } else if (hasNonLegacyEmbeddedUnit) {
+      resolvedUnit = normalizeMaterialUnit(embeddedUnit);
+    } else if (explicitUnit) {
+      resolvedUnit = normalizeMaterialUnit(explicitUnit);
+    } else if (embeddedUnit) {
+      resolvedUnit = normalizeMaterialUnit(embeddedUnit);
+    }
+
     return {
       quantity: Number.isFinite(num) && num > 0 ? Math.round(num * 100) / 100 : 1,
-      unit: explicitUnit || embeddedUnit || 'Cái',
+      unit: resolvedUnit,
     };
   }
 
   return {
     quantity: 1,
-    unit: explicitUnit || 'Cái',
+    unit: normalizeMaterialUnit(explicitUnit),
   };
+}
+
+export function formatMaterialQuantityWithUnit(
+  quantity: number | string,
+  unit?: unknown
+): string {
+  const parsed = parseQuantityAndUnit(quantity, unit);
+  return `${parsed.quantity} ${parsed.unit}`;
 }
 
 export function extractCellHyperlink(
@@ -154,22 +211,38 @@ export function extractCellHyperlink(
 ): string | undefined {
   if (!cell) return undefined;
 
+  // a) Siêu liên kết chuẩn của Excel: cell.l?.Target
   const linkObj = cell.l as { Target?: string; target?: string } | undefined;
   const targetUrl = sanitizeSafeHttpUrl(linkObj?.Target || linkObj?.target);
   if (targetUrl) return targetUrl;
 
-  if (typeof cell.f === 'string') {
-    const formulaMatch = cell.f.match(/HYPERLINK\(\s*"([^"]+)"/i);
-    const formulaUrl = sanitizeSafeHttpUrl(formulaMatch?.[1]);
-    if (formulaUrl) return formulaUrl;
+  // b) Công thức Hyperlink: =HYPERLINK("https://...", "Link") hoặc _xlfn.HYPERLINK(...)
+  if (typeof cell.f === 'string' && cell.f.trim().length > 0) {
+    const formulaText = cell.f.trim();
+    if (/^(?:=\s*)?(?:_xlfn\.)?HYPERLINK\s*\(/i.test(formulaText)) {
+      const formulaMatch = formulaText.match(/HYPERLINK\s*\(\s*["']([^"']+)["']/i);
+      const formulaUrl = sanitizeSafeHttpUrl(formulaMatch?.[1]);
+      if (formulaUrl) return formulaUrl;
+    }
+    const formulaUrlMatch = formulaText.match(EMBEDDED_URL_CANDIDATE_RE);
+    const fallbackFormulaUrl = sanitizeSafeHttpUrl(formulaUrlMatch?.[0]);
+    if (fallbackFormulaUrl) return fallbackFormulaUrl;
   }
 
+  // c) Giá trị văn bản của ô (cell.v, cell.w hoặc HTML cell.h)
+  const htmlCell = (cell as XLSX.CellObject & { h?: string }).h;
   const textCandidates = [
     typeof cell.w === 'string' ? cell.w : '',
     cell.v !== undefined && cell.v !== null ? String(cell.v) : '',
+    typeof htmlCell === 'string' ? htmlCell : '',
   ];
   for (const candidate of textCandidates) {
-    const urlMatch = candidate.match(/https?:\/\/[^\s"'<>]+/i);
+    if (!candidate) continue;
+    const trimmed = candidate.trim();
+    const directSafe = sanitizeSafeHttpUrl(trimmed);
+    if (directSafe) return directSafe;
+
+    const urlMatch = trimmed.match(EMBEDDED_URL_CANDIDATE_RE);
     const safeUrl = sanitizeSafeHttpUrl(urlMatch?.[0]);
     if (safeUrl) return safeUrl;
   }
@@ -190,7 +263,7 @@ function getCellText(cell: XLSX.CellObject | undefined): string {
 
 /**
  * Giải mã toàn bộ vùng ô gộp (worksheet['!merges']) trước khi đọc từng dòng:
- * Sao chép (fill down / fill across) giá trị chữ và siêu liên kết (cell.l.Target)
+ * Sao chép (fill down / fill across) giá trị chữ và siêu liên kết (cell.l.Target / HYPERLINK)
  * từ ô đầu tiên (s.r, s.c) xuống tất cả các ô con nằm trong vùng merge.
  */
 export function expandWorksheetMerges(sheet: XLSX.WorkSheet): number {
@@ -205,7 +278,8 @@ export function expandWorksheetMerges(sheet: XLSX.WorkSheet): number {
     if (!masterCell) continue;
 
     const masterHasText = getCellText(masterCell).length > 0;
-    const masterHasLink = Boolean(extractCellHyperlink(masterCell));
+    const masterUrl = extractCellHyperlink(masterCell);
+    const masterHasLink = Boolean(masterUrl);
     if (!masterHasText && !masterHasLink) continue;
 
     for (let r = merge.s.r; r <= merge.e.r; r++) {
@@ -219,11 +293,23 @@ export function expandWorksheetMerges(sheet: XLSX.WorkSheet): number {
         if (!hasExistingText && !hasExistingLink) {
           sheet[targetAddr] = {
             ...masterCell,
-            ...(masterCell.l ? { l: { ...masterCell.l } } : {}),
+            ...(masterCell.l
+              ? { l: { ...masterCell.l } }
+              : masterUrl
+              ? { l: { Target: masterUrl } }
+              : {}),
           };
           expandedCount += 1;
         } else if (masterHasLink && !hasExistingLink && existing) {
-          existing.l = masterCell.l ? { ...masterCell.l } : undefined;
+          existing.l = masterCell.l
+            ? { ...masterCell.l }
+            : masterUrl
+            ? { Target: masterUrl }
+            : undefined;
+          if (!existing.f && masterCell.f) {
+            existing.f = masterCell.f;
+          }
+          expandedCount += 1;
         }
       }
     }
@@ -270,7 +356,7 @@ function detectColumnsInSheet(
       const text = normalizeExcelHeader(getCellText(sheet[addr]));
       if (!text) continue;
 
-      if (sttCol === -1 && (text === 'stt' || text === 'no' || text === 'tt')) {
+      if (sttCol === -1 && (text === 'stt' || text === 'no' || text === 'tt' || text.startsWith('stt '))) {
         sttCol = c;
         score += 1;
       } else if (
@@ -288,6 +374,7 @@ function detectColumnsInSheet(
           text.includes('ten vat tu') ||
           text.includes('ten linh kien') ||
           text.includes('hang hoa') ||
+          text.includes('品名') ||
           text === 'vat tu' ||
           text === 'ten')
       ) {
@@ -300,7 +387,8 @@ function detectColumnsInSheet(
           text.includes('ma hieu') ||
           text.includes('spec') ||
           text.includes('model') ||
-          text.includes('kich thuoc'))
+          text.includes('kich thuoc') ||
+          text.includes('规格'))
       ) {
         specCol = c;
         score += 2;
@@ -309,7 +397,8 @@ function detectColumnsInSheet(
         (text.includes('so luong') ||
           text === 'sl' ||
           text === 'qty' ||
-          text.includes('quantity'))
+          text.includes('quantity') ||
+          text.includes('数量'))
       ) {
         qtyCol = c;
         score += 2;
@@ -318,7 +407,8 @@ function detectColumnsInSheet(
         (text === 'don vi' ||
           text === 'dvt' ||
           text.includes('don vi tinh') ||
-          text === 'unit')
+          text === 'unit' ||
+          text.includes('单位'))
       ) {
         unitCol = c;
         score += 1;
@@ -327,17 +417,22 @@ function detectColumnsInSheet(
         (text.includes('nha cc') ||
           text.includes('nha cung cap') ||
           text.includes('ncc') ||
+          text.includes('供货商') ||
+          text.includes('供应商') ||
+          text.includes('链接') ||
+          text.includes('网址') ||
           text.includes('link') ||
           text.includes('taobao') ||
           text.includes('1688') ||
           text.includes('mua hang') ||
-          text.includes('supplier'))
+          text.includes('supplier') ||
+          text === 'url')
       ) {
         supplierCol = c;
         score += 2;
       } else if (
         imageCol === -1 &&
-        (text.includes('hinh anh') || text === 'anh' || text.includes('image'))
+        (text.includes('hinh anh') || text === 'anh' || text.includes('image') || text.includes('图片'))
       ) {
         imageCol = c;
         score += 1;
@@ -346,6 +441,7 @@ function detectColumnsInSheet(
         (text.includes('du an') ||
           text.includes('may su dung') ||
           text.includes('ten may') ||
+          text.includes('bp yeu cau') ||
           text === 'may' ||
           text.includes('project'))
       ) {
@@ -353,7 +449,7 @@ function detectColumnsInSheet(
         score += 1;
       } else if (
         notesCol === -1 &&
-        (text.includes('ghi chu') || text.includes('note') || text.includes('mo ta'))
+        (text.includes('ghi chu') || text.includes('note') || text.includes('mo ta') || text.includes('备注'))
       ) {
         notesCol = c;
         score += 1;
@@ -412,11 +508,75 @@ function isLikelyFooterRow(
   return false;
 }
 
+function resolveRowSupplierLink(
+  sheet: XLSX.WorkSheet,
+  rowIndex: number,
+  range: XLSX.Range,
+  cols: DetectedColumns
+): { url: string; sourceCol: number } {
+  const primaryCol = cols.supplierCol !== -1 ? cols.supplierCol : 9;
+
+  // 1. Kiểm tra cột Nhà CC đã nhận diện (a: cell.l?.Target, b: =HYPERLINK, c: URL text)
+  if (cols.supplierCol !== -1) {
+    const supplierCell = sheet[
+      XLSX.utils.encode_cell({ r: rowIndex, c: cols.supplierCol })
+    ] as XLSX.CellObject | undefined;
+    const directUrl = extractCellHyperlink(supplierCell);
+    if (directUrl) {
+      return { url: directUrl, sourceCol: cols.supplierCol };
+    }
+  }
+
+  // 2. Kiểm tra riêng cột J (index 9) nếu tiêu đề không khớp tên hoặc cột Nhà CC bị lệch
+  if (
+    9 >= range.s.c &&
+    9 <= range.e.c &&
+    9 !== cols.supplierCol &&
+    9 !== cols.imageCol
+  ) {
+    const colJCell = sheet[
+      XLSX.utils.encode_cell({ r: rowIndex, c: 9 })
+    ] as XLSX.CellObject | undefined;
+    const colJUrl = extractCellHyperlink(colJCell);
+    if (colJUrl && (9 !== cols.notesCol || !isGoogleDriveOrImageHostUrl(colJUrl))) {
+      return { url: colJUrl, sourceCol: 9 };
+    }
+  }
+
+  // 3. Nguồn (d): Quét các cột bên cạnh trên cùng hàng đó xem có ô nào chứa cell.l?.Target (hoặc URL) trỏ tới http không
+  const candidateCols: number[] = [];
+  for (let c = range.s.c; c <= range.e.c; c++) {
+    if (c === cols.supplierCol || c === 9 || c === cols.imageCol || c === cols.notesCol) {
+      continue;
+    }
+    candidateCols.push(c);
+  }
+  candidateCols.sort(
+    (a, b) => Math.abs(a - primaryCol) - Math.abs(b - primaryCol)
+  );
+
+  for (const c of candidateCols) {
+    const cell = sheet[
+      XLSX.utils.encode_cell({ r: rowIndex, c })
+    ] as XLSX.CellObject | undefined;
+    const foundUrl = extractCellHyperlink(cell);
+    if (foundUrl && !isGoogleDriveOrImageHostUrl(foundUrl)) {
+      return { url: foundUrl, sourceCol: c };
+    }
+  }
+
+  return { url: '', sourceCol: cols.supplierCol };
+}
+
 export function parseMaterialsExcelBuffer(
   buffer: ArrayBuffer,
   defaultProjectName = ''
 ): ParsedMaterialExcelResult {
-  const workbook = XLSX.read(buffer, { type: 'array' });
+  const workbook = XLSX.read(buffer, {
+    type: 'array',
+    cellFormula: true,
+    cellHTML: true,
+  });
   const warnings: string[] = [];
 
   for (const sheetName of workbook.SheetNames) {
@@ -429,6 +589,10 @@ export function parseMaterialsExcelBuffer(
     const range = XLSX.utils.decode_range(sheet['!ref']);
     const cols = detectColumnsInSheet(sheet, range);
     if (!cols) continue;
+
+    const headerNameNorm = normalizeExcelHeader(
+      getCellText(sheet[XLSX.utils.encode_cell({ r: cols.headerRow, c: cols.nameCol })])
+    );
 
     const items: ParsedMaterialDraft[] = [];
     let lastValidName = '';
@@ -456,10 +620,6 @@ export function parseMaterialsExcelBuffer(
         cols.unitCol !== -1
           ? sheet[XLSX.utils.encode_cell({ r, c: cols.unitCol })]
           : undefined;
-      const supplierCell =
-        cols.supplierCol !== -1
-          ? sheet[XLSX.utils.encode_cell({ r, c: cols.supplierCol })]
-          : undefined;
       const imageCell =
         cols.imageCol !== -1
           ? sheet[XLSX.utils.encode_cell({ r, c: cols.imageCol })]
@@ -482,7 +642,22 @@ export function parseMaterialsExcelBuffer(
       const specCode = getCellText(specCell);
       const qtyRaw = getCellText(qtyCell);
       const unitRaw = getCellText(unitCell);
-      const rawSupplierLink = extractCellHyperlink(supplierCell) || '';
+
+      // Bỏ qua dòng tiêu đề phụ bị lặp lại do gộp ô 2 dòng header (vd: row 6-7 của mẫu Đề nghị mua hàng)
+      if (
+        r === cols.headerRow + 1 &&
+        rawName &&
+        normalizeExcelHeader(rawName) === headerNameNorm
+      ) {
+        continue;
+      }
+
+      const resolvedLink = resolveRowSupplierLink(sheet, r, range, cols);
+      const rawSupplierLink = resolvedLink.url;
+      const supplierCell =
+        resolvedLink.sourceCol !== -1
+          ? sheet[XLSX.utils.encode_cell({ r, c: resolvedLink.sourceCol })]
+          : undefined;
       const imageUrl = extractCellHyperlink(imageCell) || '';
       const projectName = getCellText(projectCell) || defaultProjectName;
       const rawNotesText = getCellText(notesCell);
@@ -520,9 +695,14 @@ export function parseMaterialsExcelBuffer(
       );
 
       if (finalName) {
+        const isSameProductAsAbove =
+          lastValidName &&
+          finalName.trim().toLowerCase() === lastValidName.trim().toLowerCase();
         lastValidName = finalName;
         lastValidNameCn = finalNameCn;
-        lastValidSupplierLink = rawSupplierLink;
+        if (rawSupplierLink || !isSameProductAsAbove) {
+          lastValidSupplierLink = rawSupplierLink;
+        }
       } else if (hasSubRowSignal && lastValidName) {
         // Dự phòng cho dòng con có Quy cách/Số lượng/STT nhưng ô Tên hàng để trống do gộp tay
         finalName = lastValidName;
@@ -538,21 +718,20 @@ export function parseMaterialsExcelBuffer(
       }
 
       const supplierLink =
-        rawSupplierLink ||
-        (!rawName && hasSubRowSignal ? lastValidSupplierLink : '');
+        rawSupplierLink || (hasSubRowSignal ? lastValidSupplierLink : '');
 
       const { quantity, unit } = parseQuantityAndUnit(
         qtyCell?.v ?? qtyRaw,
         unitRaw
       );
 
-      // Nếu ô Nhà CC chứa text tên shop (không phải chữ "Link" chung chung) và chưa có ghi chú, giữ thông tin tham khảo
+      // Nếu ô Nhà CC chứa text tên shop (không phải chữ "Link" chung chung hoặc URL) và chưa có ghi chú, giữ thông tin tham khảo
       const supplierText = getCellText(supplierCell);
       const combinedNotes = [
         notes,
         supplierText &&
         !/^link$/i.test(supplierText) &&
-        !/^https?:\/\//i.test(supplierText)
+        !sanitizeSafeHttpUrl(supplierText)
           ? `NCC: ${supplierText}`
           : '',
       ]
@@ -766,16 +945,18 @@ export async function extractEmbeddedImagesFromXlsx(
 ): Promise<{
   drawingImages: ExtractedExcelImage[];
   dispImgMap: Map<string, ExtractedExcelImage>;
+  rowHyperlinks: Map<number, string[]>;
 }> {
   const drawingImages: ExtractedExcelImage[] = [];
   const dispImgMap = new Map<string, ExtractedExcelImage>();
+  const rowHyperlinks = new Map<number, string[]>();
 
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(buffer);
   } catch {
     // Có thể là file .xls cũ (BIFF) không phải OOXML zip
-    return { drawingImages, dispImgMap };
+    return { drawingImages, dispImgMap, rowHyperlinks };
   }
 
   // 1. Xác định đường dẫn XML của sheet đang đọc (vd: xl/worksheets/sheet1.xml)
@@ -807,7 +988,7 @@ export async function extractEmbeddedImagesFromXlsx(
     if (firstSheet) sheetXmlPath = firstSheet;
   }
 
-  // 2. Tìm tất cả drawing XML gắn với sheet đó (xl/drawings/drawing*.xml)
+  // 2. Tìm tất cả drawing XML gắn với sheet đó (xl/drawings/drawing*.xml) + trích xuất bổ sung <hyperlinks> từ OOXML
   const drawingPaths = new Set<string>();
   if (sheetXmlPath) {
     const sheetRels = await readZipRelationships(
@@ -826,6 +1007,37 @@ export async function extractEmbeddedImagesFromXlsx(
           if (rel) {
             drawingPaths.add(resolveZipPath(sheetXmlPath, rel.target));
           }
+        }
+      }
+
+      // Đọc dự phòng thẻ <hyperlink ref="..." r:id="..."/> trực tiếp từ OOXML của sheet
+      const hyperlinkTagRegex = /<(?:[a-zA-Z0-9_-]+:)?hyperlink\b([^>]*)\/?>/gi;
+      let hm: RegExpExecArray | null;
+      while ((hm = hyperlinkTagRegex.exec(sheetXml)) !== null) {
+        const attrs = hm[1];
+        const ref = getXmlAttr(attrs, 'ref');
+        const rId = getXmlAttr(attrs, 'id');
+        const location = getXmlAttr(attrs, 'location');
+        const rawTarget = (rId ? sheetRels.get(rId)?.target : undefined) || location;
+        const safeUrl = sanitizeSafeHttpUrl(rawTarget);
+        if (!ref || !safeUrl || isGoogleDriveOrImageHostUrl(safeUrl)) continue;
+
+        try {
+          const decodedRange = ref.includes(':')
+            ? XLSX.utils.decode_range(ref)
+            : (() => {
+                const cellPos = XLSX.utils.decode_cell(ref);
+                return { s: cellPos, e: cellPos };
+              })();
+          for (let r = decodedRange.s.r; r <= decodedRange.e.r; r++) {
+            const list = rowHyperlinks.get(r) ?? [];
+            if (!list.includes(safeUrl)) {
+              list.push(safeUrl);
+              rowHyperlinks.set(r, list);
+            }
+          }
+        } catch {
+          // ignore malformed ref
         }
       }
     }
@@ -936,22 +1148,32 @@ export async function extractEmbeddedImagesFromXlsx(
     }
   }
 
-  return { drawingImages, dispImgMap };
+  return { drawingImages, dispImgMap, rowHyperlinks };
 }
 
 /**
  * Đọc file Excel (.xlsx) đầy đủ: giải mã ô gộp, tách hàng theo Quy cách,
- * đồng thời dùng JSZip trích xuất hình ảnh nhúng từ xl/media/ + xl/drawings/drawing*.xml.
+ * đồng thời dùng JSZip trích xuất hình ảnh nhúng từ xl/media/ + xl/drawings/drawing*.xml
+ * và đọc dự phòng thẻ <hyperlinks> OOXML nếu SheetJS bỏ sót.
  */
 export async function parseMaterialsExcelBufferWithImages(
   buffer: ArrayBuffer,
   defaultProjectName = ''
 ): Promise<ParsedMaterialExcelResult> {
   const result = parseMaterialsExcelBuffer(buffer, defaultProjectName);
-  const { drawingImages, dispImgMap } = await extractEmbeddedImagesFromXlsx(
-    buffer,
-    result.sheetName
-  );
+  const { drawingImages, dispImgMap, rowHyperlinks } =
+    await extractEmbeddedImagesFromXlsx(buffer, result.sheetName);
+
+  // Bổ sung dự phòng URL từ XML <hyperlinks> nếu SheetJS chưa bắt được ở bất kỳ dòng nào
+  if (rowHyperlinks.size > 0) {
+    result.items.forEach((item) => {
+      if (item.supplierLink || item.excelRowIndex === undefined) return;
+      const xmlLinks = rowHyperlinks.get(item.excelRowIndex);
+      if (xmlLinks && xmlLinks.length > 0) {
+        item.supplierLink = xmlLinks[0];
+      }
+    });
+  }
 
   let extractedImagesCount = 0;
 
@@ -1104,6 +1326,113 @@ export function reconcileMaterialImportBatch<
   };
 }
 
+function normalizeTextForLinkMatch(val?: string | null): string {
+  return String(val || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+/**
+ * Đối chiếu danh sách từ file Excel với các vật tư hiện có trên Supabase
+ * để chỉ cập nhật đè cột supplier_link (không tạo dòng trùng lặp).
+ */
+export function matchMaterialLinksFromExcelBatch<
+  E extends { id: string; name: string; nameCn?: string; specCode: string }
+>(
+  incomingItems: ReadonlyArray<{
+    name: string;
+    nameCn?: string;
+    specCode: string;
+    supplierLink?: string;
+  }>,
+  existingItems: ReadonlyArray<E>
+): {
+  updates: Array<{ existingItem: E; supplierLink: string }>;
+  totalWithLinks: number;
+  unmatchedCount: number;
+} {
+  const exactQueue = new Map<string, E[]>();
+  const nameOnlyQueue = new Map<string, E[]>();
+
+  for (const existing of existingItems) {
+    const exactKey = getMaterialNameSpecKey(existing.name, existing.specCode);
+    const list = exactQueue.get(exactKey) ?? [];
+    list.push(existing);
+    exactQueue.set(exactKey, list);
+
+    if (existing.nameCn) {
+      const cnExactKey = getMaterialNameSpecKey(existing.nameCn, existing.specCode);
+      if (cnExactKey !== exactKey) {
+        const cnList = exactQueue.get(cnExactKey) ?? [];
+        cnList.push(existing);
+        exactQueue.set(cnExactKey, cnList);
+      }
+    }
+
+    const nameKey = normalizeTextForLinkMatch(existing.name);
+    if (nameKey) {
+      const nList = nameOnlyQueue.get(nameKey) ?? [];
+      nList.push(existing);
+      nameOnlyQueue.set(nameKey, nList);
+    }
+  }
+
+  const usedIds = new Set<string>();
+  const updates: Array<{ existingItem: E; supplierLink: string }> = [];
+  let totalWithLinks = 0;
+  let unmatchedCount = 0;
+
+  for (const incoming of incomingItems) {
+    const safeLink = sanitizeSafeHttpUrl(incoming.supplierLink);
+    if (!safeLink) continue;
+    totalWithLinks += 1;
+
+    const exactKey = getMaterialNameSpecKey(incoming.name, incoming.specCode);
+    const candidates = [
+      ...(exactQueue.get(exactKey) ?? []),
+      ...(incoming.nameCn
+        ? exactQueue.get(getMaterialNameSpecKey(incoming.nameCn, incoming.specCode)) ?? []
+        : []),
+    ];
+
+    let matched: E | undefined;
+    for (const candidate of candidates) {
+      if (!usedIds.has(candidate.id)) {
+        matched = candidate;
+        break;
+      }
+    }
+
+    // Dự phòng: nếu chỉ có 1 bản ghi cùng Tên hàng và Quy cách tương đồng
+    if (!matched) {
+      const nameCandidates =
+        nameOnlyQueue.get(normalizeTextForLinkMatch(incoming.name)) ?? [];
+      const unusedByName = nameCandidates.filter((c) => !usedIds.has(c.id));
+      const normInSpec = normalizeTextForLinkMatch(incoming.specCode);
+      matched =
+        unusedByName.find(
+          (c) =>
+            normalizeTextForLinkMatch(c.specCode) === normInSpec ||
+            (!normInSpec && unusedByName.length === 1)
+        ) || (unusedByName.length === 1 && !normInSpec ? unusedByName[0] : undefined);
+    }
+
+    if (matched) {
+      usedIds.add(matched.id);
+      updates.push({ existingItem: matched, supplierLink: safeLink });
+    } else {
+      unmatchedCount += 1;
+    }
+  }
+
+  return {
+    updates,
+    totalWithLinks,
+    unmatchedCount,
+  };
+}
+
 export async function downloadSampleMaterialsExcel(): Promise<void> {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('De_nghi_mua_hang');
@@ -1167,7 +1496,7 @@ export async function downloadSampleMaterialsExcel(): Promise<void> {
       name: 'Hộp giảm tốc hành tinh chính xác cao\n高精度行星减速机伺服电机配套',
       spec: 'PLF042-10-S2-P2减速比 1:10 P.C.D Φ46',
       qty: 10,
-      unit: 'Cái',
+      unit: 'PCS',
       link: 'https://item.taobao.com/item.htm?id=100000000002',
       project: 'Line kiểm tra lỗi nhãn Camera',
       notes: 'Kiểm tra đúng mặt bích 42mm',

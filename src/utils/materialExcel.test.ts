@@ -3,13 +3,22 @@ import test from 'node:test';
 import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import {
+  DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL,
+  getGoogleDriveWebhookUrl,
+} from '../services/googleDriveWebhook';
+import {
   extractCellHyperlink,
+  formatMaterialQuantityWithUnit,
+  matchMaterialLinksFromExcelBatch,
+  normalizeMaterialUnit,
   parseMaterialsExcelBuffer,
   parseMaterialsExcelBufferWithImages,
   parseQuantityAndUnit,
   reconcileMaterialImportBatch,
+  sanitizeSafeHttpUrl,
   splitBilingualMaterialName,
 } from './materialExcel';
+import { buildPurchaseRequestWorkbook } from './purchaseRequestExcel';
 
 test('splitBilingualMaterialName separates Vietnamese line and Chinese lines accurately', () => {
   const multi = splitBilingualMaterialName(
@@ -32,17 +41,31 @@ test('splitBilingualMaterialName separates Vietnamese line and Chinese lines acc
   assert.equal(viOnly.nameCn, '');
 });
 
-test('parseQuantityAndUnit handles numeric and embedded unit strings cleanly', () => {
+test('parseQuantityAndUnit and normalizeMaterialUnit standardize cái/empty to PCS while keeping SET, m, bộ', () => {
+  assert.equal(normalizeMaterialUnit('Cái'), 'PCS');
+  assert.equal(normalizeMaterialUnit('cái'), 'PCS');
+  assert.equal(normalizeMaterialUnit(''), 'PCS');
+  assert.equal(normalizeMaterialUnit('SET'), 'SET');
+  assert.equal(normalizeMaterialUnit('m'), 'm');
+  assert.equal(normalizeMaterialUnit('bộ'), 'bộ');
+
   assert.deepEqual(parseQuantityAndUnit(2, 'Bộ'), { quantity: 2, unit: 'Bộ' });
+  assert.deepEqual(parseQuantityAndUnit(2), { quantity: 2, unit: 'PCS' });
   assert.deepEqual(parseQuantityAndUnit('50m'), { quantity: 50, unit: 'm' });
+  assert.deepEqual(parseQuantityAndUnit('50 m', 'Cái'), {
+    quantity: 50,
+    unit: 'm',
+  });
   assert.deepEqual(parseQuantityAndUnit('10 cái'), {
     quantity: 10,
-    unit: 'cái',
+    unit: 'PCS',
   });
   assert.deepEqual(parseQuantityAndUnit('2,5 kg'), {
     quantity: 2.5,
     unit: 'kg',
   });
+  assert.equal(formatMaterialQuantityWithUnit(10, 'Cái'), '10 PCS');
+  assert.equal(formatMaterialQuantityWithUnit(2, 'SET'), '2 SET');
 });
 
 test('extractCellHyperlink extracts hidden Target URLs and rejects unsafe schemes', () => {
@@ -200,15 +223,15 @@ test('parseMaterialsExcelBuffer expands vertically merged Name & Link cells and 
   assert.equal(parsed.items[1].quantity, 100);
   assert.equal(parsed.items[1].supplierLink, 'https://item.taobao.com/item.htm?id=wire001');
 
-  // Kiểm tra 4 hàng Xy lanh giữ nguyên 4 mã quy cách và số lượng riêng (2, 6, 4, 2)
+  // Kiểm tra 4 hàng Xy lanh giữ nguyên 4 mã quy cách, số lượng riêng (2, 6, 4, 2) và tự động chuẩn hóa 'Cái' -> 'PCS'
   const cylItems = parsed.items.slice(2);
   assert.deepEqual(
-    cylItems.map((i) => ({ name: i.name, spec: i.specCode, qty: i.quantity, link: i.supplierLink })),
+    cylItems.map((i) => ({ name: i.name, spec: i.specCode, qty: i.quantity, unit: i.unit, link: i.supplierLink })),
     [
-      { name: 'Xy lanh khí nén', spec: 'HLS12X75SA', qty: 2, link: 'https://item.taobao.com/item.htm?id=cyl002' },
-      { name: 'Xy lanh khí nén', spec: 'HLS16X50SB', qty: 6, link: 'https://item.taobao.com/item.htm?id=cyl002' },
-      { name: 'Xy lanh khí nén', spec: 'HLS8X20SA', qty: 4, link: 'https://item.taobao.com/item.htm?id=cyl002' },
-      { name: 'Xy lanh khí nén', spec: 'HLS8X30SA', qty: 2, link: 'https://item.taobao.com/item.htm?id=cyl002' },
+      { name: 'Xy lanh khí nén', spec: 'HLS12X75SA', qty: 2, unit: 'PCS', link: 'https://item.taobao.com/item.htm?id=cyl002' },
+      { name: 'Xy lanh khí nén', spec: 'HLS16X50SB', qty: 6, unit: 'PCS', link: 'https://item.taobao.com/item.htm?id=cyl002' },
+      { name: 'Xy lanh khí nén', spec: 'HLS8X20SA', qty: 4, unit: 'PCS', link: 'https://item.taobao.com/item.htm?id=cyl002' },
+      { name: 'Xy lanh khí nén', spec: 'HLS8X30SA', qty: 2, unit: 'PCS', link: 'https://item.taobao.com/item.htm?id=cyl002' },
     ]
   );
 });
@@ -279,4 +302,215 @@ test('parseMaterialsExcelBufferWithImages extracts embedded xl/media images mapp
   assert.deepEqual(Buffer.from(parsed.items[1].pendingImageBytes!), png2);
 });
 
+test('getGoogleDriveWebhookUrl always falls back to the built-in default Apps Script Webhook URL', () => {
+  const url = getGoogleDriveWebhookUrl();
+  assert.equal(
+    url,
+    'https://script.google.com/macros/s/AKfycbxIFA2ScJ_gjjhogr2CbPYbmXePMtrdAGTGeFBegYBEPKSdkU1oh3pd_FBGRAjaTdAKPw/exec'
+  );
+  assert.equal(url, DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL);
+});
+
+test('buildPurchaseRequestWorkbook generates standard 16-column bilingual purchase request .xlsx with approval grid, red qty, and supplier hyperlinks', async () => {
+  const wb = buildPurchaseRequestWorkbook({
+    requestNo: 'PR-20261205-88',
+    requestDate: '2026-12-05',
+    defaultDepartment: 'KTSX',
+    items: [
+      {
+        partNumber: 'PN-SRV-400',
+        name: 'Hộp số Servo chữ T 400W',
+        nameCn: 'T型双出轴伺服步进无刷电机换向器',
+        specCode: '60伺服二级速比 1:60',
+        departmentOrProject: 'MAY-01 (Trạm cấp phôi)',
+        quantity: 2,
+        unit: 'Bộ',
+        supplierLink: 'https://item.taobao.com/item.htm?id=555666',
+        imageUrl: 'https://lh3.googleusercontent.com/d/driveImg01',
+        notes: 'Cần giao gấp',
+      },
+      {
+        name: 'Dây điện đơn',
+        specCode: '0.75mm2 Đỏ',
+        departmentOrProject: 'KTSX',
+        quantity: 200,
+        unit: 'm',
+        imageUrl: 'https://lh3.googleusercontent.com/d/driveImg02',
+      },
+      {
+        name: 'Khớp nối mềm',
+        specCode: 'D25 L30 8x10',
+        departmentOrProject: 'KTSX',
+        quantity: 4,
+        unit: 'Cái',
+        imageUrl: 'https://lh3.googleusercontent.com/d/driveImg03',
+      },
+    ],
+  });
+
+  const buf = await wb.xlsx.writeBuffer();
+  const loadedWb = new ExcelJS.Workbook();
+  await loadedWb.xlsx.load(buf);
+  const sheet = loadedWb.getWorksheet('De_nghi_mua_hang');
+  assert.ok(sheet);
+
+  // Title & Request No
+  assert.equal(sheet.getCell('A1').value, 'ĐỀ NGHỊ/ XÁC NHẬN MUA HÀNG');
+  assert.equal(sheet.getCell('A2').value, '采购清单/购买确认书');
+  assert.equal(sheet.getCell('A3').value, 'Số đề nghị:\n申请 NO:');
+  assert.equal(sheet.getCell('C3').value, 'PR-20261205-88');
+
+  // Top-right approval grid
+  assert.equal(sheet.getCell('J1').value, 'KTSX/\n生产技术部');
+  assert.equal(sheet.getCell('J2').value, 'Đảm nhận\n担当');
+  assert.equal(sheet.getCell('K2').value, 'Trưởng BP\n部门长');
+  assert.equal(sheet.getCell('L1').value, 'Thu mua\n采购部');
+  assert.equal(sheet.getCell('N1').value, 'Phê duyệt\n承认');
+  assert.equal(sheet.getCell('P1').value, 'Phê Duyệt\n承认');
+
+  // 16 column headers (A..P)
+  assert.equal(sheet.getCell('A6').value, 'STT\nSN');
+  assert.equal(sheet.getCell('B6').value, 'Mã vật tư\nPN 料号');
+  assert.equal(sheet.getCell('C6').value, 'Tên hàng\n品名');
+  assert.equal(sheet.getCell('D6').value, 'Quy cách\n规格');
+  assert.equal(sheet.getCell('E6').value, 'BP yêu cầu\n申请部门/备注');
+  assert.equal(sheet.getCell('F6').value, 'Số lượng\n数量');
+  assert.equal(sheet.getCell('G6').value, 'Phí vận chuyển\n运输费');
+  assert.equal(sheet.getCell('H6').value, 'Đơn giá\n单价(RMB)');
+  assert.equal(sheet.getCell('I6').value, 'Thành tiền\n金额');
+  assert.equal(sheet.getCell('J6').value, 'Nhà CC\n供货商');
+  assert.equal(sheet.getCell('K6').value, 'Quy trình TT\n支付流程');
+  assert.equal(sheet.getCell('L6').value, 'CT thông quan\n通关');
+  assert.equal(sheet.getCell('M6').value, 'Kiểm tra nhập kho / 验收入库清单');
+  assert.equal(sheet.getCell('M7').value, 'Ngày nhập\n入库日期');
+  assert.equal(sheet.getCell('N7').value, 'Số lượng\n数量');
+  assert.equal(sheet.getCell('O7').value, 'Xác nhận\n确认');
+  assert.equal(sheet.getCell('P6').value, 'Ghi chú\n备注');
+
+  // Data row 1 (row 8)
+  assert.equal(sheet.getCell('A8').value, 1);
+  assert.equal(sheet.getCell('B8').value, 'PN-SRV-400');
+  assert.equal(
+    sheet.getCell('C8').value,
+    'Hộp số Servo chữ T 400W\nT型双出轴伺服步进无刷电机换向器'
+  );
+  assert.equal(sheet.getCell('F8').value, 2);
+  assert.equal(sheet.getCell('F8').numFmt, '#,##0.##" Bộ"');
+  assert.equal(sheet.getCell('F8').font?.color?.argb, 'FFDC2626');
+  assert.equal(sheet.getCell('F8').font?.bold, true);
+  assert.equal(sheet.getCell('C8').alignment?.wrapText, true);
+  assert.equal(sheet.getCell('F9').numFmt, '#,##0.##" m"');
+  assert.equal(sheet.getCell('F10').value, 4);
+  assert.equal(sheet.getCell('F10').numFmt, '#,##0.##" PCS"');
+
+  // Hyperlink in Col J ("Link")
+  const linkVal = sheet.getCell('J8').value as { text?: string; hyperlink?: string };
+  assert.equal(linkVal.text, 'Link');
+  assert.equal(linkVal.hyperlink, 'https://item.taobao.com/item.htm?id=555666');
+  assert.equal(sheet.getCell('J8').font?.underline, true);
+  assert.equal(sheet.getCell('J8').font?.color?.argb, 'FF2563EB');
+
+  // Drive link in Notes Col P
+  const noteText = String(sheet.getCell('P8').value);
+  assert.ok(noteText.includes('Cần giao gấp'));
+  assert.ok(noteText.includes('https://lh3.googleusercontent.com/d/driveImg01'));
+
+  // Data row 2 (row 9) preserves unit ĐVT: m + Drive URL
+  const row9NoteText = String(sheet.getCell('P9').value);
+  assert.ok(row9NoteText.includes('ĐVT: m'));
+  assert.ok(row9NoteText.includes('https://lh3.googleusercontent.com/d/driveImg02'));
+
+  // Data row 3 (row 10) clickable Drive link when notes & custom unit are empty (normalized 'Cái' -> 'PCS')
+  const row10Note = sheet.getCell('P10').value as { text?: string; hyperlink?: string };
+  assert.equal(row10Note.hyperlink, 'https://lh3.googleusercontent.com/d/driveImg03');
+});
+
+test('extractCellHyperlink and parseMaterialsExcelBuffer capture all 4 Taobao/1688 link sources, merged child text, and adjacent fallback', async () => {
+  // Source (c): bare domains and protocol-relative URLs
+  assert.equal(
+    sanitizeSafeHttpUrl('item.taobao.com/item.htm?id=555'),
+    'https://item.taobao.com/item.htm?id=555'
+  );
+  assert.equal(
+    sanitizeSafeHttpUrl('//detail.1688.com/offer/888.html'),
+    'https://detail.1688.com/offer/888.html'
+  );
+  assert.equal(
+    extractCellHyperlink({
+      t: 's',
+      v: 'Link',
+      f: '_xlfn.HYPERLINK("https://item.taobao.com/item.htm?id=777", "Link")',
+    }),
+    'https://item.taobao.com/item.htm?id=777'
+  );
+
+  // Create workbook with 16-column Purchase Request header + duplicate 2-row merged subheader + 4 rows testing sources (a)-(d)
+  const rows = [
+    ['ĐỀ NGHỊ/ XÁC NHẬN MUA HÀNG'],
+    ['STT', 'Mã vật tư', 'Tên hàng\n品名', 'Quy cách\n规格', 'BP yêu cầu', 'Số lượng\n数量', 'Phí VC', 'Đơn giá', 'Thành tiền', 'Nhà CC\n供货商', 'Ghi chú'],
+    ['', '', '', '', '', '', '', '', '', '', ''], // simulated merged header sub-row
+    [1, 'M1', 'Vật tư A\nA料', 'Spec A', 'KTSX', 2, 0, 0, 0, 'Link', 'https://lh3.googleusercontent.com/d/driveOnlyImg'], // (a) merged vertical cell.l.Target even when child says 'Link'
+    [2, 'M2', 'Vật tư A\nA料', 'Spec A-2', 'KTSX', 4, 0, 0, 0, 'Link', ''], // child row of merged link
+    [3, 'M3', 'Vật tư B', 'Spec B', 'KTSX', 5, 0, 0, 0, 'Link', ''], // (b) HYPERLINK formula
+    [4, 'M4', 'Vật tư C', 'Spec C', 'KTSX', 3, 0, 0, 0, 'detail.1688.com/offer/333.html', ''], // (c) bare text domain
+    [5, 'M5', 'Vật tư D', 'Spec D', 'KTSX', 1, 0, 0, 0, '', 'Link mua'], // (d) adjacent column fallback (Col K) skipping Drive host on row 1
+  ];
+
+  const sheet = XLSX.utils.aoa_to_sheet(rows);
+  sheet['J4'].l = { Target: 'https://item.taobao.com/item.htm?id=merge111' };
+  sheet['J6'] = { t: 's', v: 'Link', f: 'HYPERLINK("https://item.taobao.com/item.htm?id=formula222","Link")' };
+  sheet['K8'].l = { Target: 'https://item.taobao.com/item.htm?id=adj444' };
+  sheet['!merges'] = [
+    { s: { r: 1, c: 2 }, e: { r: 2, c: 2 } }, // merged header C2:C3
+    { s: { r: 3, c: 9 }, e: { r: 4, c: 9 } }, // merged Nhà CC J4:J5 across child with text 'Link'
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, sheet, 'MuaHang');
+  const u8 = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Uint8Array;
+
+  const parsed = await parseMaterialsExcelBufferWithImages(Uint8Array.from(u8).buffer);
+  assert.equal(parsed.items.length, 5);
+  assert.equal(parsed.items[0].supplierLink, 'https://item.taobao.com/item.htm?id=merge111');
+  assert.equal(parsed.items[1].supplierLink, 'https://item.taobao.com/item.htm?id=merge111');
+  assert.equal(parsed.items[2].supplierLink, 'https://item.taobao.com/item.htm?id=formula222');
+  assert.equal(parsed.items[3].supplierLink, 'https://detail.1688.com/offer/333.html');
+  assert.equal(parsed.items[4].supplierLink, 'https://item.taobao.com/item.htm?id=adj444');
+});
+
+test('matchMaterialLinksFromExcelBatch matches existing materials by name + specCode without duplicating rows', () => {
+  const existing = [
+    { id: 'mat-1', name: 'Xy lanh khí nén', nameCn: '气缸', specCode: 'HLS12X75SA' },
+    { id: 'mat-2', name: 'Xy lanh khí nén', nameCn: '气缸', specCode: 'HLS16X50SB' },
+    { id: 'mat-3', name: 'Cảm biến quang', specCode: 'E3Z-D61' },
+  ];
+  const incoming = [
+    {
+      name: 'Xy lanh khí nén',
+      nameCn: '气缸',
+      specCode: 'HLS12X75SA',
+      supplierLink: 'item.taobao.com/item.htm?id=cyl1',
+    },
+    {
+      name: 'Xy lanh khí nén',
+      nameCn: '气缸',
+      specCode: 'HLS16X50SB',
+      supplierLink: 'https://item.taobao.com/item.htm?id=cyl2',
+    },
+    {
+      name: 'Vật tư chưa có',
+      specCode: 'XYZ',
+      supplierLink: 'https://detail.1688.com/offer/999.html',
+    },
+  ];
+
+  const result = matchMaterialLinksFromExcelBatch(incoming, existing);
+  assert.equal(result.totalWithLinks, 3);
+  assert.equal(result.updates.length, 2);
+  assert.equal(result.unmatchedCount, 1);
+  assert.equal(result.updates[0].existingItem.id, 'mat-1');
+  assert.equal(result.updates[0].supplierLink, 'https://item.taobao.com/item.htm?id=cyl1');
+  assert.equal(result.updates[1].existingItem.id, 'mat-2');
+  assert.equal(result.updates[1].supplierLink, 'https://item.taobao.com/item.htm?id=cyl2');
+});
 

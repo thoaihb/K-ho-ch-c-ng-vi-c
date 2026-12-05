@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   MACHINES_STORAGE_KEY,
+  buildBomMaterialsForMachine,
   buildMachinesCsv,
   computeMachineProfile,
   computeMachineStats,
@@ -254,3 +255,89 @@ test('filterMachines, computeMachineStats, generateNextMachineCode, and buildMac
   assert.equal(csv.includes('Mã máy'), true);
   assert.equal(csv.includes('Máy nhỏ keo epoxy'), true);
 });
+
+test('buildBomMaterialsForMachine attaches unassigned items, updates existing BOM items, and clones cross-machine items cleanly', () => {
+  const targetMachine: MachineProject = {
+    id: 'mac-target',
+    code: 'MAY-02',
+    name: 'Máy hàn tự động',
+    description: '',
+    startDate: '2026-12-01',
+    status: 'Đang triển khai',
+    updatedAt: '2026-12-01',
+  };
+
+  const existingBomItem: MaterialItem = {
+    id: 'mat-existing',
+    name: 'Cảm biến M12',
+    nameCn: '接近开关',
+    specCode: 'E2E-X5ME1',
+    quantity: 2,
+    unit: 'Cái',
+    machineId: 'mac-target',
+    projectName: 'Máy hàn tự động',
+    status: 'Đã đặt',
+    notes: '',
+    updatedAt: '2026-12-01',
+  };
+
+  const unassignedItem: MaterialItem = {
+    id: 'mat-free',
+    name: 'Dây điện đơn',
+    specCode: '0.75mm2 Đỏ',
+    quantity: 50,
+    unit: 'm',
+    projectName: '',
+    status: 'Cần đặt',
+    notes: '',
+    updatedAt: '2026-12-01',
+  };
+
+  const otherMachineItem: MaterialItem = {
+    id: 'mat-other',
+    name: 'Xy lanh khí nén',
+    nameCn: '气缸',
+    specCode: 'HLS12X75SA',
+    quantity: 4,
+    unit: 'Cái',
+    supplierLink: 'https://item.taobao.com/item.htm?id=123',
+    imageUrl: 'https://lh3.googleusercontent.com/d/img123',
+    machineId: 'mac-other',
+    projectName: 'Máy khác',
+    status: 'Đã về kho',
+    notes: 'Ghi chú gốc',
+    updatedAt: '2026-12-01',
+  };
+
+  const res = buildBomMaterialsForMachine(
+    targetMachine,
+    [
+      { sourceItem: existingBomItem, quantity: 6 },
+      { sourceItem: unassignedItem, quantity: 100 },
+      { sourceItem: otherMachineItem, quantity: 3 },
+    ],
+    [existingBomItem, unassignedItem, otherMachineItem],
+    (idx) => `mat-clone-${idx}`,
+    '2026-12-05'
+  );
+
+  assert.equal(res.updatedCount, 1);
+  assert.equal(res.attachedUnassignedCount, 1);
+  assert.equal(res.clonedCount, 1);
+  assert.equal(res.itemsToUpsert.length, 3);
+
+  assert.equal(res.itemsToUpsert[0].id, 'mat-existing');
+  assert.equal(res.itemsToUpsert[0].quantity, 6);
+
+  assert.equal(res.itemsToUpsert[1].id, 'mat-free');
+  assert.equal(res.itemsToUpsert[1].machineId, 'mac-target');
+  assert.equal(res.itemsToUpsert[1].quantity, 100);
+
+  assert.equal(res.itemsToUpsert[2].id, 'mat-clone-2');
+  assert.equal(res.itemsToUpsert[2].machineId, 'mac-target');
+  assert.equal(res.itemsToUpsert[2].projectName, 'Máy hàn tự động');
+  assert.equal(res.itemsToUpsert[2].quantity, 3);
+  assert.equal(res.itemsToUpsert[2].status, 'Cần đặt');
+  assert.equal(res.itemsToUpsert[2].imageUrl, 'https://lh3.googleusercontent.com/d/img123');
+});
+

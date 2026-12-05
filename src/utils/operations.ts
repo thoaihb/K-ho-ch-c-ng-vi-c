@@ -14,6 +14,10 @@ import {
   TeamMember,
 } from '../types/workplan';
 import { matchesMachineFilter } from './machines';
+import {
+  normalizeMaterialUnit,
+  parseQuantityAndUnit,
+} from './materialExcel';
 import { escapeCsvCell } from './overtime';
 import { StorageLike, formatDateVi } from './workplan';
 
@@ -37,7 +41,7 @@ export const DEFAULT_MATERIAL_ITEMS: MaterialItem[] = [
     name: 'Cảm biến tiệm cận cảm ứng từ M12 NPN NO',
     specCode: 'Omron E2E-X3D1-N 24VDC',
     quantity: 12,
-    unit: 'Cái',
+    unit: 'PCS',
     projectName: 'Trạm cấp phôi tự động S7-1500',
     status: 'Đã về kho',
     notes: 'Đã kiểm tra đủ số lượng, bàn giao cho anh Tuấn.',
@@ -59,7 +63,7 @@ export const DEFAULT_MATERIAL_ITEMS: MaterialItem[] = [
     name: 'Xi-lanh khí nén dẫn hướng compact',
     specCode: 'SMC MGPM25-50Z',
     quantity: 4,
-    unit: 'Cái',
+    unit: 'PCS',
     projectName: 'Cụm đóng gói cuối line',
     status: 'Cần đặt',
     notes: 'Kèm 8 đầu nối nhanh ren PT 1/8 phi 6.',
@@ -312,19 +316,25 @@ function sanitizeMaterialImage(raw: unknown): string | undefined {
 export function normalizeStoredMaterial(item: unknown): MaterialItem | null {
   if (!item || typeof item !== 'object') return null;
   const c = item as Record<string, unknown>;
+  const hasValidQtyType =
+    (typeof c.quantity === 'number' && Number.isFinite(c.quantity) && c.quantity > 0) ||
+    (typeof c.quantity === 'string' && c.quantity.trim().length > 0);
   if (
     typeof c.id !== 'string' ||
     typeof c.name !== 'string' ||
     !c.name.trim() ||
     typeof c.specCode !== 'string' ||
-    typeof c.quantity !== 'number' ||
-    !Number.isFinite(c.quantity) ||
-    c.quantity <= 0 ||
+    !hasValidQtyType ||
     typeof c.projectName !== 'string' ||
     !MATERIAL_STATUSES.includes(c.status as MaterialStatus)
   ) {
     return null;
   }
+
+  const parsedQty = parseQuantityAndUnit(
+    c.quantity,
+    typeof c.unit === 'string' ? c.unit : undefined
+  );
 
   const nameCn =
     typeof c.nameCn === 'string' && c.nameCn.trim() ? c.nameCn.trim() : undefined;
@@ -336,8 +346,8 @@ export function normalizeStoredMaterial(item: unknown): MaterialItem | null {
     name: c.name,
     ...(nameCn ? { nameCn } : {}),
     specCode: c.specCode,
-    quantity: Math.max(0.01, Math.round(c.quantity * 100) / 100),
-    unit: typeof c.unit === 'string' && c.unit.trim() ? c.unit : 'Cái',
+    quantity: parsedQty.quantity,
+    unit: parsedQty.unit,
     ...(supplierLink ? { supplierLink } : {}),
     ...(imageUrl ? { imageUrl } : {}),
     ...(typeof c.machineId === 'string' && c.machineId
@@ -455,7 +465,7 @@ export function buildMaterialsCsv(items: MaterialItem[]): string {
     item.nameCn || '',
     item.specCode,
     item.quantity,
-    item.unit,
+    normalizeMaterialUnit(item.unit),
     item.supplierLink || '',
     item.imageUrl || '',
     item.projectName,

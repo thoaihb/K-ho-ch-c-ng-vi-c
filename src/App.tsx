@@ -17,6 +17,7 @@ import { QuickAddMachineInput } from './components/MachineSelectWithQuickAdd';
 import { MachinesView } from './components/MachinesView';
 import { LoginView } from './components/LoginView';
 import { MaterialFormModal } from './components/MaterialFormModal';
+import { MaterialExcelImportMode } from './components/MaterialsExcelImportModal';
 import { MaterialsView } from './components/MaterialsView';
 import { OvertimeView } from './components/OvertimeView';
 import { Sidebar } from './components/Sidebar';
@@ -48,9 +49,12 @@ import {
   syncDeleteIncident,
   syncDeleteMachine,
   syncDeleteMaterial,
+  syncDeleteAllMaterials,
   syncDeleteOvertime,
   syncDeleteOvertimeBatch,
   syncDeleteTask,
+  syncNormalizeMaterialsPcsBatch,
+  syncOverwriteMaterialLinksBatch,
   syncSaveAllMembers,
   syncUpsertIncident,
   syncUpsertMachine,
@@ -83,6 +87,8 @@ import {
   WorkspaceBackupPayload,
 } from './types/workplan';
 import {
+  BomMaterialSelection,
+  buildBomMaterialsForMachine,
   createMachineId,
   loadMachinesFromStorage,
 } from './utils/machines';
@@ -93,6 +99,8 @@ import {
   loadMaterialsFromStorage,
 } from './utils/operations';
 import {
+  matchMaterialLinksFromExcelBatch,
+  normalizeMaterialUnit,
   reconcileMaterialImportBatch,
   sanitizeSafeHttpUrl,
 } from './utils/materialExcel';
@@ -247,6 +255,7 @@ export default function App() {
   );
 
   const [isPushingSupabase, setIsPushingSupabase] = useState(false);
+  const [isNormalizingPcs, setIsNormalizingPcs] = useState(false);
   const [pushToast, setPushToast] = useState<{
     message: string;
     isError?: boolean;
@@ -1384,16 +1393,121 @@ export default function App() {
     }
   };
 
-  const handleImportMaterialBatch = async (importedItems: MaterialItem[]) => {
+  const handleImportMaterialBatch = async (
+    importedItems: MaterialItem[],
+    mode: MaterialExcelImportMode = 'merge'
+  ) => {
     if (importedItems.length === 0) return;
     try {
       const sanitizedIncoming = importedItems.map((item) => {
         const safeImg = sanitizeSafeHttpUrl(item.imageUrl);
+        const safeLink = sanitizeSafeHttpUrl(item.supplierLink);
         return {
           ...item,
+          ...(safeLink ? { supplierLink: safeLink } : { supplierLink: undefined }),
           ...(safeImg ? { imageUrl: safeImg } : { imageUrl: undefined }),
         };
       });
+
+      if (mode === 'overwrite_links') {
+        const matchedResult = matchMaterialLinksFromExcelBatch(
+          sanitizedIncoming,
+          materials
+        );
+        if (matchedResult.updates.length === 0) {
+          const msg =
+            matchedResult.totalWithLinks === 0
+              ? 'File Excel vừa chọn không có đường link mua hàng hợp lệ nào.'
+              : 'Không tìm thấy dòng vật tư nào khớp Tên hàng + Quy cách với dữ liệu hiện tại để cập nhật Link.';
+          setPushToast({ isError: true, message: msg });
+          return;
+        }
+
+        const overwriteRes = await syncOverwriteMaterialLinksBatch(
+          matchedResult.updates.map((u) => ({
+            id: u.existingItem.id,
+            supplierLink: u.supplierLink,
+          }))
+        );
+
+        const linkMap = new Map(
+          matchedResult.updates.map((u) => [u.existingItem.id, u.supplierLink])
+        );
+        const today = getTodayIsoDate();
+        setMaterials((prev) =>
+          prev.map((item) => {
+            const nextLink = linkMap.get(item.id);
+            return nextLink
+              ? { ...item, supplierLink: nextLink, updatedAt: today }
+              : item;
+          })
+        );
+        setSupabaseError(null);
+        setMaterialError(null);
+
+        logAudit(
+          'update',
+          'material',
+          'excel-overwrite-links',
+          'Cập nhật đè Link vật tư từ Excel',
+          `Cập nhật đè Link mua hàng (supplier_link) cho ${overwriteRes.updatedCount}/${matchedResult.totalWithLinks} dòng khớp từ file Excel (không tạo dòng trùng).`
+        );
+
+        setPushToast({
+          isError: false,
+          message: `Đã cập nhật đè Link mua hàng cho ${overwriteRes.updatedCount} dòng vật tư khớp trên Supabase!`,
+        });
+        return;
+      }
+
+      if (mode === 'replace_all') {
+        const oldCount = materials.length;
+        await syncDeleteAllMaterials();
+
+        const { reconciledItems } = reconcileMaterialImportBatch(
+          sanitizedIncoming,
+          [],
+          (idx) => `${createMaterialId()}-${idx}`
+        );
+
+        const upsertRes = await syncUpsertMaterialBatch(reconciledItems);
+        setMaterials(reconciledItems);
+        setSupabaseError(null);
+
+        const withLinkCount = reconciledItems.filter((i) =>
+          Boolean(i.supplierLink)
+        ).length;
+
+        logAudit(
+          'import',
+          'material',
+          'excel-replace-all',
+          'Xóa cũ & Import lại vật tư từ Excel',
+          `Đã xóa ${oldCount} dòng vật tư cũ và nhập lại sạch sẽ ${reconciledItems.length} dòng mới từ Excel (${withLinkCount} dòng có Link mua hàng).`
+        );
+
+        if (upsertRes.droppedNonEmptyColumns.length > 0) {
+          setMaterialError(
+            buildMissingMaterialColumnsWarning(
+              upsertRes.droppedNonEmptyColumns,
+              `Đã xóa ${oldCount} dòng cũ và nhập lại ${reconciledItems.length} dòng từ Excel.`
+            )
+          );
+          setPushToast({
+            isError: true,
+            message: `Đã nhập lại ${reconciledItems.length} dòng, nhưng bảng materials chưa có cột ${upsertRes.droppedNonEmptyColumns.join(
+              ', '
+            )} (nhấn "Sao chép lệnh SQL chuẩn" để bổ sung).`,
+          });
+        } else {
+          setMaterialError(null);
+          setPushToast({
+            isError: false,
+            message: `Đã xóa ${oldCount} dòng cũ và nhập lại ${reconciledItems.length} dòng vật tư mới (${withLinkCount} dòng có Link)!`,
+          });
+        }
+        return;
+      }
 
       const { reconciledItems, insertedCount, updatedCount } =
         reconcileMaterialImportBatch(
@@ -1450,6 +1564,74 @@ export default function App() {
       );
       setSupabaseError(
         formatSupabaseError(err, 'Lỗi lưu hàng loạt vật tư từ Excel lên Supabase')
+      );
+      throw err;
+    }
+  };
+
+  const handleAddMaterialsToMachineBom = async (
+    machine: MachineProject,
+    selections: BomMaterialSelection[]
+  ) => {
+    if (selections.length === 0) return;
+    try {
+      const {
+        itemsToUpsert,
+        updatedCount,
+        attachedUnassignedCount,
+        clonedCount,
+      } = buildBomMaterialsForMachine(
+        machine,
+        selections,
+        materials,
+        (idx) => `${createMaterialId()}-${idx}`,
+        getTodayIsoDate()
+      );
+
+      const upsertRes = await syncUpsertMaterialBatch(itemsToUpsert);
+
+      setMaterials((prev) => {
+        const updatedMap = new Map(itemsToUpsert.map((item) => [item.id, item]));
+        const nextExisting = prev.map((item) => updatedMap.get(item.id) ?? item);
+        const existingIds = new Set(prev.map((item) => item.id));
+        const brandNew = itemsToUpsert.filter((item) => !existingIds.has(item.id));
+        return [...brandNew, ...nextExisting];
+      });
+      setSupabaseError(null);
+
+      logAudit(
+        'update',
+        'material',
+        machine.id,
+        machine.name,
+        `Thêm ${itemsToUpsert.length} vật tư từ danh sách chung vào BOM máy "${machine.name}" (Gắn mới: ${
+          attachedUnassignedCount + clonedCount
+        }, Cập nhật SL: ${updatedCount})`,
+        machine.code,
+        machine.name
+      );
+
+      if (upsertRes.droppedNonEmptyColumns.length > 0) {
+        setMaterialError(
+          buildMissingMaterialColumnsWarning(
+            upsertRes.droppedNonEmptyColumns,
+            `Đã thêm ${itemsToUpsert.length} vật tư vào BOM máy "${machine.name}".`
+          )
+        );
+      } else {
+        setMaterialError(null);
+      }
+
+      setPushToast({
+        isError: false,
+        message: `Đã thêm ${itemsToUpsert.length} vật tư vào BOM của "${machine.name}"!`,
+      });
+    } catch (err) {
+      setMaterialError(
+        toMaterialErrorState(err, 'Lỗi thêm vật tư vào BOM máy trên Supabase (materials)')
+      );
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi thêm vật tư vào BOM máy trên Supabase')
       );
       throw err;
     }
@@ -1588,6 +1770,57 @@ export default function App() {
       setSupabaseError(
         formatSupabaseError(err, 'Lỗi xóa vật tư trên Supabase')
       );
+    }
+  };
+
+  const handleNormalizeMaterialsPcs = async (): Promise<boolean> => {
+    if (materials.length === 0) return true;
+    setIsNormalizingPcs(true);
+    try {
+      const today = getTodayIsoDate();
+      const { updatedCount, convertedToPcsCount } =
+        await syncNormalizeMaterialsPcsBatch(materials);
+
+      setMaterials((prev) =>
+        prev.map((item) => {
+          const nextUnit = normalizeMaterialUnit(item.unit);
+          if (nextUnit === item.unit) return item;
+          return {
+            ...item,
+            unit: nextUnit,
+            updatedAt: today,
+          };
+        })
+      );
+      setMaterialError(null);
+      setSupabaseError(null);
+
+      logAudit(
+        'update',
+        'material',
+        'normalize-pcs',
+        'Chuẩn hóa đơn vị PCS',
+        `Chuẩn hóa đơn vị ${updatedCount} vật tư trên Supabase (${convertedToPcsCount} mục chuyển sang PCS, giữ nguyên các đơn vị SET/m/bộ...)`
+      );
+
+      setPushToast({
+        isError: false,
+        message: `Đã chuẩn hóa xong ${updatedCount} vật tư lên Supabase (${convertedToPcsCount} mục chuyển sang PCS, giữ nguyên SET/m/bộ...).`,
+      });
+      return true;
+    } catch (err) {
+      setMaterialError(
+        toMaterialErrorState(
+          err,
+          'Lỗi chuẩn hóa đơn vị PCS trên Supabase (materials)'
+        )
+      );
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi chuẩn hóa đơn vị PCS trên Supabase')
+      );
+      return false;
+    } finally {
+      setIsNormalizingPcs(false);
     }
   };
 
@@ -2000,7 +2233,9 @@ export default function App() {
               items={materials}
               machines={machines}
               materialError={materialError}
+              isNormalizingPcs={isNormalizingPcs}
               onDismissError={() => setMaterialError(null)}
+              onNormalizePcsUnits={handleNormalizeMaterialsPcs}
               onOpenAddModal={() => {
                 setMaterialError(null);
                 setEditingMaterial(null);
@@ -2020,6 +2255,15 @@ export default function App() {
               onOpenMachineDetail={(machine) => setDetailMachineId(machine.id)}
               onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
               onPreviewImages={handlePreviewImageGroup}
+              onExportPurchaseRequest={(info) => {
+                logAudit(
+                  'export',
+                  'material',
+                  info.requestNo,
+                  info.filename,
+                  `Xuất phiếu Đề nghị mua hàng "${info.requestNo}" (${info.itemCount} dòng vật tư, tổng SL ${info.totalQuantity}) ra file ${info.filename}`
+                );
+              }}
             />
           )}
 
@@ -2100,6 +2344,7 @@ export default function App() {
 
       <MachineDetailModal
         machine={detailMachine}
+        allMachines={machines}
         tasks={tasks}
         materials={materials}
         incidents={incidents}
@@ -2116,6 +2361,7 @@ export default function App() {
           setMaterialDefaultMachineId(machine.id);
           setIsMaterialModalOpen(true);
         }}
+        onAddMaterialsToBom={handleAddMaterialsToMachineBom}
         onQuickAddIncident={(machine) => {
           setEditingIncident(null);
           setIncidentDefaultMachineId(machine.id);

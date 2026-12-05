@@ -1,4 +1,4 @@
-import { ChangeEvent, ClipboardEvent, useEffect, useRef, useState } from 'react';
+import { ChangeEvent, ClipboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   ImagePlus,
+  Link2,
   Loader2,
   Settings,
   Trash2,
@@ -30,18 +31,27 @@ import { findMachineForRecord } from '../utils/machines';
 import {
   ParsedMaterialDraft,
   ParsedMaterialExcelResult,
+  matchMaterialLinksFromExcelBatch,
+  normalizeMaterialUnit,
   sanitizeSafeHttpUrl,
 } from '../utils/materialExcel';
 import { createMaterialId } from '../utils/operations';
 import { getTodayIsoDate } from '../utils/workplan';
+
+export type MaterialExcelImportMode = 'merge' | 'overwrite_links' | 'replace_all';
 
 interface MaterialsExcelImportModalProps {
   isOpen: boolean;
   fileName: string;
   parsedResult: ParsedMaterialExcelResult | null;
   machines: MachineProject[];
+  existingMaterials?: MaterialItem[];
+  initialImportMode?: MaterialExcelImportMode;
   onClose: () => void;
-  onConfirmImport: (items: MaterialItem[]) => Promise<void>;
+  onConfirmImport: (
+    items: MaterialItem[],
+    mode: MaterialExcelImportMode
+  ) => Promise<void>;
   onOpenDriveWebhookModal?: () => void;
   errorState: AuditLogErrorState | null;
 }
@@ -51,6 +61,8 @@ export function MaterialsExcelImportModal({
   fileName,
   parsedResult,
   machines,
+  existingMaterials = [],
+  initialImportMode = 'merge',
   onClose,
   onConfirmImport,
   onOpenDriveWebhookModal,
@@ -58,6 +70,7 @@ export function MaterialsExcelImportModal({
 }: MaterialsExcelImportModalProps) {
   const [drafts, setDrafts] = useState<ParsedMaterialDraft[]>([]);
   const [batchMachineId, setBatchMachineId] = useState('');
+  const [importMode, setImportMode] = useState<MaterialExcelImportMode>(initialImportMode);
   const [isSaving, setIsSaving] = useState(false);
   const [uploadingRowId, setUploadingRowId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<{
@@ -134,6 +147,7 @@ export function MaterialsExcelImportModal({
     createdObjectUrlsRef.current = nextUrls;
 
     setBatchMachineId('');
+    setImportMode(initialImportMode || 'merge');
     setIsSaving(false);
     setUploadingRowId(null);
     setUploadProgress(null);
@@ -143,7 +157,7 @@ export function MaterialsExcelImportModal({
     return () => {
       revokeAllPreviewUrls();
     };
-  }, [isOpen, parsedResult, machines]);
+  }, [isOpen, parsedResult, machines, initialImportMode]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -154,11 +168,22 @@ export function MaterialsExcelImportModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, isSaving, onClose]);
 
-  if (!isOpen || !parsedResult) return null;
-
-  const selectedDrafts = drafts.filter(
-    (d) => d.selected && d.name.trim().length > 0
+  const selectedDrafts = useMemo(
+    () => drafts.filter((d) => d.selected && d.name.trim().length > 0),
+    [drafts]
   );
+
+  const parsedWithLinksCount = useMemo(
+    () => drafts.filter((d) => Boolean(sanitizeSafeHttpUrl(d.supplierLink))).length,
+    [drafts]
+  );
+
+  const linkMatchSummary = useMemo(
+    () => matchMaterialLinksFromExcelBatch(selectedDrafts, existingMaterials),
+    [selectedDrafts, existingMaterials]
+  );
+
+  if (!isOpen || !parsedResult) return null;
 
   const pendingImagesCount = selectedDrafts.filter(
     (d) => !d.imageUrl && d.pendingImageBytes && d.pendingImageBytes.length > 0
@@ -259,12 +284,26 @@ export function MaterialsExcelImportModal({
   const handleConfirm = async () => {
     if (selectedDrafts.length === 0) return;
 
-    const rowsNeedingDriveUpload = selectedDrafts.filter(
-      (d) =>
-        !sanitizeSafeHttpUrl(d.imageUrl) &&
-        d.pendingImageBytes &&
-        d.pendingImageBytes.length > 0
-    );
+    if (importMode === 'overwrite_links' && linkMatchSummary.updates.length === 0) {
+      setRowNotice({
+        isError: true,
+        message:
+          linkMatchSummary.totalWithLinks === 0
+            ? 'Không có dòng nào được chọn có Link mua hàng hợp lệ trong file Excel để cập nhật đè.'
+            : `Đã tìm thấy ${linkMatchSummary.totalWithLinks} Link nhưng chưa khớp được với tên vật tư + quy cách nào hiện có trên Supabase. Hãy dùng chế độ "Xóa dữ liệu cũ & Import lại sạch sẽ" để nạp mới đồng bộ.`,
+      });
+      return;
+    }
+
+    const rowsNeedingDriveUpload =
+      importMode === 'overwrite_links'
+        ? []
+        : selectedDrafts.filter(
+            (d) =>
+              !sanitizeSafeHttpUrl(d.imageUrl) &&
+              d.pendingImageBytes &&
+              d.pendingImageBytes.length > 0
+          );
 
     if (rowsNeedingDriveUpload.length > 0 && !getGoogleDriveWebhookUrl()) {
       setRowNotice({
@@ -349,7 +388,7 @@ export function MaterialsExcelImportModal({
             Number.isFinite(Number(d.quantity)) && Number(d.quantity) > 0
               ? Math.round(Number(d.quantity) * 100) / 100
               : 1,
-          unit: d.unit.trim() || 'Cái',
+          unit: normalizeMaterialUnit(d.unit),
           ...(safeLink ? { supplierLink: safeLink } : {}),
           ...(resolvedImg ? { imageUrl: resolvedImg } : {}),
           ...(matched?.id
@@ -365,7 +404,7 @@ export function MaterialsExcelImportModal({
       });
 
       try {
-        await onConfirmImport(itemsToSave);
+        await onConfirmImport(itemsToSave, importMode);
       } catch (saveErr) {
         setRowNotice({
           isError: true,
@@ -446,6 +485,18 @@ export function MaterialsExcelImportModal({
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold">
                   Đã đọc {drafts.length} dòng vật tư
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md border font-semibold ${
+                    parsedWithLinksCount > 0
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                      : 'bg-amber-50 border-amber-300 text-amber-900'
+                  }`}
+                >
+                  <Link2 className="w-3 h-3" aria-hidden="true" />
+                  <span>
+                    Có link mua hàng: {parsedWithLinksCount}/{drafts.length} dòng
+                  </span>
                 </span>
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-blue-900 font-semibold font-mono tabular-nums">
                   Tổng cộng số lượng: {totalParsedQuantity}
@@ -543,6 +594,73 @@ export function MaterialsExcelImportModal({
             </span>
           </div>
         </div>
+
+        {/* Import Mode Selector when existing items are present */}
+        {existingMaterials.length > 0 && (
+          <div className="px-5 py-2.5 bg-white border-b border-slate-200 flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-slate-700 mr-1">
+                Chế độ đồng bộ Supabase ({existingMaterials.length} vật tư hiện có):
+              </span>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => setImportMode('merge')}
+                className={`px-3 py-1.5 text-xs rounded-lg border transition-colors cursor-pointer ${
+                  importMode === 'merge'
+                    ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-semibold'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Thêm mới &amp; Cập nhật trùng
+              </button>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => setImportMode('overwrite_links')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border transition-colors cursor-pointer ${
+                  importMode === 'overwrite_links'
+                    ? 'bg-blue-50 border-blue-500 text-blue-900 font-semibold'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  Cập nhật đè Link từ file Excel ({linkMatchSummary.updates.length}/{linkMatchSummary.totalWithLinks} dòng khớp)
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => setImportMode('replace_all')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border transition-colors cursor-pointer ${
+                  importMode === 'replace_all'
+                    ? 'bg-red-50 border-red-400 text-red-900 font-semibold'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  Xóa {existingMaterials.length} dòng cũ &amp; Import lại sạch sẽ
+                </span>
+              </button>
+            </div>
+            {importMode === 'overwrite_links' && (
+              <p className="text-[11px] text-blue-800 bg-blue-50/70 border border-blue-200 rounded-md px-3 py-1.5">
+                Chế độ này giữ nguyên toàn bộ trạng thái, hình ảnh và số lượng cũ; chỉ cập nhật đè cột{' '}
+                <code className="font-mono font-semibold">supplier_link</code> cho{' '}
+                <strong>{linkMatchSummary.updates.length}</strong> vật tư khớp Tên + Quy cách (không tạo dòng trùng lặp).
+              </p>
+            )}
+            {importMode === 'replace_all' && (
+              <p className="text-[11px] text-red-800 bg-red-50/80 border border-red-200 rounded-md px-3 py-1.5">
+                Cảnh báo: Khi bấm xác nhận, hệ thống sẽ xóa sạch toàn bộ{' '}
+                <strong>{existingMaterials.length} dòng vật tư cũ</strong> trên Supabase rồi nhập mới{' '}
+                <strong>{selectedDrafts.length} dòng chuẩn</strong> từ file Excel này để loại bỏ hoàn toàn dữ liệu trùng lặp.
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Upload Progress Bar + Errors / Warnings */}
         {(uploadProgress ||
@@ -719,8 +837,8 @@ export function MaterialsExcelImportModal({
                     </th>
                     <th className="py-2.5 px-2.5 min-w-[210px]">Quy cách (Specs)</th>
                     <th className="py-2.5 px-2.5 w-32">SL &amp; Đơn vị</th>
-                    <th className="py-2.5 px-2.5 min-w-[200px]">
-                      Link mua hàng (NCC)
+                    <th className="py-2.5 px-2.5 min-w-[220px]">
+                      Nhà CC / Link
                     </th>
                     <th className="py-2.5 px-2.5 w-28">Hình ảnh</th>
                     <th className="py-2.5 px-2.5 min-w-[180px]">
@@ -815,7 +933,7 @@ export function MaterialsExcelImportModal({
                           <input
                             type="text"
                             value={row.unit}
-                            placeholder="ĐVT"
+                            placeholder="PCS, SET, m..."
                             onChange={(e) =>
                               updateDraft(row.tempId, { unit: e.target.value })
                             }
@@ -834,16 +952,24 @@ export function MaterialsExcelImportModal({
                             }
                             className="w-full h-8 px-2 text-[11px] font-mono bg-white border border-slate-300 rounded"
                           />
-                          {safeLink && (
-                            <a
-                              href={safeLink}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-purple-700 bg-purple-50 border border-purple-200 rounded hover:bg-purple-100"
-                            >
-                              <ExternalLink className="w-3 h-3" />
-                              <span>Mở Link</span>
-                            </a>
+                          {safeLink ? (
+                            <div className="flex items-center gap-1.5">
+                              <a
+                                href={safeLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={safeLink}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded hover:bg-emerald-100"
+                              >
+                                <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                                <span>Có link</span>
+                                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                              </a>
+                            </div>
+                          ) : (
+                            <span className="inline-block text-[10px] text-slate-400">
+                              Chưa có link
+                            </span>
                           )}
                         </td>
                         <td className="py-2.5 px-2.5">
@@ -1013,7 +1139,11 @@ export function MaterialsExcelImportModal({
                 <>
                   <Check className="w-4 h-4" aria-hidden="true" />
                   <span>
-                    Xác nhận lưu {selectedDrafts.length} vật tư lên Supabase
+                    {importMode === 'overwrite_links'
+                      ? `Cập nhật đè ${linkMatchSummary.updates.length} Link lên Supabase`
+                      : importMode === 'replace_all'
+                      ? `Xóa ${existingMaterials.length} dòng cũ & Lưu ${selectedDrafts.length} vật tư`
+                      : `Xác nhận lưu ${selectedDrafts.length} vật tư lên Supabase`}
                   </span>
                 </>
               )}

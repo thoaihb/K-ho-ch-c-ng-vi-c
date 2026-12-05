@@ -30,6 +30,12 @@ import {
   normalizeTeamMember,
   slugifyUsername,
 } from '../utils/rbac';
+import {
+  formatMaterialQuantityWithUnit,
+  normalizeMaterialUnit,
+  parseQuantityAndUnit,
+  sanitizeSafeHttpUrl,
+} from '../utils/materialExcel';
 import { clampProgress, deduplicateMembersById, getTodayIsoDate } from '../utils/workplan';
 import {
   extractGoogleDriveFileId,
@@ -112,6 +118,8 @@ export interface MaterialRow {
   quantity: number | string;
   unit: string;
   supplier_link?: string | null;
+  supplier?: string | null;
+  link?: string | null;
   image_url?: string | null;
   machine_id: string | null;
   project_name: string;
@@ -154,12 +162,7 @@ function toIsoDateOnly(raw: string | undefined, fallback: string): string {
 }
 
 export function sanitizeSafeExternalUrl(url?: string | null): string | undefined {
-  if (!url) return undefined;
-  const trimmed = url.trim();
-  if (/^https?:\/\//i.test(trimmed)) {
-    return trimmed;
-  }
-  return undefined;
+  return sanitizeSafeHttpUrl(url);
 }
 
 export function sanitizeSafeDataUrl(url?: string | null): string | undefined {
@@ -358,7 +361,12 @@ export function mapMaterialFromRow(row: MaterialRow): MaterialItem {
     typeof row.name_cn === 'string' && row.name_cn.trim()
       ? row.name_cn.trim()
       : undefined;
-  const supplierLink = sanitizeSafeExternalUrl(row.supplier_link);
+  const rawSupplierCandidate =
+    (typeof row.supplier_link === 'string' && row.supplier_link.trim()) ||
+    (typeof row.supplier === 'string' && row.supplier.trim()) ||
+    (typeof row.link === 'string' && row.link.trim()) ||
+    '';
+  const supplierLink = sanitizeSafeExternalUrl(rawSupplierCandidate);
   const rawImageUrl = sanitizeSafeExternalUrl(row.image_url);
   const driveId = rawImageUrl ? extractGoogleDriveFileId(rawImageUrl) : null;
   const imageUrl =
@@ -367,19 +375,15 @@ export function mapMaterialFromRow(row: MaterialRow): MaterialItem {
       : driveId
       ? getGoogleDriveDirectImageUrl(driveId)
       : rawImageUrl;
-  const rawQty = Number(row.quantity);
-  const quantity =
-    Number.isFinite(rawQty) && rawQty > 0
-      ? Math.max(0.01, Math.round(rawQty * 100) / 100)
-      : 1;
+  const parsedQty = parseQuantityAndUnit(row.quantity, row.unit);
 
   return {
     id: row.id,
     name: row.name,
     ...(nameCn ? { nameCn } : {}),
     specCode: row.spec_code ?? '',
-    quantity,
-    unit: row.unit || 'Cái',
+    quantity: parsedQty.quantity,
+    unit: parsedQty.unit,
     ...(supplierLink ? { supplierLink } : {}),
     ...(imageUrl ? { imageUrl } : {}),
     ...(row.machine_id ? { machineId: row.machine_id } : {}),
@@ -411,7 +415,7 @@ export function mapMaterialToRow(
     name_cn: item.nameCn?.trim() || null,
     spec_code: item.specCode ?? '',
     quantity: safeQty,
-    unit: item.unit.trim() || 'Cái',
+    unit: normalizeMaterialUnit(item.unit),
     supplier_link: sanitizeSafeExternalUrl(item.supplierLink) ?? null,
     // Tuyệt đối không lưu chuỗi Base64 (data:image/...) vào Supabase materials.image_url
     image_url: sanitizeSafeExternalUrl(item.imageUrl) ?? null,
@@ -594,12 +598,20 @@ export async function fetchWorkspaceFromSupabase(): Promise<SupabaseFetchResult 
     );
   }
 
+  const materialRows = (materialsRes.data ?? []) as MaterialRow[];
+  if (materialRows.length > 0) {
+    detectedMaterialHasSupplierCol = Object.prototype.hasOwnProperty.call(
+      materialRows[0],
+      'supplier'
+    );
+  }
+
   return assembleWorkspaceFromRows({
     members: (membersRes.data ?? []) as TeamMemberRow[],
     machines: (machinesRes.data ?? []) as MachineRow[],
     tasks: (tasksRes.data ?? []) as WorkTaskRow[],
     overtimeEntries: (overtimeRes.data ?? []) as OvertimeRow[],
-    materials: (materialsRes.data ?? []) as MaterialRow[],
+    materials: materialRows,
     incidents: (incidentsRes.data ?? []) as IncidentRow[],
     attachments: (attachmentsRes.data ?? []) as AttachmentRow[],
   });
@@ -1281,8 +1293,8 @@ CREATE TABLE IF NOT EXISTS public.materials (
   name TEXT NOT NULL,
   name_cn TEXT,
   spec_code TEXT NOT NULL DEFAULT '',
-  quantity NUMERIC NOT NULL DEFAULT 1,
-  unit TEXT NOT NULL DEFAULT 'Cái',
+  quantity TEXT NOT NULL DEFAULT '1 PCS',
+  unit TEXT NOT NULL DEFAULT 'PCS',
   supplier_link TEXT,
   image_url TEXT,
   machine_id TEXT REFERENCES public.machines(id) ON DELETE SET NULL,
@@ -1290,6 +1302,11 @@ CREATE TABLE IF NOT EXISTS public.materials (
   status TEXT NOT NULL DEFAULT 'Cần đặt',
   notes TEXT NOT NULL DEFAULT ''
 );
+
+-- Chuyển kiểu cột quantity sang TEXT để lưu số lượng kèm đơn vị (vd: '2 PCS', '50 m')
+ALTER TABLE public.materials ALTER COLUMN quantity TYPE TEXT USING quantity::TEXT;
+ALTER TABLE public.materials ALTER COLUMN quantity SET DEFAULT '1 PCS';
+ALTER TABLE public.materials ALTER COLUMN unit SET DEFAULT 'PCS';
 
 -- Bổ sung cột còn thiếu cho vật tư song ngữ, link mua hàng và hình ảnh
 ALTER TABLE public.materials ADD COLUMN IF NOT EXISTS name_cn TEXT;
@@ -1371,7 +1388,10 @@ const OPTIONAL_MATERIAL_COLUMNS = new Set([
   'image_url',
   'name_cn',
   'supplier_link',
+  'supplier',
 ]);
+
+let detectedMaterialHasSupplierCol: boolean | null = null;
 
 export function extractMissingMaterialColumn(
   info: SupabaseRawErrorInfo
@@ -1415,14 +1435,30 @@ async function upsertMaterialRowsResilient(
   const skippedSet = new Set<string>();
   const droppedNonEmptySet = new Set<string>();
 
+  if (detectedMaterialHasSupplierCol === false) {
+    skippedSet.add('supplier');
+  }
+
+  const enrichedRows: Omit<MaterialRow, 'updated_at'>[] = rows.map((r) => ({
+    ...r,
+    ...(detectedMaterialHasSupplierCol !== false
+      ? { supplier: r.supplier ?? r.supplier_link ?? null }
+      : {}),
+  }));
+
   for (let attempt = 0; attempt <= OPTIONAL_MATERIAL_COLUMNS.size; attempt++) {
     const payload =
-      skippedSet.size > 0 ? stripColumnsFromMaterialRows(rows, skippedSet) : rows;
+      skippedSet.size > 0
+        ? stripColumnsFromMaterialRows(enrichedRows, skippedSet)
+        : enrichedRows;
     const { error } = await client
       .from('materials')
       .upsert(payload, { onConflict: 'id' });
 
     if (!error) {
+      if (!skippedSet.has('supplier')) {
+        detectedMaterialHasSupplierCol = true;
+      }
       return {
         skippedColumns: Array.from(skippedSet),
         droppedNonEmptyColumns: Array.from(droppedNonEmptySet),
@@ -1432,12 +1468,17 @@ async function upsertMaterialRowsResilient(
     const info = extractSupabaseErrorInfo(error);
     const missingCol = extractMissingMaterialColumn(info);
     if (missingCol && !skippedSet.has(missingCol)) {
-      const hadNonEmpty = rows.some((r) => {
-        const val = (r as Record<string, unknown>)[missingCol];
-        return val !== null && val !== undefined && String(val).trim().length > 0;
-      });
-      if (hadNonEmpty) {
-        droppedNonEmptySet.add(missingCol);
+      if (missingCol === 'supplier') {
+        // Cột supplier chỉ là cột dự phòng song song với supplier_link
+        detectedMaterialHasSupplierCol = false;
+      } else {
+        const hadNonEmpty = enrichedRows.some((r) => {
+          const val = (r as Record<string, unknown>)[missingCol];
+          return val !== null && val !== undefined && String(val).trim().length > 0;
+        });
+        if (hadNonEmpty) {
+          droppedNonEmptySet.add(missingCol);
+        }
       }
       skippedSet.add(missingCol);
       continue;
@@ -1477,6 +1518,170 @@ export async function syncUpsertMaterialBatch(
     rows,
     'Lỗi lưu hàng loạt vật tư từ Excel lên Supabase (materials)'
   );
+}
+
+export async function syncOverwriteMaterialLinksBatch(
+  updates: ReadonlyArray<{ id: string; supplierLink: string }>
+): Promise<{ updatedCount: number; droppedSupplierLinkCol: boolean }> {
+  const client = getSupabaseClient();
+  const cleanUpdates = updates
+    .map((u) => ({
+      id: u.id,
+      supplierLink: sanitizeSafeExternalUrl(u.supplierLink) || '',
+    }))
+    .filter((u) => u.id && u.supplierLink);
+
+  if (!client || cleanUpdates.length === 0) {
+    return {
+      updatedCount: cleanUpdates.length,
+      droppedSupplierLinkCol: false,
+    };
+  }
+
+  let includeSupplierMirror = detectedMaterialHasSupplierCol !== false;
+
+  const buildPatch = (link: string) =>
+    includeSupplierMirror
+      ? { supplier_link: link, supplier: link }
+      : { supplier_link: link };
+
+  // Thăm dò dòng đầu tiên để phát hiện xem bảng có cột supplier song song hay thiếu supplier_link
+  const first = cleanUpdates[0];
+  let firstRes = await client
+    .from('materials')
+    .update(buildPatch(first.supplierLink))
+    .eq('id', first.id);
+
+  if (firstRes.error) {
+    const info = extractSupabaseErrorInfo(firstRes.error);
+    const missingCol = extractMissingMaterialColumn(info);
+    if (missingCol === 'supplier') {
+      detectedMaterialHasSupplierCol = false;
+      includeSupplierMirror = false;
+      firstRes = await client
+        .from('materials')
+        .update({ supplier_link: first.supplierLink })
+        .eq('id', first.id);
+    }
+  } else if (includeSupplierMirror) {
+    detectedMaterialHasSupplierCol = true;
+  }
+
+  if (firstRes.error) {
+    throw new MaterialSyncError(
+      'Lỗi cập nhật đè cột supplier_link trên Supabase (materials)',
+      extractSupabaseErrorInfo(firstRes.error)
+    );
+  }
+
+  const rest = cleanUpdates.slice(1);
+  const CHUNK_SIZE = 15;
+  for (let i = 0; i < rest.length; i += CHUNK_SIZE) {
+    const chunk = rest.slice(i, i + CHUNK_SIZE);
+    const results = await Promise.all(
+      chunk.map((entry) =>
+        client
+          .from('materials')
+          .update(buildPatch(entry.supplierLink))
+          .eq('id', entry.id)
+      )
+    );
+    const failed = results.find((r) => Boolean(r.error));
+    if (failed?.error) {
+      throw new MaterialSyncError(
+        'Lỗi cập nhật đè cột supplier_link trên Supabase (materials)',
+        extractSupabaseErrorInfo(failed.error)
+      );
+    }
+  }
+
+  return {
+    updatedCount: cleanUpdates.length,
+    droppedSupplierLinkCol: false,
+  };
+}
+
+export async function syncDeleteAllMaterials(): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+  const { error } = await client
+    .from('materials')
+    .delete()
+    .neq('id', '__never_exist_material_id__');
+  if (error) {
+    throw new MaterialSyncError(
+      'Lỗi xóa toàn bộ vật tư cũ trên Supabase (materials)',
+      extractSupabaseErrorInfo(error)
+    );
+  }
+}
+
+export async function syncNormalizeMaterialsPcsBatch(
+  items: MaterialItem[]
+): Promise<{ updatedCount: number; convertedToPcsCount: number }> {
+  const client = getSupabaseClient();
+  let convertedToPcsCount = 0;
+
+  const normalizedPayloads = items.map((item) => {
+    const rawUnit = (item.unit || '').trim();
+    const nextUnit = normalizeMaterialUnit(rawUnit);
+    if (!rawUnit || /^c[aá]i$/i.test(rawUnit)) {
+      convertedToPcsCount += 1;
+    }
+    const quantityText = formatMaterialQuantityWithUnit(item.quantity, nextUnit);
+    return {
+      id: item.id,
+      quantityText,
+      unit: nextUnit,
+    };
+  });
+
+  if (!client || normalizedPayloads.length === 0) {
+    return {
+      updatedCount: normalizedPayloads.length,
+      convertedToPcsCount,
+    };
+  }
+
+  // Kiểm tra trước bản ghi đầu tiên để bắt ngay lỗi 22P02 (cột quantity vẫn là NUMERIC)
+  const first = normalizedPayloads[0];
+  const firstRes = await client
+    .from('materials')
+    .update({ quantity: first.quantityText, unit: first.unit })
+    .eq('id', first.id);
+
+  if (firstRes.error) {
+    throw new MaterialSyncError(
+      'Lỗi chuẩn hóa đơn vị PCS trên Supabase (materials)',
+      extractSupabaseErrorInfo(firstRes.error)
+    );
+  }
+
+  const rest = normalizedPayloads.slice(1);
+  const CHUNK_SIZE = 15;
+  for (let i = 0; i < rest.length; i += CHUNK_SIZE) {
+    const chunk = rest.slice(i, i + CHUNK_SIZE);
+    const results = await Promise.all(
+      chunk.map((entry) =>
+        client
+          .from('materials')
+          .update({ quantity: entry.quantityText, unit: entry.unit })
+          .eq('id', entry.id)
+      )
+    );
+    const failed = results.find((r) => Boolean(r.error));
+    if (failed?.error) {
+      throw new MaterialSyncError(
+        'Lỗi chuẩn hóa đơn vị PCS trên Supabase (materials)',
+        extractSupabaseErrorInfo(failed.error)
+      );
+    }
+  }
+
+  return {
+    updatedCount: normalizedPayloads.length,
+    convertedToPcsCount,
+  };
 }
 
 export async function syncDeleteMaterial(itemId: string): Promise<void> {
@@ -1588,11 +1793,12 @@ export function isAuditSchemaOrPermissionError(
     code === 'PGRST205' ||
     code === '42703' ||
     code === 'PGRST204' ||
-    code === '42501'
+    code === '42501' ||
+    code === '22P02'
   ) {
     return true;
   }
-  return /does not exist|could not find the table|could not find the .* column|permission denied|row-level security|schema cache/i.test(
+  return /does not exist|could not find the table|could not find the .* column|permission denied|row-level security|schema cache|invalid input syntax for type numeric/i.test(
     `${info.message} ${info.details} ${info.hint}`
   );
 }

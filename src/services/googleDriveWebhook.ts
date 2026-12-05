@@ -7,32 +7,75 @@ import {
 import { getTodayIsoDate } from '../utils/workplan';
 
 export const DRIVE_WEBHOOK_STORAGE_KEY = 'automation_google_drive_webhook_url_v1';
+export const DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL =
+  'https://script.google.com/macros/s/AKfycbxIFA2ScJ_gjjhogr2CbPYbmXePMtrdAGTGeFBegYBEPKSdkU1oh3pd_FBGRAjaTdAKPw/exec';
 export const MATERIAL_DRIVE_FOLDER_NAME = 'DU_AN_TU_DONG_HOA_FILES';
 export const MATERIAL_DRIVE_SUBFOLDER_NAME = 'VAT_TU_LINH_KIEN';
 
+function getEnvDriveWebhookUrl(): string {
+  const viteEnv =
+    (typeof import.meta !== 'undefined' &&
+      (import.meta as unknown as { env?: Record<string, unknown> }).env) ||
+    undefined;
+  const fromVite =
+    (typeof viteEnv?.VITE_GOOGLE_DRIVE_WEBHOOK === 'string' &&
+      viteEnv.VITE_GOOGLE_DRIVE_WEBHOOK.trim()) ||
+    (typeof viteEnv?.VITE_GOOGLE_DRIVE_WEBHOOK_URL === 'string' &&
+      viteEnv.VITE_GOOGLE_DRIVE_WEBHOOK_URL.trim()) ||
+    '';
+  if (fromVite) return fromVite;
+
+  if (typeof process !== 'undefined' && process.env) {
+    return (
+      process.env.VITE_GOOGLE_DRIVE_WEBHOOK?.trim() ||
+      process.env.VITE_GOOGLE_DRIVE_WEBHOOK_URL?.trim() ||
+      ''
+    );
+  }
+  return '';
+}
+
 export function getGoogleDriveWebhookUrl(): string {
-  if (typeof window === 'undefined') return '';
+  if (typeof window !== 'undefined') {
+    try {
+      const stored = (
+        window.localStorage.getItem(DRIVE_WEBHOOK_STORAGE_KEY) || ''
+      ).trim();
+      if (stored) return stored;
+    } catch {
+      // ignore storage quota/privacy mode errors
+    }
+  }
+  return getEnvDriveWebhookUrl() || DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL;
+}
+
+export function isCustomDriveWebhookOverride(): boolean {
+  if (typeof window === 'undefined') return false;
   try {
-    return (window.localStorage.getItem(DRIVE_WEBHOOK_STORAGE_KEY) || '').trim();
+    const stored = (
+      window.localStorage.getItem(DRIVE_WEBHOOK_STORAGE_KEY) || ''
+    ).trim();
+    return Boolean(stored && stored !== DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL);
   } catch {
-    return '';
+    return false;
   }
 }
 
 export function setGoogleDriveWebhookUrl(url: string): void {
   if (typeof window === 'undefined') return;
   const clean = url.trim();
+  const effective = clean || getEnvDriveWebhookUrl() || DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL;
   try {
-    if (clean) {
-      window.localStorage.setItem(DRIVE_WEBHOOK_STORAGE_KEY, clean);
-    } else {
+    if (!clean || clean === DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL) {
       window.localStorage.removeItem(DRIVE_WEBHOOK_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(DRIVE_WEBHOOK_STORAGE_KEY, clean);
     }
   } catch {
     // ignore storage quota/privacy mode errors
   }
   window.dispatchEvent(
-    new CustomEvent('drive-webhook-url-changed', { detail: { url: clean } })
+    new CustomEvent('drive-webhook-url-changed', { detail: { url: effective } })
   );
 }
 

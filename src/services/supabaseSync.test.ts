@@ -626,3 +626,126 @@ test('extractMissingMaterialColumn and stripColumnsFromMaterialRows handle PGRST
   assert.equal(stripped[0].quantity, 5);
   assert.ok(MATERIALS_SETUP_SQL.includes("NOTIFY pgrst, 'reload schema';"));
 });
+
+test('material Supabase mappers parse TEXT/NUMERIC quantities to PCS and detect 22P02 numeric error for SQL guidance', () => {
+  const fromTextPcs = mapMaterialFromRow({
+    id: 'mat-pcs-1',
+    name: 'Khớp nối',
+    spec_code: 'D25',
+    quantity: '10 cái',
+    unit: '',
+    machine_id: null,
+    project_name: 'Máy A',
+    status: 'Cần đặt',
+    notes: '',
+  });
+  assert.equal(fromTextPcs.quantity, 10);
+  assert.equal(fromTextPcs.unit, 'PCS');
+
+  const fromNumericCais = mapMaterialFromRow({
+    id: 'mat-pcs-2',
+    name: 'Bulong M6',
+    spec_code: 'M6x20',
+    quantity: 4,
+    unit: 'Cái',
+    machine_id: null,
+    project_name: 'Máy A',
+    status: 'Cần đặt',
+    notes: '',
+  });
+  assert.equal(fromNumericCais.quantity, 4);
+  assert.equal(fromNumericCais.unit, 'PCS');
+
+  const fromCustomUnit = mapMaterialFromRow({
+    id: 'mat-m-1',
+    name: 'Dây điện đơn',
+    spec_code: '0.75mm2',
+    quantity: '50 m',
+    unit: 'Cái',
+    machine_id: null,
+    project_name: 'Máy A',
+    status: 'Cần đặt',
+    notes: '',
+  });
+  assert.equal(fromCustomUnit.quantity, 50);
+  assert.equal(fromCustomUnit.unit, 'm');
+
+  const numericErr = new MaterialSyncError('Lỗi chuẩn hóa đơn vị PCS', {
+    code: '22P02',
+    message: 'invalid input syntax for type numeric: "2 PCS"',
+    details: '',
+    hint: '',
+  });
+  const errState = toMaterialErrorState(numericErr);
+  assert.equal(errState.code, '22P02');
+  assert.equal(errState.needsSqlSetup, true);
+  assert.ok(
+    MATERIALS_SETUP_SQL.includes(
+      'ALTER TABLE public.materials ALTER COLUMN quantity TYPE TEXT USING quantity::TEXT;'
+    )
+  );
+});
+
+test('mapMaterialFromRow reads supplier_link, supplier, and link fallbacks and normalizes Taobao/1688 URLs', () => {
+  assert.equal(
+    sanitizeSafeExternalUrl('item.taobao.com/item.htm?id=445566'),
+    'https://item.taobao.com/item.htm?id=445566'
+  );
+
+  const fromSupplierLink = mapMaterialFromRow({
+    id: 'mat-link-1',
+    name: 'Vật tư 1',
+    spec_code: 'S1',
+    quantity: 2,
+    unit: 'PCS',
+    supplier_link: 'https://item.taobao.com/item.htm?id=111',
+    supplier: 'https://item.taobao.com/item.htm?id=222',
+    machine_id: null,
+    project_name: 'Máy A',
+    status: 'Cần đặt',
+    notes: '',
+  });
+  assert.equal(
+    fromSupplierLink.supplierLink,
+    'https://item.taobao.com/item.htm?id=111'
+  );
+
+  const fromLegacySupplierCol = mapMaterialFromRow({
+    id: 'mat-link-2',
+    name: 'Vật tư 2',
+    spec_code: 'S2',
+    quantity: 3,
+    unit: 'PCS',
+    supplier_link: null,
+    supplier: 'detail.1688.com/offer/777.html',
+    machine_id: null,
+    project_name: 'Máy A',
+    status: 'Cần đặt',
+    notes: '',
+  });
+  assert.equal(
+    fromLegacySupplierCol.supplierLink,
+    'https://detail.1688.com/offer/777.html'
+  );
+
+  const fromFallbackLinkCol = mapMaterialFromRow({
+    id: 'mat-link-3',
+    name: 'Vật tư 3',
+    spec_code: 'S3',
+    quantity: 1,
+    unit: 'PCS',
+    supplier_link: '',
+    supplier: '',
+    link: '//item.taobao.com/item.htm?id=333',
+    machine_id: null,
+    project_name: 'Máy A',
+    status: 'Cần đặt',
+    notes: '',
+  });
+  assert.equal(
+    fromFallbackLinkCol.supplierLink,
+    'https://item.taobao.com/item.htm?id=333'
+  );
+});
+
+

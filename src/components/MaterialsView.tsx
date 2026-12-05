@@ -4,17 +4,20 @@ import {
   Check,
   Circle,
   Copy,
+  Database,
   Download,
   ExternalLink,
   FileSpreadsheet,
   Image as ImageIcon,
   ImagePlus,
+  Link2,
   Loader2,
   Pencil,
   Plus,
   RotateCcw,
   Search,
   Settings,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -45,27 +48,43 @@ import { findMachineForRecord, normalizeMachineName } from '../utils/machines';
 import {
   ParsedMaterialExcelResult,
   downloadSampleMaterialsExcel,
+  normalizeMaterialUnit,
   parseMaterialsExcelBufferWithImages,
   sanitizeSafeHttpUrl,
 } from '../utils/materialExcel';
 import { computeMaterialStats, filterMaterials } from '../utils/operations';
 import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
-import { MaterialsExcelImportModal } from './MaterialsExcelImportModal';
+import { MaterialPurchaseRequestModal } from './MaterialPurchaseRequestModal';
+import {
+  MaterialExcelImportMode,
+  MaterialsExcelImportModal,
+} from './MaterialsExcelImportModal';
 
 interface MaterialsViewProps {
   items: MaterialItem[];
   machines: MachineProject[];
   materialError?: AuditLogErrorState | null;
+  isNormalizingPcs?: boolean;
   onDismissError?: () => void;
+  onNormalizePcsUnits?: () => Promise<boolean | void>;
   onOpenAddModal: () => void;
   onEditItem: (item: MaterialItem) => void;
   onStatusChange: (id: string, status: MaterialStatus) => void;
   onUpdateItemImage: (item: MaterialItem, nextImageUrl: string) => Promise<void>;
   onDeleteItem: (id: string) => void;
-  onImportExcelBatch: (items: MaterialItem[]) => Promise<void>;
+  onImportExcelBatch: (
+    items: MaterialItem[],
+    mode?: MaterialExcelImportMode
+  ) => Promise<void>;
   onOpenMachineDetail: (machine: MachineProject) => void;
   onOpenDriveWebhookModal?: () => void;
   onPreviewImages: (images: AttachmentItem[], initialIndex: number) => void;
+  onExportPurchaseRequest?: (info: {
+    requestNo: string;
+    itemCount: number;
+    totalQuantity: number;
+    filename: string;
+  }) => void;
 }
 
 function getMaterialStatusStyle(
@@ -97,7 +116,9 @@ export function MaterialsView({
   items,
   machines,
   materialError = null,
+  isNormalizingPcs = false,
   onDismissError,
+  onNormalizePcsUnits,
   onOpenAddModal,
   onEditItem,
   onStatusChange,
@@ -107,6 +128,7 @@ export function MaterialsView({
   onOpenMachineDetail,
   onOpenDriveWebhookModal,
   onPreviewImages,
+  onExportPurchaseRequest,
 }: MaterialsViewProps) {
   const [filter, setFilter] = useState<MaterialFilter>({
     status: 'all',
@@ -136,6 +158,24 @@ export function MaterialsView({
   const [parsedExcel, setParsedExcel] =
     useState<ParsedMaterialExcelResult | null>(null);
   const [isExcelPreviewOpen, setIsExcelPreviewOpen] = useState(false);
+  const [pendingImportMode, setPendingImportMode] =
+    useState<MaterialExcelImportMode>('merge');
+  const [isPurchaseRequestOpen, setIsPurchaseRequestOpen] = useState(false);
+  const [isQuantitySqlModalOpen, setIsQuantitySqlModalOpen] = useState(false);
+
+  const isQuantityNumericError = Boolean(
+    materialError &&
+      (materialError.code?.toUpperCase() === '22P02' ||
+        /invalid input syntax for type numeric/i.test(
+          `${materialError.message || ''} ${materialError.details || ''}`
+        ))
+  );
+
+  useEffect(() => {
+    if (isQuantityNumericError) {
+      setIsQuantitySqlModalOpen(true);
+    }
+  }, [isQuantityNumericError, materialError]);
 
   useEffect(() => {
     setDriveWebhookUrl(getGoogleDriveWebhookUrl());
@@ -414,7 +454,10 @@ export function MaterialsView({
           <button
             type="button"
             disabled={isParsingExcel}
-            onClick={() => excelInputRef.current?.click()}
+            onClick={() => {
+              setPendingImportMode('merge');
+              excelInputRef.current?.click();
+            }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 rounded-lg cursor-pointer disabled:opacity-60"
           >
             {isParsingExcel ? (
@@ -425,6 +468,51 @@ export function MaterialsView({
             <span>
               {isParsingExcel ? 'Đang đọc Excel & ảnh...' : 'Nhập từ Excel (.xlsx)'}
             </span>
+          </button>
+
+          {items.length > 0 && (
+            <button
+              type="button"
+              disabled={isParsingExcel}
+              onClick={() => {
+                setPendingImportMode('overwrite_links');
+                excelInputRef.current?.click();
+              }}
+              title="Đọc lại file Excel và chỉ cập nhật đè cột Link mua hàng (supplier_link) vào các dòng vật tư hiện có mà không tạo dòng trùng"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-purple-800 bg-purple-50 border border-purple-300 hover:bg-purple-100 rounded-lg cursor-pointer disabled:opacity-60"
+            >
+              <Link2 className="w-3.5 h-3.5 text-purple-700" aria-hidden="true" />
+              <span>Cập nhật đè Link Excel</span>
+            </button>
+          )}
+
+          {onNormalizePcsUnits && (
+            <button
+              type="button"
+              disabled={items.length === 0 || isNormalizingPcs}
+              onClick={() => void onNormalizePcsUnits()}
+              title="Quét toàn bộ vật tư hiện có, đổi đơn vị 'cái' hoặc số thuần túy thành '... PCS' (giữ nguyên SET, m, bộ...) và cập nhật lên Supabase"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-300 hover:bg-amber-100 rounded-lg cursor-pointer disabled:opacity-50"
+            >
+              {isNormalizingPcs ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-700" aria-hidden="true" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+              )}
+              <span>
+                {isNormalizingPcs ? 'Đang chuẩn hóa PCS...' : 'Chuẩn hóa đơn vị PCS'}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={items.length === 0}
+            onClick={() => setIsPurchaseRequestOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-indigo-800 bg-indigo-50 border border-indigo-300 hover:bg-indigo-100 rounded-lg cursor-pointer disabled:opacity-50"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-700" aria-hidden="true" />
+            <span>Tạo phiếu đề nghị & Xuất Excel</span>
           </button>
 
           <button
@@ -515,7 +603,17 @@ export function MaterialsView({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {isQuantityNumericError && (
+                <button
+                  type="button"
+                  onClick={() => setIsQuantitySqlModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-900 bg-white border border-amber-400 hover:bg-amber-100 rounded-lg cursor-pointer"
+                >
+                  <Database className="w-3.5 h-3.5" />
+                  <span>Mở hướng dẫn chuyển TEXT</span>
+                </button>
+              )}
               {materialError.needsSqlSetup && (
                 <button
                   type="button"
@@ -825,7 +923,7 @@ export function MaterialsView({
                       </td>
 
                       <td className="py-3.5 px-3 text-right font-mono tabular-nums text-xs font-semibold text-slate-900 whitespace-nowrap">
-                        {item.quantity} {item.unit}
+                        {item.quantity} {normalizeMaterialUnit(item.unit)}
                       </td>
 
                       <td className="py-3.5 px-3 text-center">
@@ -1106,7 +1204,7 @@ export function MaterialsView({
                       )}
                       <div className="min-w-0">
                         <div className="text-xs font-mono text-slate-500">
-                          STT #{idx + 1} · {item.quantity} {item.unit}
+                          STT #{idx + 1} · {item.quantity} {normalizeMaterialUnit(item.unit)}
                         </div>
                         <h3 className="mt-0.5 text-sm font-bold text-slate-900">
                           {item.name}
@@ -1258,16 +1356,34 @@ export function MaterialsView({
         fileName={excelFileName}
         parsedResult={parsedExcel}
         machines={machines}
+        existingMaterials={items}
+        initialImportMode={pendingImportMode}
         errorState={materialError}
         onOpenDriveWebhookModal={onOpenDriveWebhookModal}
         onClose={() => {
           setIsExcelPreviewOpen(false);
           setParsedExcel(null);
         }}
-        onConfirmImport={async (importedItems) => {
-          await onImportExcelBatch(importedItems);
+        onConfirmImport={async (importedItems, mode) => {
+          await onImportExcelBatch(importedItems, mode);
           setIsExcelPreviewOpen(false);
           setParsedExcel(null);
+        }}
+      />
+
+      {/* Purchase Request Excel Export Modal */}
+      <MaterialPurchaseRequestModal
+        isOpen={isPurchaseRequestOpen}
+        items={items}
+        machines={machines}
+        initialMachineFilter={filter.machineId}
+        onClose={() => setIsPurchaseRequestOpen(false)}
+        onExported={(info) => {
+          setInlineImageNotice({
+            isError: false,
+            message: `✓ Đã xuất phiếu đề nghị mua hàng "${info.requestNo}" (${info.itemCount} dòng, tổng SL ${info.totalQuantity}) ra file ${info.filename}.`,
+          });
+          onExportPurchaseRequest?.(info);
         }}
       />
 
@@ -1323,6 +1439,147 @@ export function MaterialsView({
               >
                 Xác nhận xóa
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Auto-opening SQL Guidance Modal for 22P02 quantity NUMERIC -> TEXT migration */}
+      {isQuantitySqlModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mat-quantity-sql-title"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+                  <Database className="w-5 h-5 text-amber-700" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2
+                    id="mat-quantity-sql-title"
+                    className="text-base font-bold text-slate-900"
+                  >
+                    Cần chuyển kiểu cột quantity sang TEXT trên Supabase
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Cột <code className="font-mono font-semibold">quantity</code> hiện đang là kiểu <code className="font-mono font-semibold">NUMERIC</code> nên chưa thể lưu chuỗi kèm đơn vị (vd: <code className="font-mono">2 PCS</code>, <code className="font-mono">50 m</code>).
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsQuantitySqlModalOpen(false)}
+                aria-label="Đóng hướng dẫn SQL"
+                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md cursor-pointer"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 text-xs text-slate-700">
+              {materialError && (
+                <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 space-y-1">
+                  <div className="font-semibold text-amber-950">
+                    Mã lỗi gốc từ Supabase:
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-800 break-words">
+                    error.code: {materialError.code || '(không có)'} | error.message:{' '}
+                    {materialError.message || '(không có)'}
+                    {materialError.details ? ` | error.details: ${materialError.details}` : ''}
+                  </div>
+                </div>
+              )}
+
+              <ol className="list-decimal list-inside space-y-1.5 leading-relaxed">
+                <li>
+                  Nhấn <strong>&quot;Sao chép lệnh SQL&quot;</strong> bên dưới.
+                </li>
+                <li>
+                  Mở <strong>Supabase &rarr; SQL Editor &rarr; New query</strong>, dán lệnh và bấm <strong>Run</strong>.
+                </li>
+                <li>
+                  Quay lại đây bấm <strong>&quot;Thử chuẩn hóa lại (Chạy UPDATE)&quot;</strong> để lưu đơn vị <code className="font-mono font-semibold">PCS</code> cho toàn bộ vật tư.
+                </li>
+              </ol>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-900">
+                    Lệnh SQL chuyển cột quantity sang TEXT (bắt buộc):
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyMaterialsSql()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg cursor-pointer"
+                  >
+                    {copiedSql ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Đã sao chép lệnh SQL</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Sao chép lệnh SQL</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <pre className="p-3 rounded-lg bg-slate-900 text-emerald-300 text-[11px] font-mono overflow-x-auto leading-relaxed">
+{`ALTER TABLE public.materials ALTER COLUMN quantity TYPE TEXT USING quantity::TEXT;
+ALTER TABLE public.materials ALTER COLUMN quantity SET DEFAULT '1 PCS';
+ALTER TABLE public.materials ALTER COLUMN unit SET DEFAULT 'PCS';
+NOTIFY pgrst, 'reload schema';`}
+                </pre>
+
+                <details className="border border-slate-200 rounded-lg bg-slate-50">
+                  <summary className="px-3 py-2 font-medium text-slate-700 cursor-pointer">
+                    Xem toàn bộ Script SQL chuẩn hóa bảng materials
+                  </summary>
+                  <pre className="p-3 border-t border-slate-200 bg-slate-900 text-slate-100 text-[11px] font-mono overflow-x-auto max-h-48 leading-relaxed">
+                    {MATERIALS_SETUP_SQL}
+                  </pre>
+                </details>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsQuantitySqlModalOpen(false)}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                Đóng
+              </button>
+              {onNormalizePcsUnits && (
+                <button
+                  type="button"
+                  disabled={isNormalizingPcs}
+                  onClick={async () => {
+                    const ok = await onNormalizePcsUnits();
+                    if (ok !== false) {
+                      setIsQuantitySqlModalOpen(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg cursor-pointer disabled:opacity-50"
+                >
+                  {isNormalizingPcs ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {isNormalizingPcs
+                      ? 'Đang chạy lại UPDATE...'
+                      : 'Thử chuẩn hóa lại (Chạy UPDATE)'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>

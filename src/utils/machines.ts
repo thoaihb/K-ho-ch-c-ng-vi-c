@@ -364,3 +364,103 @@ export function buildMachinesCsv(
   );
   return `\uFEFF${lines.join('\r\n')}`;
 }
+
+export interface BomMaterialSelection {
+  sourceItem: MaterialItem;
+  quantity: number;
+}
+
+/**
+ * Chuẩn bị danh sách bản ghi MaterialItem để thêm vào BOM của một máy cụ thể:
+ * - Nếu máy đã có vật tư trùng ID hoặc trùng (Tên + Quy cách) trong BOM -> cập nhật số lượng mới.
+ * - Nếu vật tư gốc chưa gắn cho máy nào (!machineId && !projectName) -> gán trực tiếp sang máy này.
+ * - Nếu vật tư gốc đang thuộc máy khác -> nhân bản thành bản ghi BOM riêng cho máy hiện tại (không làm mất BOM máy kia).
+ */
+export function buildBomMaterialsForMachine(
+  machine: MachineProject,
+  selections: BomMaterialSelection[],
+  existingMaterials: MaterialItem[],
+  createUniqueId: (index: number) => string,
+  todayIso: string = getTodayIsoDate()
+): {
+  itemsToUpsert: MaterialItem[];
+  updatedCount: number;
+  attachedUnassignedCount: number;
+  clonedCount: number;
+} {
+  const existingMachineBom = existingMaterials.filter((m) =>
+    isRecordLinkedToMachine(machine, m.machineId, m.projectName)
+  );
+  const bomById = new Map(existingMachineBom.map((m) => [m.id, m]));
+  const bomByNameSpec = new Map<string, MaterialItem>();
+  for (const item of existingMachineBom) {
+    const key = `${normalizeMachineName(item.name)}||${normalizeMachineName(
+      item.specCode || ''
+    )}`;
+    if (!bomByNameSpec.has(key)) {
+      bomByNameSpec.set(key, item);
+    }
+  }
+
+  const itemsToUpsert: MaterialItem[] = [];
+  let updatedCount = 0;
+  let attachedUnassignedCount = 0;
+  let clonedCount = 0;
+
+  selections.forEach((sel, idx) => {
+    const qtyNum = Number(sel.quantity);
+    const cleanQty =
+      Number.isFinite(qtyNum) && qtyNum > 0
+        ? Math.round(qtyNum * 100) / 100
+        : 1;
+    const src = sel.sourceItem;
+    const key = `${normalizeMachineName(src.name)}||${normalizeMachineName(
+      src.specCode || ''
+    )}`;
+    const existingTarget = bomById.get(src.id) || bomByNameSpec.get(key);
+
+    if (existingTarget) {
+      updatedCount += 1;
+      itemsToUpsert.push({
+        ...existingTarget,
+        quantity: cleanQty,
+        machineId: machine.id,
+        projectName: machine.name,
+        updatedAt: todayIso,
+      });
+      return;
+    }
+
+    const isUnassigned = !src.machineId && !src.projectName.trim();
+    if (isUnassigned) {
+      attachedUnassignedCount += 1;
+      itemsToUpsert.push({
+        ...src,
+        quantity: cleanQty,
+        machineId: machine.id,
+        projectName: machine.name,
+        updatedAt: todayIso,
+      });
+      return;
+    }
+
+    clonedCount += 1;
+    itemsToUpsert.push({
+      ...src,
+      id: createUniqueId(idx),
+      quantity: cleanQty,
+      machineId: machine.id,
+      projectName: machine.name,
+      status: 'Cần đặt',
+      updatedAt: todayIso,
+    });
+  });
+
+  return {
+    itemsToUpsert,
+    updatedCount,
+    attachedUnassignedCount,
+    clonedCount,
+  };
+}
+
