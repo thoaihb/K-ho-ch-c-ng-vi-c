@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import html2canvas from 'html2canvas';
+import { toPng } from 'html-to-image';
 import { DailyOvertimeReport, getEffectiveMemberHours } from '../types/overtimeReport';
 import { calculateElapsedHours, computeDayReportMeta } from './lunarDate';
 
@@ -309,6 +310,8 @@ export async function exportOvertimeToExcel(
 /**
  * Render overtime table element to a clean, crisp Canvas with Times New Roman
  * and accurate layout without scroll clipping or margin offset.
+ * Places temporary container inside the viewport (fixed top: 0 left: 0 z-index: -1 opacity: 1)
+ * and captures clone directly with html2canvas and toPng fallback.
  */
 export async function renderOvertimeElementToCanvas(
   element: HTMLElement
@@ -317,50 +320,62 @@ export async function renderOvertimeElementToCanvas(
     throw new Error('renderOvertimeElementToCanvas requires a browser DOM environment.');
   }
 
-  // 1. Wait for document fonts to load completely before capturing
+  // 1. Wait for document fonts to load completely before capturing (with 300ms safety timeout)
   if ('fonts' in document && (document as unknown as { fonts?: { ready: Promise<void> } }).fonts?.ready) {
     try {
-      await (document as unknown as { fonts: { ready: Promise<void> } }).fonts.ready;
+      await Promise.race([
+        (document as unknown as { fonts: { ready: Promise<void> } }).fonts.ready,
+        new Promise((resolve) => setTimeout(resolve, 300)),
+      ]);
     } catch {
       // Ignore font readiness errors
     }
   }
 
-  // 2. Create off-screen container wrapper placed at position fixed top:0 left:0 with 16px padding
+  // 2. Container tạm nằm trong vùng hiển thị: position: fixed; top: 0; left: 0; z-index: -1; opacity: 1; background: #ffffff; padding: 20px; width: fit-content; pointer-events: none;
   const wrapper = document.createElement('div');
   wrapper.style.position = 'fixed';
   wrapper.style.top = '0';
   wrapper.style.left = '0';
-  wrapper.style.margin = '0';
-  wrapper.style.padding = '16px';
-  wrapper.style.backgroundColor = '#ffffff';
-  wrapper.style.width = 'max-content';
-  wrapper.style.zIndex = '-9999';
+  wrapper.style.zIndex = '-1';
   wrapper.style.opacity = '1';
+  wrapper.style.backgroundColor = '#ffffff';
+  wrapper.style.padding = '20px';
+  wrapper.style.width = 'fit-content';
   wrapper.style.pointerEvents = 'none';
   wrapper.style.overflow = 'visible';
 
-  // 3. Clone target element
+  // 3. Clone target element với đầy đủ thuộc tính hiển thị
   const clone = element.cloneNode(true) as HTMLElement;
-
-  // Clear restrictive bounds, scrolls, or transforms on clone
   clone.id = 'cloned-overtime-export-root';
   clone.style.margin = '0';
+  clone.style.padding = '0';
   clone.style.maxWidth = 'none';
-  clone.style.minWidth = '960px';
   clone.style.transform = 'none';
   clone.style.boxShadow = 'none';
-  clone.style.width = 'max-content';
+  clone.style.width = 'fit-content';
+  clone.style.overflow = 'visible';
+  clone.style.overflowX = 'visible';
+  clone.style.color = '#000000';
+  clone.style.opacity = '1';
+  clone.style.visibility = 'visible';
   clone.style.fontFamily = '"Times New Roman", Times, serif';
-  clone.style.letterSpacing = 'normal';
-  clone.style.lineHeight = '1.35';
-  clone.style.fontVariantLigatures = 'none';
 
-  // Force Times New Roman, letter-spacing, and line-height on all descendant elements
+  // Gỡ bỏ bất kỳ overflow-x: auto nào trên toàn bộ phần tử con, giữ nguyên cấu trúc table
+  clone.querySelectorAll('*').forEach((el) => {
+    const htmlEl = el as HTMLElement;
+    if (htmlEl.style) {
+      if (htmlEl.style.overflowX === 'auto' || htmlEl.style.overflow === 'auto') {
+        htmlEl.style.overflowX = 'visible';
+        htmlEl.style.overflow = 'visible';
+      }
+    }
+  });
+
+  // Force Times New Roman, màu chữ, visibility cho bảng và toàn bộ các phần tử con
   const styleTag = document.createElement('style');
   styleTag.textContent = `
     #cloned-overtime-export-root,
-    #cloned-overtime-export-root *,
     #cloned-overtime-export-root table,
     #cloned-overtime-export-root tr,
     #cloned-overtime-export-root td,
@@ -373,6 +388,8 @@ export async function renderOvertimeElementToCanvas(
       font-variant-ligatures: none !important;
       -webkit-font-smoothing: antialiased !important;
       box-sizing: border-box !important;
+      visibility: visible !important;
+      opacity: 1 !important;
     }
   `;
   clone.appendChild(styleTag);
@@ -380,31 +397,45 @@ export async function renderOvertimeElementToCanvas(
   document.body.appendChild(wrapper);
 
   try {
-    // Microtask wait to ensure DOM layout calculation is fully painted
+    // Chờ 80ms để trình duyệt hoàn tất render layout DOM
     await new Promise((resolve) => setTimeout(resolve, 80));
 
-    // Compute dimensions of cloned wrapper (including 16px padding on all 4 sides)
-    const renderWidth = Math.ceil(wrapper.scrollWidth || wrapper.offsetWidth);
-    const renderHeight = Math.ceil(wrapper.scrollHeight || wrapper.offsetHeight);
+    try {
+      // Gọi html2canvas trực tiếp trên phần tử bảng clone
+      const canvas = await html2canvas(clone, {
+        backgroundColor: '#ffffff',
+        scale: 2,
+        useCORS: true,
+        logging: false,
+      });
+      return canvas;
+    } catch (h2cError) {
+      console.warn('html2canvas gặp lỗi, tự động chuyển sang html-to-image toPng fallback:', h2cError);
+      // Fallback bằng html-to-image với skipFonts: true để tránh lỗi cssRules và oklch màu Tailwind
+      const dataUrl = await toPng(clone, {
+        skipFonts: true,
+        pixelRatio: 2,
+        backgroundColor: '#ffffff',
+      });
 
-    const canvas = await html2canvas(wrapper, {
-      backgroundColor: '#ffffff',
-      scale: 2,
-      useCORS: true,
-      logging: false,
-      width: renderWidth,
-      height: renderHeight,
-      windowWidth: renderWidth,
-      windowHeight: renderHeight,
-      x: 0,
-      y: 0,
-      scrollX: 0,
-      scrollY: 0,
-    });
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('Không thể tải dữ liệu ảnh fallback'));
+        img.src = dataUrl;
+      });
 
-    return canvas;
+      const fallbackCanvas = document.createElement('canvas');
+      fallbackCanvas.width = img.naturalWidth || img.width;
+      fallbackCanvas.height = img.naturalHeight || img.height;
+      const ctx = fallbackCanvas.getContext('2d');
+      if (!ctx) throw new Error('Không thể khởi tạo 2d canvas context');
+      ctx.drawImage(img, 0, 0);
+      return fallbackCanvas;
+    }
   } finally {
-    // 4. Always clean up temporary wrapper
+    // Xóa container tạm ngay trong khối finally sau khi chụp xong để không ảnh hưởng giao diện chính
     if (document.body.contains(wrapper)) {
       document.body.removeChild(wrapper);
     }
@@ -441,72 +472,61 @@ export interface CopyImageResult {
 
 /**
  * Copy HTMLElement directly to system clipboard as image/png.
- * Preserves User Gesture by passing a Promise<Blob> directly to ClipboardItem.
- * Returns { success: true } or { success: false, dataUrl } if blocked by iframe sandbox.
+ * Follows a 2-step flow:
+ * Step 1: Render high-resolution canvas with Times New Roman and generate dataUrl & Blob.
+ * Step 2: Attempt navigator.clipboard.write. If blocked by iframe or browser permissions,
+ * returns { success: false, dataUrl } so the UI can download automatically and notify the user.
  */
 export async function copyOvertimeImageToClipboard(
-  element: HTMLElement
+  element: HTMLElement,
+  _filename = 'Bao-cao-tang-ca.png'
 ): Promise<CopyImageResult> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return { success: false, error: 'Yêu cầu môi trường trình duyệt' };
   }
 
-  const captureContext: { canvas: HTMLCanvasElement | null } = { canvas: null };
-
-  // 1. Create the Blob promise immediately so it can be passed to ClipboardItem synchronously
-  const imageBlobPromise = new Promise<Blob>(async (resolve, reject) => {
-    try {
-      const canvas = await renderOvertimeElementToCanvas(element);
-      captureContext.canvas = canvas;
-      canvas.toBlob((blob) => {
-        if (blob) {
-          resolve(blob);
-        } else {
-          reject(new Error('Không tạo được Blob ảnh'));
-        }
-      }, 'image/png');
-    } catch (err) {
-      reject(err);
-    }
-  });
-
-  // 2. Try copying using navigator.clipboard.write
-  if (typeof ClipboardItem !== 'undefined' && navigator?.clipboard?.write) {
-    try {
-      // Pass the Promise synchronously into ClipboardItem to keep the User Gesture
-      const item = new ClipboardItem({
-        'image/png': imageBlobPromise,
-      });
-
-      await navigator.clipboard.write([item]);
-      return { success: true };
-    } catch (err) {
-      console.warn('navigator.clipboard.write failed (likely iframe restriction):', err);
-      // Wait for imageBlobPromise to settle so we have the rendered canvas for fallback preview
-      try {
-        await imageBlobPromise;
-      } catch {
-        // ignore
-      }
-      const dataUrl = captureContext.canvas ? captureContext.canvas.toDataURL('image/png') : undefined;
-      return {
-        success: false,
-        dataUrl,
-        error: err instanceof Error ? err.name || err.message : String(err),
-      };
-    }
-  }
-
-  // Fallback if ClipboardItem not supported
   try {
-    await imageBlobPromise;
-  } catch {
-    // ignore
+    // Bước 1: Nhân bản bảng (căn giữa, Times New Roman, đủ chiều rộng) & chụp ra dataUrl / Blob
+    const canvas = await renderOvertimeElementToCanvas(element);
+    const dataUrl = canvas.toDataURL('image/png');
+
+    const blob: Blob | null = await new Promise((resolve) => {
+      canvas.toBlob((b) => resolve(b), 'image/png');
+    });
+
+    if (!blob) {
+      return { success: false, dataUrl, error: 'Không tạo được Blob ảnh từ canvas' };
+    }
+
+    // Bước 2: Thử gọi navigator.clipboard.write
+    if (typeof ClipboardItem !== 'undefined' && navigator?.clipboard?.write) {
+      try {
+        const item = new ClipboardItem({ 'image/png': blob });
+        await navigator.clipboard.write([item]);
+        return { success: true, dataUrl };
+      } catch (clipErr) {
+        // Trình duyệt / iframe AI Studio chặn quyền clipboard-write
+        console.warn('navigator.clipboard.write bị chặn bởi môi trường iframe:', clipErr);
+        return {
+          success: false,
+          dataUrl,
+          error: clipErr instanceof Error ? clipErr.name || clipErr.message : String(clipErr),
+        };
+      }
+    }
+
+    return {
+      success: false,
+      dataUrl,
+      error: 'ClipboardItem không được hỗ trợ trên trình duyệt này',
+    };
+  } catch (err) {
+    console.error('Lỗi khi render ảnh tăng ca:', err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
-  const dataUrl = captureContext.canvas ? captureContext.canvas.toDataURL('image/png') : undefined;
-  return {
-    success: false,
-    dataUrl,
-    error: 'ClipboardItem not supported',
-  };
 }
+
+

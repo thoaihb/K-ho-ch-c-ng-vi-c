@@ -73,28 +73,38 @@ export function ClipboardFallbackModal({
           {/* AI Studio Iframe Notice */}
           <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
             <p className="font-semibold text-amber-800 flex items-center gap-1.5">
-              <span>Khung xem trước AI Studio đang hạn chế quyền Clipboard tự động</span>
+              <span>Trình duyệt / Khung xem trước đang hạn chế quyền Clipboard tự động</span>
             </p>
             <p className="text-amber-700 leading-relaxed">
-              Bạn có thể <strong>chuột phải vào ảnh bên dưới &rarr; Chọn &quot;Sao chép hình ảnh&quot; (Copy image)</strong> để dán vào Zalo, hoặc mở ứng dụng ở tab riêng (Publish/Open in new tab) để dùng nút Copy 1 chạm.
+              Bạn có thể dễ dàng sao chép ảnh nhanh chóng bằng cách làm theo hướng dẫn dưới đây hoặc tải trực tiếp file ảnh PNG về máy.
             </p>
           </div>
 
-          {/* Quick Copy Steps */}
-          <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-start gap-2">
-            <span className="font-bold text-emerald-800 shrink-0">💡 Hướng dẫn dán Zalo:</span>
-            <span>
-              Nhấn <strong>chuột phải vào ảnh</strong> bên dưới &rarr; Chọn <strong>Sao chép hình ảnh (Copy image)</strong> &rarr; Mở Zalo và nhấn <strong>Ctrl + V</strong>.
-            </span>
-          </div>
-
-          {/* Image Display */}
-          <div className="border border-slate-300 rounded-xl bg-slate-100 p-2 sm:p-3 overflow-auto max-h-[52vh] flex justify-center">
+          {/* Image Display (Centered, Crisp) */}
+          <div className="border border-slate-300 rounded-xl bg-slate-100 p-2 sm:p-3 overflow-auto max-h-[50vh] flex justify-center">
             <img
               src={imageUrl}
               alt="Báo cáo tăng ca"
               className="max-w-none shadow-md border border-slate-300 rounded bg-white"
             />
+          </div>
+
+          {/* Prominent Instruction Banner */}
+          <div className="p-3.5 bg-emerald-50 border-2 border-emerald-300 rounded-xl text-emerald-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-start sm:items-center gap-2.5">
+              <span className="text-base sm:text-lg shrink-0">📋</span>
+              <p className="text-xs sm:text-sm font-semibold leading-relaxed">
+                Chuột phải vào ảnh phía trên &rarr; Chọn <strong className="text-emerald-800 underline decoration-emerald-500">&quot;Sao chép hình ảnh&quot; (Copy image)</strong>, sau đó sang Zalo bấm <strong className="text-emerald-800 font-mono">Ctrl+V</strong> để dán.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleDownload}
+              className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-2xs transition-colors shrink-0 inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Tải ảnh PNG</span>
+            </button>
           </div>
         </div>
 

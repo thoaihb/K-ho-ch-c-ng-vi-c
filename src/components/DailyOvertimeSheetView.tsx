@@ -474,7 +474,14 @@ export function DailyOvertimeSheetView({
 
   // Export to Image
   const handleExportImage = async () => {
-    if (!exportCardRef.current) return;
+    if (!exportCardRef.current) {
+      setToastMessage({
+        text: 'Không tìm thấy phần tử bảng biểu mẫu để tạo ảnh.',
+        isError: true,
+      });
+      setTimeout(() => setToastMessage(null), 5000);
+      return;
+    }
     try {
       setIsExportingImage(true);
       await downloadOvertimeImage(
@@ -482,15 +489,18 @@ export function DailyOvertimeSheetView({
         `Bao_cao_tang_ca_${meta.solarDate.replace(/-/g, '_')}.png`
       );
       setToastMessage({
-        text: `Đã tải ảnh biểu mẫu ngày ${meta.solarDateVi} về máy!`,
+        text: 'Đã tải ảnh thành công',
         isError: false,
       });
       setTimeout(() => setToastMessage(null), 4000);
-    } catch {
+    } catch (err: unknown) {
+      console.error('Lỗi khi tải ảnh PNG:', err);
+      const errMsg = err instanceof Error ? err.message : String(err);
       setToastMessage({
-        text: 'Không thể tạo ảnh biểu mẫu. Vui lòng thử lại.',
+        text: `Không thể tạo ảnh biểu mẫu: ${errMsg}`,
         isError: true,
       });
+      setTimeout(() => setToastMessage(null), 6000);
     } finally {
       setIsExportingImage(false);
     }
@@ -498,37 +508,61 @@ export function DailyOvertimeSheetView({
 
   // Copy Image to Clipboard
   const handleCopyImage = async () => {
-    if (!exportCardRef.current) return;
-    try {
-      setIsCopyingImage(true);
-      const res = await copyOvertimeImageToClipboard(exportCardRef.current);
-      if (res.success) {
-        setToastMessage({
-          text: 'Đã copy ảnh vào Clipboard! Hãy dán (Ctrl+V) vào Zalo hoặc nhóm chat.',
-          isError: false,
-        });
-      } else {
-        if (res.dataUrl) {
-          setClipboardFallbackImageUrl(res.dataUrl);
-          setToastMessage({
-            text: 'Khung xem trước hạn chế tự động ghi Clipboard — đã mở bảng xem ảnh để bạn chuột phải Copy hoặc tải về!',
-            isError: false,
-          });
-        } else {
-          setToastMessage({
-            text: 'Trình duyệt không hỗ trợ copy ảnh trực tiếp. Vui lòng bấm "Tải ảnh về máy".',
-            isError: true,
-          });
-        }
-      }
-      setTimeout(() => setToastMessage(null), 4000);
-    } catch {
+    if (!exportCardRef.current) {
       setToastMessage({
-        text: 'Lỗi khi sao chép ảnh vào clipboard.',
+        text: 'Không tìm thấy phần tử bảng biểu mẫu để tạo ảnh.',
         isError: true,
       });
+      setTimeout(() => setToastMessage(null), 5000);
+      return;
+    }
+    try {
+      setIsCopyingImage(true);
+      const filename = `Bao_cao_tang_ca_${meta.solarDate.replace(/-/g, '_')}.png`;
+      const res = await copyOvertimeImageToClipboard(exportCardRef.current, filename);
+
+      if (res.success) {
+        setToastMessage({
+          text: 'Đã copy ảnh vào bộ nhớ tạm!',
+          isError: false,
+        });
+        setTimeout(() => setToastMessage(null), 4000);
+      } else {
+        // Trình duyệt / iframe chặn clipboard write -> tự động tải ảnh về máy
+        if (res.dataUrl) {
+          const a = document.createElement('a');
+          a.href = res.dataUrl;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(() => {
+            if (document.body.contains(a)) document.body.removeChild(a);
+          }, 100);
+
+          setToastMessage({
+            text: 'Khung Preview đang chặn copy tự động — hệ thống đã tự động tải ảnh về máy để bạn gửi Zalo.',
+            isError: false,
+          });
+          setTimeout(() => setToastMessage(null), 6000);
+        } else {
+          console.error('Lỗi khi sao chép ảnh tăng ca:', res.error);
+          setToastMessage({
+            text: `Không thể tạo ảnh biểu mẫu: ${res.error || 'Lỗi không xác định'}`,
+            isError: true,
+          });
+          setTimeout(() => setToastMessage(null), 6000);
+        }
+      }
+    } catch (err: unknown) {
+      console.error('Lỗi khi copy ảnh Zalo:', err);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      setToastMessage({
+        text: `Không thể copy ảnh: ${errMsg}`,
+        isError: true,
+      });
+      setTimeout(() => setToastMessage(null), 6000);
     } finally {
-      setIsCopyingImage(false);
+      setIsExportingImage(false);
     }
   };
 
@@ -725,7 +759,7 @@ export function DailyOvertimeSheetView({
             ) : (
               <Copy className="w-4 h-4 text-purple-600" />
             )}
-            <span>Copy ảnh Zalo</span>
+            <span>{isCopyingImage ? 'Đang tạo ảnh...' : 'Copy ảnh Zalo'}</span>
           </button>
         </div>
       </div>
@@ -1545,10 +1579,16 @@ export function DailyOvertimeSheetView({
                           {/* End time & Total hours */}
                           {m.isLeave ? (
                             <>
-                              <td className="border border-black px-2 py-3 font-bold text-red-600">
+                              <td
+                                className="border border-black px-2 py-3 font-bold"
+                                style={{ color: '#DC2626' }}
+                              >
                                 Nghỉ
                               </td>
-                              <td className="border border-black px-2 py-3 text-slate-500 font-normal">
+                              <td
+                                className="border border-black px-2 py-3 font-normal"
+                                style={{ color: '#6B7280' }}
+                              >
                                 —
                               </td>
                             </>
