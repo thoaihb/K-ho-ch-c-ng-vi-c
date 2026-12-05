@@ -194,9 +194,12 @@ export const MATERIAL_STATUSES: readonly MaterialStatus[] = [
 export interface MaterialItem {
   id: string;
   name: string;
+  nameCn?: string;
   specCode: string;
   quantity: number;
   unit: string;
+  supplierLink?: string;
+  imageUrl?: string;
   machineId?: string;
   projectName: string;
   status: MaterialStatus;

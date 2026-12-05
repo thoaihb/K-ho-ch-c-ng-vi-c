@@ -7,8 +7,11 @@ import {
 import {
   AUDIT_LOGS_SETUP_SQL,
   AuditLogSyncError,
+  MATERIALS_SETUP_SQL,
+  MaterialSyncError,
   assembleWorkspaceFromRows,
   buildSupabaseInsertSql,
+  extractMissingMaterialColumn,
   isAuditSchemaOrPermissionError,
   mapAttachmentFromRow,
   mapAttachmentToRow,
@@ -17,6 +20,7 @@ import {
   mapIncidentToRow,
   mapMachineFromRow,
   mapMachineToRow,
+  mapMaterialFromRow,
   mapMaterialToRow,
   mapMemberFromRow,
   mapOvertimeFromRow,
@@ -25,7 +29,9 @@ import {
   prepareNormalizedSupabaseRows,
   sanitizeSafeDataUrl,
   sanitizeSafeExternalUrl,
+  stripColumnsFromMaterialRows,
   toAuditLogErrorState,
+  toMaterialErrorState,
 } from './supabaseSync';
 import { createAuditEntry } from '../utils/auditLog';
 import { extractMachinesFromTasks } from '../utils/machines';
@@ -465,4 +471,158 @@ test('audit_logs mappers support timestamp fallback and strip undefined values f
   }
 });
 
+test('material mappers round-trip bilingual name_cn, supplier_link, and image_url cleanly and expose SQL migration helper', () => {
+  const row = mapMaterialToRow(
+    {
+      id: 'mat-cn-1',
+      name: 'Hộp số Servo chữ T 400W',
+      nameCn: 'T型双出轴伺服步进无刷电机换向器直角转向齿轮箱90度行星减速机',
+      specCode: '60伺服二级速比 1:60',
+      quantity: 2,
+      unit: 'Bộ',
+      supplierLink: 'https://item.taobao.com/item.htm?id=123',
+      imageUrl: 'https://drive.google.com/file/d/abcXYZ/view',
+      machineId: 'mac-1',
+      projectName: 'Máy cấp phôi',
+      status: 'Cần đặt',
+      notes: 'Giao gấp',
+      updatedAt: '2026-12-04',
+    },
+    new Set(['mac-1'])
+  );
 
+  assert.equal(row.name_cn, 'T型双出轴伺服步进无刷电机换向器直角转向齿轮箱90度行星减速机');
+  assert.equal(row.supplier_link, 'https://item.taobao.com/item.htm?id=123');
+  assert.equal(row.image_url, 'https://drive.google.com/file/d/abcXYZ/view');
+
+  const roundTrip = mapMaterialFromRow({
+    ...row,
+    updated_at: '2026-12-04T12:00:00Z',
+  });
+  assert.equal(roundTrip.nameCn, 'T型双出轴伺服步进无刷电机换向器直角转向齿轮箱90度行星减速机');
+  assert.equal(roundTrip.supplierLink, 'https://item.taobao.com/item.htm?id=123');
+  assert.equal(
+    roundTrip.imageUrl,
+    'https://drive.google.com/thumbnail?id=abcXYZ&sz=w1600'
+  );
+
+  const missingColErr = new MaterialSyncError('Lỗi lưu vật tư', {
+    code: 'PGRST204',
+    message: "Could not find the 'name_cn' column of 'materials' in the schema cache",
+    details: '',
+    hint: '',
+  });
+  const errState = toMaterialErrorState(missingColErr);
+  assert.equal(errState.needsSqlSetup, true);
+  assert.equal(errState.code, 'PGRST204');
+  assert.ok(MATERIALS_SETUP_SQL.includes('ALTER TABLE public.materials ADD COLUMN IF NOT EXISTS name_cn TEXT;'));
+  assert.ok(MATERIALS_SETUP_SQL.includes('ALTER TABLE public.materials ADD COLUMN IF NOT EXISTS supplier_link TEXT;'));
+  assert.ok(MATERIALS_SETUP_SQL.includes('ALTER TABLE public.materials ADD COLUMN IF NOT EXISTS image_url TEXT;'));
+});
+
+test('mapMaterialToRow rejects raw Base64 data URLs and preserves lh3 Google Drive directImageUrl', () => {
+  const base64Attempt = mapMaterialToRow({
+    id: 'mat-b64-1',
+    name: 'Vật tư test Base64',
+    specCode: 'ABC-123',
+    quantity: 1,
+    unit: 'Cái',
+    imageUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    projectName: 'Máy test',
+    status: 'Cần đặt',
+    notes: '',
+    updatedAt: '2026-12-04',
+  });
+  assert.equal(base64Attempt.image_url, null);
+
+  const driveRow = mapMaterialToRow({
+    id: 'mat-drv-1',
+    name: 'Vật tư Drive',
+    specCode: 'DRV-1',
+    quantity: 2,
+    unit: 'Cái',
+    imageUrl: 'https://lh3.googleusercontent.com/d/1AbCdEfGhIjKlMnOpQrStUvWxYz',
+    projectName: 'Máy test',
+    status: 'Cần đặt',
+    notes: '',
+    updatedAt: '2026-12-04',
+  });
+  assert.equal(driveRow.image_url, 'https://lh3.googleusercontent.com/d/1AbCdEfGhIjKlMnOpQrStUvWxYz');
+
+  const roundTripDrive = mapMaterialFromRow({
+    ...driveRow,
+    updated_at: '2026-12-04T12:00:00Z',
+  });
+  assert.equal(
+    roundTripDrive.imageUrl,
+    'https://lh3.googleusercontent.com/d/1AbCdEfGhIjKlMnOpQrStUvWxYz'
+  );
+});
+
+test('extractMissingMaterialColumn and stripColumnsFromMaterialRows handle PGRST204 and 42703 missing optional columns', () => {
+  assert.equal(
+    extractMissingMaterialColumn({
+      code: 'PGRST204',
+      message: "Could not find the 'image_url' column of 'materials' in the schema cache",
+      details: '',
+      hint: '',
+    }),
+    'image_url'
+  );
+  assert.equal(
+    extractMissingMaterialColumn({
+      code: '42703',
+      message: 'column "name_cn" of relation "materials" does not exist',
+      details: '',
+      hint: '',
+    }),
+    'name_cn'
+  );
+  assert.equal(
+    extractMissingMaterialColumn({
+      code: 'PGRST204',
+      message: "Could not find the 'supplier_link' column of 'materials' in the schema cache",
+      details: '',
+      hint: '',
+    }),
+    'supplier_link'
+  );
+  // Required core column should NOT be stripped dynamically
+  assert.equal(
+    extractMissingMaterialColumn({
+      code: 'PGRST204',
+      message: "Could not find the 'name' column of 'materials' in the schema cache",
+      details: '',
+      hint: '',
+    }),
+    null
+  );
+
+  const row = mapMaterialToRow({
+    id: 'mat-strip-1',
+    name: 'Van điện từ',
+    nameCn: '电磁阀',
+    specCode: '4V210-08',
+    quantity: 5,
+    unit: 'Cái',
+    supplierLink: 'https://item.taobao.com/item.htm?id=999',
+    imageUrl: 'https://lh3.googleusercontent.com/d/abc123',
+    projectName: 'Máy test',
+    status: 'Cần đặt',
+    notes: 'Ghi chú',
+    updatedAt: '2026-12-05',
+  });
+
+  const stripped = stripColumnsFromMaterialRows(
+    [row],
+    new Set(['image_url', 'supplier_link'])
+  );
+  assert.equal(stripped.length, 1);
+  assert.equal('image_url' in stripped[0], false);
+  assert.equal('supplier_link' in stripped[0], false);
+  assert.equal(stripped[0].name, 'Van điện từ');
+  assert.equal(stripped[0].name_cn, '电磁阀');
+  assert.equal(stripped[0].spec_code, '4V210-08');
+  assert.equal(stripped[0].quantity, 5);
+  assert.ok(MATERIALS_SETUP_SQL.includes("NOTIFY pgrst, 'reload schema';"));
+});

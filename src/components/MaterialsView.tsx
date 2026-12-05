@@ -1,33 +1,71 @@
-import { useMemo, useState } from 'react';
+import { ChangeEvent, ClipboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Circle,
+  Copy,
+  Download,
+  ExternalLink,
+  FileSpreadsheet,
+  Image as ImageIcon,
+  ImagePlus,
+  Loader2,
   Pencil,
   Plus,
   RotateCcw,
   Search,
+  Settings,
   Trash2,
+  Upload,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import {
+  MATERIAL_DRIVE_SUBFOLDER_NAME,
+  extractGoogleDriveFileId,
+  getGoogleDriveDirectImageUrl,
+  getGoogleDriveWebhookUrl,
+  isGoogleDriveImageUrl,
+  uploadMaterialImageToDrive,
+} from '../services/googleDriveWebhook';
+import {
+  AuditLogErrorState,
+  MATERIALS_SETUP_SQL,
+} from '../services/supabaseSync';
+import {
+  AttachmentItem,
   MATERIAL_STATUSES,
   MachineProject,
   MaterialFilter,
   MaterialItem,
   MaterialStatus,
 } from '../types/workplan';
+import { isImageFile } from '../utils/imageCompressor';
 import { findMachineForRecord, normalizeMachineName } from '../utils/machines';
+import {
+  ParsedMaterialExcelResult,
+  downloadSampleMaterialsExcel,
+  parseMaterialsExcelBufferWithImages,
+  sanitizeSafeHttpUrl,
+} from '../utils/materialExcel';
 import { computeMaterialStats, filterMaterials } from '../utils/operations';
-import { formatDateVi } from '../utils/workplan';
+import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
+import { MaterialsExcelImportModal } from './MaterialsExcelImportModal';
 
 interface MaterialsViewProps {
   items: MaterialItem[];
   machines: MachineProject[];
+  materialError?: AuditLogErrorState | null;
+  onDismissError?: () => void;
   onOpenAddModal: () => void;
   onEditItem: (item: MaterialItem) => void;
   onStatusChange: (id: string, status: MaterialStatus) => void;
+  onUpdateItemImage: (item: MaterialItem, nextImageUrl: string) => Promise<void>;
   onDeleteItem: (id: string) => void;
+  onImportExcelBatch: (items: MaterialItem[]) => Promise<void>;
   onOpenMachineDetail: (machine: MachineProject) => void;
+  onOpenDriveWebhookModal?: () => void;
+  onPreviewImages: (images: AttachmentItem[], initialIndex: number) => void;
 }
 
 function getMaterialStatusStyle(
@@ -46,14 +84,29 @@ function getMaterialStatusStyle(
   return 'bg-amber-50 text-amber-800 border-amber-200 font-semibold';
 }
 
+function resolveMaterialImageSrc(raw?: string): string {
+  if (!raw) return '';
+  const safe = sanitizeSafeHttpUrl(raw);
+  if (!safe) return '';
+  if (/lh3\.googleusercontent\.com\/d\//i.test(safe)) return safe;
+  const driveId = extractGoogleDriveFileId(safe);
+  return driveId ? getGoogleDriveDirectImageUrl(driveId) : safe;
+}
+
 export function MaterialsView({
   items,
   machines,
+  materialError = null,
+  onDismissError,
   onOpenAddModal,
   onEditItem,
   onStatusChange,
+  onUpdateItemImage,
   onDeleteItem,
+  onImportExcelBatch,
   onOpenMachineDetail,
+  onOpenDriveWebhookModal,
+  onPreviewImages,
 }: MaterialsViewProps) {
   const [filter, setFilter] = useState<MaterialFilter>({
     status: 'all',
@@ -61,6 +114,42 @@ export function MaterialsView({
     search: '',
   });
   const [deletingItem, setDeletingItem] = useState<MaterialItem | null>(null);
+  const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
+  const [copiedSql, setCopiedSql] = useState(false);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+  const [driveWebhookUrl, setDriveWebhookUrl] = useState(() =>
+    getGoogleDriveWebhookUrl()
+  );
+  const [uploadingImageRowId, setUploadingImageRowId] = useState<string | null>(null);
+  const [activePasteRowId, setActivePasteRowId] = useState<string | null>(null);
+  const [inlineImageNotice, setInlineImageNotice] = useState<{
+    message: string;
+    isError?: boolean;
+    needsWebhook?: boolean;
+  } | null>(null);
+
+  // Excel import states
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
+  const [isParsingExcel, setIsParsingExcel] = useState(false);
+  const [excelParseError, setExcelParseError] = useState<string | null>(null);
+  const [excelFileName, setExcelFileName] = useState('');
+  const [parsedExcel, setParsedExcel] =
+    useState<ParsedMaterialExcelResult | null>(null);
+  const [isExcelPreviewOpen, setIsExcelPreviewOpen] = useState(false);
+
+  useEffect(() => {
+    setDriveWebhookUrl(getGoogleDriveWebhookUrl());
+    const handleWebhookChange = () => {
+      setDriveWebhookUrl(getGoogleDriveWebhookUrl());
+    };
+    window.addEventListener('drive-webhook-url-changed', handleWebhookChange);
+    return () => {
+      window.removeEventListener(
+        'drive-webhook-url-changed',
+        handleWebhookChange
+      );
+    };
+  }, []);
 
   const unlinkedProjectNames = useMemo(() => {
     const machineNames = new Set(
@@ -85,13 +174,388 @@ export function MaterialsView({
     [items, filter, machines]
   );
 
+  const lightboxGallery = useMemo(() => {
+    const gallery: AttachmentItem[] = [];
+    const indexByItemId = new Map<string, number>();
+    const today = getTodayIsoDate();
+
+    for (const item of filteredItems) {
+      const src = resolveMaterialImageSrc(item.imageUrl);
+      if (!src) continue;
+      indexByItemId.set(item.id, gallery.length);
+      gallery.push({
+        id: `mat-img-${item.id}`,
+        name: item.nameCn ? `${item.name} (${item.nameCn})` : item.name,
+        size: 0,
+        mimeType: 'image/png',
+        directImageUrl: src,
+        externalUrl: src,
+        viewUrl: src,
+        addedAt: item.updatedAt || today,
+      });
+    }
+    return { gallery, indexByItemId };
+  }, [filteredItems]);
+
   const hasActiveFilter =
     filter.status !== 'all' ||
     filter.machineId !== 'all' ||
     filter.search.trim().length > 0;
 
+  const handleCopyUrl = async (id: string, url: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        throw new Error('Clipboard unavailable');
+      }
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = url;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
+    setCopiedLinkId(id);
+    window.setTimeout(() => {
+      setCopiedLinkId((cur) => (cur === id ? null : cur));
+    }, 1800);
+  };
+
+  const handleCopyMaterialsSql = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(MATERIALS_SETUP_SQL);
+      } else {
+        throw new Error('Clipboard unavailable');
+      }
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = MATERIALS_SETUP_SQL;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
+    setCopiedSql(true);
+    window.setTimeout(() => setCopiedSql(false), 2500);
+  };
+
+  const handleExcelFileSelected = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setExcelParseError(null);
+    setIsParsingExcel(true);
+    try {
+      const buffer = await file.arrayBuffer();
+      const result = await parseMaterialsExcelBufferWithImages(buffer);
+      setExcelFileName(file.name);
+      setParsedExcel(result);
+      setIsExcelPreviewOpen(true);
+    } catch (err) {
+      setExcelParseError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể đọc file Excel. Vui lòng kiểm tra lại định dạng .xlsx / .xls.'
+      );
+    } finally {
+      setIsParsingExcel(false);
+    }
+  };
+
+  const uploadInlineImageForItem = async (item: MaterialItem, file: File) => {
+    if (!isImageFile(file.name, file.type)) {
+      setInlineImageNotice({
+        isError: true,
+        message: 'Tệp vừa dán/chọn không phải hình ảnh hợp lệ (PNG, JPG, WEBP...).',
+      });
+      return;
+    }
+
+    if (!getGoogleDriveWebhookUrl()) {
+      setInlineImageNotice({
+        isError: true,
+        needsWebhook: true,
+        message: `Chưa cấu hình Google Apps Script Webhook URL. Vui lòng cài đặt Drive Webhook để tải ảnh lên thư mục ${MATERIAL_DRIVE_SUBFOLDER_NAME} (hệ thống tuyệt đối không lưu Base64 vào Supabase).`,
+      });
+      return;
+    }
+
+    setUploadingImageRowId(item.id);
+    setInlineImageNotice(null);
+
+    try {
+      const uploaded = await uploadMaterialImageToDrive(file, {
+        fileName: file.name,
+      });
+      await onUpdateItemImage(item, uploaded.directImageUrl);
+      setBrokenImages((prev) => {
+        if (!prev[item.id]) return prev;
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+      setActivePasteRowId(null);
+      setInlineImageNotice({
+        isError: false,
+        message: `✓ Đã tải ảnh lên Google Drive (${MATERIAL_DRIVE_SUBFOLDER_NAME}) và cập nhật cho "${item.name}".`,
+      });
+    } catch (err) {
+      setInlineImageNotice({
+        isError: true,
+        message: `Lỗi tải ảnh lên Google Drive: ${
+          err instanceof Error ? err.message : String(err)
+        } — Không lưu dữ liệu Base64 vào Supabase.`,
+      });
+    } finally {
+      setUploadingImageRowId(null);
+    }
+  };
+
+  const handleRowFileSelected = async (
+    item: MaterialItem,
+    e: ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await uploadInlineImageForItem(item, file);
+  };
+
+  const handleRowPasteImage = (
+    item: MaterialItem,
+    e: ClipboardEvent<HTMLElement>
+  ) => {
+    const clipItems = Array.from(e.clipboardData?.items ?? []);
+    const imageItem = clipItems.find((ci) => ci.type.startsWith('image/'));
+    if (!imageItem) return;
+    const blob = imageItem.getAsFile();
+    if (!blob) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    const ext = blob.type.split('/')[1] || 'png';
+    const namedFile = new File(
+      [blob],
+      `vat-tu-${item.id}-${Date.now()}.${ext}`,
+      { type: blob.type || 'image/png' }
+    );
+    void uploadInlineImageForItem(item, namedFile);
+  };
+
+  const handleOpenImageLightbox = (item: MaterialItem) => {
+    const idx = lightboxGallery.indexByItemId.get(item.id);
+    if (idx === undefined) return;
+    onPreviewImages(lightboxGallery.gallery, idx);
+  };
+
   return (
     <div className="space-y-5">
+      {/* Top Action Header */}
+      <section className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
+            <FileSpreadsheet className="w-5 h-5 text-blue-700" aria-hidden="true" />
+          </div>
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">
+              Danh mục Vật tư & Linh kiện (Song ngữ Việt - Trung)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Nhập Excel (.xlsx) bóc tách ảnh tự động, hoặc bấm vào ô Hình ảnh rồi <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-300 rounded text-[10px] font-mono">Ctrl+V</kbd> để đẩy lên Google Drive ({MATERIAL_DRIVE_SUBFOLDER_NAME})
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={excelInputRef}
+            type="file"
+            accept=".xlsx,.xls"
+            onChange={(e) => void handleExcelFileSelected(e)}
+            className="hidden"
+          />
+
+          {onOpenDriveWebhookModal && (
+            <button
+              type="button"
+              onClick={onOpenDriveWebhookModal}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border rounded-lg cursor-pointer ${
+                driveWebhookUrl
+                  ? 'text-emerald-800 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
+                  : 'text-amber-900 bg-amber-50 border-amber-300 hover:bg-amber-100'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                {driveWebhookUrl
+                  ? `Drive: ${MATERIAL_DRIVE_SUBFOLDER_NAME}`
+                  : 'Cài đặt Drive Webhook'}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void downloadSampleMaterialsExcel()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+            <span>Tải file mẫu Excel</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isParsingExcel}
+            onClick={() => excelInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 rounded-lg cursor-pointer disabled:opacity-60"
+          >
+            {isParsingExcel ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" aria-hidden="true" />
+            ) : (
+              <Upload className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+            )}
+            <span>
+              {isParsingExcel ? 'Đang đọc Excel & ảnh...' : 'Nhập từ Excel (.xlsx)'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenAddModal}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>+ Thêm vật tư</span>
+          </button>
+        </div>
+      </section>
+
+      {inlineImageNotice && (
+        <div
+          role="alert"
+          className={`rounded-xl px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-3 border ${
+            inlineImageNotice.isError
+              ? 'bg-amber-50 border-amber-300 text-amber-950'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {inlineImageNotice.isError ? (
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            ) : (
+              <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+            )}
+            <span>{inlineImageNotice.message}</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {inlineImageNotice.needsWebhook && onOpenDriveWebhookModal && (
+              <button
+                type="button"
+                onClick={onOpenDriveWebhookModal}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg cursor-pointer"
+              >
+                Cấu hình Drive Webhook
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setInlineImageNotice(null)}
+              aria-label="Đóng thông báo tải ảnh"
+              className="p-1 opacity-70 hover:opacity-100 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {excelParseError && (
+        <div
+          role="alert"
+          className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-xs text-red-900 flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+            <span>{excelParseError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExcelParseError(null)}
+            className="p-1 text-red-500 hover:text-red-800 cursor-pointer"
+            aria-label="Đóng lỗi đọc Excel"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {materialError && (
+        <div
+          role="alert"
+          className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-3.5 text-xs text-amber-950 space-y-2.5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1.5 min-w-0">
+                <div className="font-semibold">{materialError.summary}</div>
+                <div className="font-mono text-[11px] bg-white/80 border border-amber-200 rounded-lg px-3 py-1.5 text-slate-800 break-words">
+                  error.code: {materialError.code || '(không có)'} | error.message:{' '}
+                  {materialError.message || '(không có)'}
+                  {materialError.details ? ` | error.details: ${materialError.details}` : ''}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {materialError.needsSqlSetup && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyMaterialsSql()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg cursor-pointer"
+                >
+                  {copiedSql ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Đã sao chép lệnh SQL</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Sao chép lệnh SQL chuẩn</span>
+                    </>
+                  )}
+                </button>
+              )}
+              {onDismissError && (
+                <button
+                  type="button"
+                  onClick={onDismissError}
+                  aria-label="Đóng thông báo lỗi"
+                  className="p-1 text-amber-700 hover:text-amber-950 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {materialError.needsSqlSetup && (
+            <pre className="p-3 rounded-lg bg-slate-900 text-slate-100 text-[11px] font-mono overflow-x-auto leading-relaxed max-h-48">
+              {MATERIALS_SETUP_SQL}
+            </pre>
+          )}
+        </div>
+      )}
+
       {/* Summary Strip */}
       <section
         aria-label="Thống kê vật tư và linh kiện"
@@ -204,8 +668,8 @@ export function MaterialsView({
             />
             <input
               type="search"
-              aria-label="Tìm kiếm vật tư, mã hiệu"
-              placeholder="Tìm tên vật tư, mã hiệu..."
+              aria-label="Tìm kiếm vật tư, tên tiếng Trung, quy cách"
+              placeholder="Tìm tên Việt/Trung, quy cách..."
               value={filter.search}
               onChange={(e) =>
                 setFilter((prev) => ({ ...prev, search: e.target.value }))
@@ -244,9 +708,9 @@ export function MaterialsView({
           <p className="mt-1.5 text-sm text-slate-500 max-w-md mx-auto">
             {items.length > 0
               ? 'Thử thay đổi trạng thái, dự án áp dụng hoặc từ khóa tìm kiếm.'
-              : 'Thêm thiết bị, cảm biến hoặc linh kiện cần đặt mua cho dự án tự động hóa.'}
+              : 'Nhập nhanh từ file Excel Đề nghị mua hàng (.xlsx) hoặc thêm thủ công thiết bị, cảm biến cho dự án.'}
           </p>
-          <div className="mt-5">
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             {items.length > 0 ? (
               <button
                 type="button"
@@ -258,14 +722,24 @@ export function MaterialsView({
                 Xóa bộ lọc
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={onOpenAddModal}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#2563EB] rounded-lg hover:bg-blue-700 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                <span>Thêm vật tư đầu tiên</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => excelInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-lg hover:bg-emerald-100 cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" aria-hidden="true" />
+                  <span>Nhập từ Excel (.xlsx)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenAddModal}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#2563EB] rounded-lg hover:bg-blue-700 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>Thêm vật tư đầu tiên</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -279,26 +753,29 @@ export function MaterialsView({
                   <th scope="col" className="py-3 px-3 text-center w-12">
                     STT
                   </th>
-                  <th scope="col" className="py-3 px-3 min-w-[200px]">
-                    Tên vật tư
+                  <th scope="col" className="py-3 px-3 min-w-[230px]">
+                    Tên hàng (Việt - Trung)
                   </th>
-                  <th scope="col" className="py-3 px-3 min-w-[160px]">
-                    Mã hiệu / Thông số
+                  <th scope="col" className="py-3 px-3 min-w-[180px]">
+                    Quy cách (Specs)
                   </th>
-                  <th scope="col" className="py-3 px-3 text-right w-24 whitespace-nowrap">
-                    Số lượng
+                  <th
+                    scope="col"
+                    className="py-3 px-3 text-right w-28 whitespace-nowrap"
+                  >
+                    SL &amp; Đơn vị
                   </th>
-                  <th scope="col" className="py-3 px-3 min-w-[160px]">
-                    Dự án / Máy áp dụng
+                  <th scope="col" className="py-3 px-3 text-center w-32">
+                    Nhà CC / Link
+                  </th>
+                  <th scope="col" className="py-3 px-3 text-center w-24">
+                    Hình ảnh
                   </th>
                   <th scope="col" className="py-3 px-3 w-36">
                     Trạng thái
                   </th>
-                  <th scope="col" className="py-3 px-3 min-w-[150px]">
-                    Ghi chú
-                  </th>
-                  <th scope="col" className="py-3 px-3 text-right w-20">
-                    Thao tác
+                  <th scope="col" className="py-3 px-3 min-w-[210px]">
+                    Ghi chú &amp; Thao tác
                   </th>
                 </tr>
               </thead>
@@ -309,97 +786,250 @@ export function MaterialsView({
                     item.machineId,
                     item.projectName
                   );
+                  const safeSupplierLink = sanitizeSafeHttpUrl(item.supplierLink);
+                  const imgSrc = resolveMaterialImageSrc(item.imageUrl);
+                  const isDriveImg = isGoogleDriveImageUrl(item.imageUrl);
+                  const itemDriveId = extractGoogleDriveFileId(item.imageUrl);
+                  const isImgBroken = Boolean(brokenImages[item.id]);
+                  const isUploadingThisRow = uploadingImageRowId === item.id;
+                  const isPasteActive = activePasteRowId === item.id;
+
                   return (
-                  <tr
-                    key={item.id}
-                    className="align-top hover:bg-slate-50/70 transition-colors"
-                  >
-                    <td className="py-3.5 px-3 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
-                      {idx + 1}
-                    </td>
-                    <td className="py-3.5 px-3">
-                      <div className="font-semibold text-slate-900 leading-snug">
-                        {item.name}
-                      </div>
-                      {item.updatedAt && (
-                        <div className="mt-0.5 text-[11px] font-mono text-slate-400">
-                          Cập nhật: {formatDateVi(item.updatedAt)}
+                    <tr
+                      key={item.id}
+                      onPaste={(e) => handleRowPasteImage(item, e)}
+                      className="align-top hover:bg-slate-50/70 transition-colors"
+                    >
+                      <td className="py-3.5 px-3 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
+                        {idx + 1}
+                      </td>
+
+                      <td className="py-3.5 px-3">
+                        <div className="font-bold text-slate-900 leading-snug">
+                          {item.name}
                         </div>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-3 font-mono text-xs text-slate-700 leading-relaxed">
-                      {item.specCode}
-                    </td>
-                    <td className="py-3.5 px-3 text-right font-mono tabular-nums text-xs font-semibold text-slate-900 whitespace-nowrap">
-                      {item.quantity} {item.unit}
-                    </td>
-                    <td className="py-3.5 px-3 text-xs font-medium leading-snug">
-                      {linkedMachine ? (
-                        <button
-                          type="button"
-                          onClick={() => onOpenMachineDetail(linkedMachine)}
-                          className="text-left text-[#2563EB] hover:text-blue-800 hover:underline cursor-pointer font-semibold"
-                        >
-                          {linkedMachine.name}
-                        </button>
-                      ) : (
-                        <span className="text-slate-800">{item.projectName}</span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <div
-                        role="radiogroup"
-                        aria-label={`Trạng thái của ${item.name}`}
-                        className="flex flex-col gap-1"
-                      >
-                        {MATERIAL_STATUSES.map((st) => {
-                          const selected = item.status === st;
-                          return (
-                            <button
-                              key={st}
-                              type="button"
-                              role="radio"
-                              aria-checked={selected}
-                              onClick={() => onStatusChange(item.id, st)}
-                              className={`w-full flex items-center gap-1.5 px-2 py-1 text-[11px] rounded border text-left transition-colors cursor-pointer whitespace-nowrap ${getMaterialStatusStyle(
-                                st,
-                                selected
-                              )}`}
+                        {item.nameCn && (
+                          <div className="mt-1 text-xs text-slate-500 leading-relaxed whitespace-pre-line">
+                            {item.nameCn}
+                          </div>
+                        )}
+                        {item.updatedAt && (
+                          <div className="mt-1 text-[11px] font-mono text-slate-400">
+                            Cập nhật: {formatDateVi(item.updatedAt)}
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="py-3.5 px-3 font-mono text-xs text-slate-700 leading-relaxed whitespace-pre-line">
+                        {item.specCode || '—'}
+                      </td>
+
+                      <td className="py-3.5 px-3 text-right font-mono tabular-nums text-xs font-semibold text-slate-900 whitespace-nowrap">
+                        {item.quantity} {item.unit}
+                      </td>
+
+                      <td className="py-3.5 px-3 text-center">
+                        {safeSupplierLink ? (
+                          <div className="inline-flex items-center justify-center gap-1">
+                            <a
+                              href={safeSupplierLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={safeSupplierLink}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-purple-700 bg-purple-50 border border-purple-200 hover:bg-purple-100 rounded-md transition-colors"
                             >
-                              {selected ? (
-                                <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                              <span>Link</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopyUrl(item.id, safeSupplierLink)
+                              }
+                              title="Sao chép đường dẫn mua hàng"
+                              aria-label={`Sao chép link mua hàng của ${item.name}`}
+                              className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-md transition-colors cursor-pointer"
+                            >
+                              {copiedLinkId === item.id ? (
+                                <Check
+                                  className="w-3.5 h-3.5 text-emerald-600"
+                                  aria-hidden="true"
+                                />
                               ) : (
-                                <Circle className="w-3 h-3 shrink-0 text-slate-300" aria-hidden="true" />
+                                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                               )}
-                              <span>{st}</span>
                             </button>
-                          );
-                        })}
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-3 text-xs text-slate-600 leading-relaxed">
-                      {item.notes || '—'}
-                    </td>
-                    <td className="py-3 px-3 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center justify-end gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => onEditItem(item)}
-                          aria-label={`Sửa vật tư "${item.name}"`}
-                          className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      <td className="py-2.5 px-3 text-center">
+                        {isUploadingThisRow ? (
+                          <div className="inline-flex flex-col items-center justify-center w-16 h-14 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 gap-1">
+                            <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                            <span className="text-[9px] font-semibold">Lên Drive...</span>
+                          </div>
+                        ) : imgSrc && !isImgBroken ? (
+                          <div className="inline-flex flex-col items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenImageLightbox(item)}
+                              title="Bấm để xem ảnh phóng to (hoặc nhấn Ctrl+V trên dòng để thay ảnh)"
+                              aria-label={`Xem ảnh phóng to của ${item.name}`}
+                              className="group relative inline-flex w-14 h-14 rounded-lg border border-slate-200 overflow-hidden bg-slate-50 cursor-pointer"
+                            >
+                              <img
+                                src={imgSrc}
+                                alt={item.name}
+                                referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  const el = e.currentTarget;
+                                  if (itemDriveId && !el.dataset.fallbackTried) {
+                                    el.dataset.fallbackTried = '1';
+                                    el.src = getGoogleDriveDirectImageUrl(itemDriveId);
+                                    return;
+                                  }
+                                  setBrokenImages((prev) => ({
+                                    ...prev,
+                                    [item.id]: true,
+                                  }));
+                                }}
+                                className="w-full h-full object-cover"
+                              />
+                              <span className="absolute inset-0 bg-slate-900/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                <ZoomIn
+                                  className="w-4 h-4 text-white"
+                                  aria-hidden="true"
+                                />
+                              </span>
+                            </button>
+                            {isDriveImg && (
+                              <span className="px-1.5 py-0.5 text-[9px] font-bold bg-emerald-600 text-white rounded-sm">
+                                Drive
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="inline-flex flex-col items-center gap-1">
+                            <div
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
+                                e.currentTarget.focus();
+                                setActivePasteRowId(item.id);
+                              }}
+                              onBlur={() =>
+                                setActivePasteRowId((cur) =>
+                                  cur === item.id ? null : cur
+                                )
+                              }
+                              title="Bấm vào ô này rồi nhấn Ctrl+V để dán ảnh trực tiếp lên Google Drive"
+                              className={`w-16 h-11 rounded-lg border border-dashed flex flex-col items-center justify-center text-[10px] cursor-pointer transition-colors outline-none ${
+                                isPasteActive
+                                  ? 'border-blue-600 bg-blue-50 text-blue-700 ring-2 ring-blue-600/20 font-semibold'
+                                  : 'border-slate-300 bg-slate-50 text-slate-400 hover:border-blue-400 hover:text-blue-600'
+                              }`}
+                            >
+                              <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span className="text-[9px] mt-0.5">
+                                {isPasteActive ? 'Nhấn Ctrl+V' : 'Ctrl+V'}
+                              </span>
+                            </div>
+                            <label className="text-[10px] font-medium text-blue-600 hover:text-blue-800 hover:underline cursor-pointer">
+                              Chọn ảnh
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => void handleRowFileSelected(item, e)}
+                              />
+                            </label>
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="py-2.5 px-3">
+                        <div
+                          role="radiogroup"
+                          aria-label={`Trạng thái của ${item.name}`}
+                          className="flex flex-col gap-1"
                         >
-                          <Pencil className="w-4 h-4" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingItem(item)}
-                          aria-label={`Xóa vật tư "${item.name}"`}
-                          className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </td>
+                          {MATERIAL_STATUSES.map((st) => {
+                            const selected = item.status === st;
+                            return (
+                              <button
+                                key={st}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                onClick={() => onStatusChange(item.id, st)}
+                                className={`w-full flex items-center gap-1.5 px-2 py-1 text-[11px] rounded border text-left transition-colors cursor-pointer whitespace-nowrap ${getMaterialStatusStyle(
+                                  st,
+                                  selected
+                                )}`}
+                              >
+                                {selected ? (
+                                  <Check
+                                    className="w-3 h-3 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Circle
+                                    className="w-3 h-3 shrink-0 text-slate-300"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span>{st}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="space-y-1 text-xs min-w-0">
+                            {linkedMachine ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenMachineDetail(linkedMachine)}
+                                className="text-left text-[#2563EB] hover:text-blue-800 hover:underline cursor-pointer font-semibold block"
+                              >
+                                {linkedMachine.name}
+                              </button>
+                            ) : item.projectName ? (
+                              <div className="font-medium text-slate-800">
+                                {item.projectName}
+                              </div>
+                            ) : null}
+
+                            <p className="text-slate-600 leading-relaxed whitespace-pre-line">
+                              {item.notes || (linkedMachine || item.projectName ? '' : '—')}
+                            </p>
+                          </div>
+
+                          <div className="inline-flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onEditItem(item)}
+                              aria-label={`Sửa vật tư "${item.name}"`}
+                              className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeletingItem(item)}
+                              aria-label={`Xóa vật tư "${item.name}"`}
+                              className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
@@ -409,105 +1039,237 @@ export function MaterialsView({
 
           {/* Mobile Card List */}
           <div className="md:hidden divide-y divide-slate-200">
-            {filteredItems.map((item, idx) => (
-              <article key={item.id} className="p-4 space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-xs font-mono text-slate-500">
-                      STT #{idx + 1} · {item.quantity} {item.unit}
-                    </div>
-                    <h3 className="mt-0.5 text-sm font-semibold text-slate-900">
-                      {item.name}
-                    </h3>
-                    <p className="text-xs font-mono text-slate-600 mt-0.5">
-                      {item.specCode}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onEditItem(item)}
-                      aria-label={`Sửa vật tư "${item.name}"`}
-                      className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md"
-                    >
-                      <Pencil className="w-4 h-4" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeletingItem(item)}
-                      aria-label={`Xóa vật tư "${item.name}"`}
-                      className="p-2 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md"
-                    >
-                      <Trash2 className="w-4 h-4" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
+            {filteredItems.map((item, idx) => {
+              const safeSupplierLink = sanitizeSafeHttpUrl(item.supplierLink);
+              const imgSrc = resolveMaterialImageSrc(item.imageUrl);
+              const isDriveImg = isGoogleDriveImageUrl(item.imageUrl);
+              const itemDriveId = extractGoogleDriveFileId(item.imageUrl);
+              const isImgBroken = Boolean(brokenImages[item.id]);
 
-                <div className="text-xs">
-                  <span className="text-slate-500">Dự án / Máy: </span>
-                  {(() => {
-                    const linkedMachine = findMachineForRecord(
-                      machines,
-                      item.machineId,
-                      item.projectName
-                    );
-                    return linkedMachine ? (
-                      <button
-                        type="button"
-                        onClick={() => onOpenMachineDetail(linkedMachine)}
-                        className="font-semibold text-[#2563EB] underline text-left"
-                      >
-                        {linkedMachine.name}
-                      </button>
-                    ) : (
-                      <span className="font-medium text-slate-900">
-                        {item.projectName}
-                      </span>
-                    );
-                  })()}
-                </div>
-
-                <div
-                  role="radiogroup"
-                  aria-label={`Trạng thái của ${item.name}`}
-                  className="flex flex-wrap gap-1.5"
+              return (
+                <article
+                  key={item.id}
+                  onPaste={(e) => handleRowPasteImage(item, e)}
+                  className="p-4 space-y-2.5"
                 >
-                  {MATERIAL_STATUSES.map((st) => {
-                    const selected = item.status === st;
-                    return (
-                      <button
-                        key={st}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        onClick={() => onStatusChange(item.id, st)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border transition-colors ${getMaterialStatusStyle(
-                          st,
-                          selected
-                        )}`}
-                      >
-                        {selected ? (
-                          <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <Circle className="w-3.5 h-3.5 shrink-0 text-slate-300" aria-hidden="true" />
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-3 min-w-0">
+                      {imgSrc && !isImgBroken ? (
+                        <div className="flex flex-col items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenImageLightbox(item)}
+                            className="w-14 h-14 rounded-lg border border-slate-200 overflow-hidden bg-slate-50 cursor-pointer"
+                          >
+                            <img
+                              src={imgSrc}
+                              alt={item.name}
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                const el = e.currentTarget;
+                                if (itemDriveId && !el.dataset.fallbackTried) {
+                                  el.dataset.fallbackTried = '1';
+                                  el.src = getGoogleDriveDirectImageUrl(itemDriveId);
+                                  return;
+                                }
+                                setBrokenImages((prev) => ({
+                                  ...prev,
+                                  [item.id]: true,
+                                }));
+                              }}
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
+                          {isDriveImg && (
+                            <span className="px-1.5 py-0.5 text-[9px] font-bold bg-emerald-600 text-white rounded-sm">
+                              Drive
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <label className="w-14 h-14 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center text-[10px] text-slate-400 shrink-0 cursor-pointer">
+                          {uploadingImageRowId === item.id ? (
+                            <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                          ) : (
+                            <>
+                              <ImagePlus className="w-4 h-4" />
+                              <span className="text-[9px] mt-0.5">Ảnh</span>
+                            </>
+                          )}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => void handleRowFileSelected(item, e)}
+                          />
+                        </label>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-mono text-slate-500">
+                          STT #{idx + 1} · {item.quantity} {item.unit}
+                        </div>
+                        <h3 className="mt-0.5 text-sm font-bold text-slate-900">
+                          {item.name}
+                        </h3>
+                        {item.nameCn && (
+                          <p className="text-xs text-slate-500 mt-0.5 whitespace-pre-line">
+                            {item.nameCn}
+                          </p>
                         )}
-                        <span>{st}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                        {item.specCode && (
+                          <p className="text-xs font-mono text-slate-600 mt-1 whitespace-pre-line">
+                            {item.specCode}
+                          </p>
+                        )}
+                      </div>
+                    </div>
 
-                {item.notes && (
-                  <p className="text-xs text-slate-600 pt-1.5 border-t border-slate-100">
-                    <span className="font-medium text-slate-700">Ghi chú: </span>
-                    {item.notes}
-                  </p>
-                )}
-              </article>
-            ))}
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onEditItem(item)}
+                        aria-label={`Sửa vật tư "${item.name}"`}
+                        className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md"
+                      >
+                        <Pencil className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingItem(item)}
+                        aria-label={`Xóa vật tư "${item.name}"`}
+                        className="p-2 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md"
+                      >
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {safeSupplierLink && (
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={safeSupplierLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-purple-700 bg-purple-50 border border-purple-200 rounded-md"
+                      >
+                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        <span>Link mua hàng</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyUrl(item.id, safeSupplierLink)
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs text-slate-600 bg-slate-100 rounded-md"
+                      >
+                        {copiedLinkId === item.id ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-600" />
+                            <span>Đã copy</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            <span>Copy URL</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+
+                  {(item.projectName || item.machineId) && (
+                    <div className="text-xs">
+                      <span className="text-slate-500">Dự án / Máy: </span>
+                      {(() => {
+                        const linkedMachine = findMachineForRecord(
+                          machines,
+                          item.machineId,
+                          item.projectName
+                        );
+                        return linkedMachine ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenMachineDetail(linkedMachine)}
+                            className="font-semibold text-[#2563EB] underline text-left"
+                          >
+                            {linkedMachine.name}
+                          </button>
+                        ) : (
+                          <span className="font-medium text-slate-900">
+                            {item.projectName}
+                          </span>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                  <div
+                    role="radiogroup"
+                    aria-label={`Trạng thái của ${item.name}`}
+                    className="flex flex-wrap gap-1.5"
+                  >
+                    {MATERIAL_STATUSES.map((st) => {
+                      const selected = item.status === st;
+                      return (
+                        <button
+                          key={st}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() => onStatusChange(item.id, st)}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border transition-colors ${getMaterialStatusStyle(
+                            st,
+                            selected
+                          )}`}
+                        >
+                          {selected ? (
+                            <Check
+                              className="w-3.5 h-3.5 shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Circle
+                              className="w-3.5 h-3.5 shrink-0 text-slate-300"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>{st}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {item.notes && (
+                    <p className="text-xs text-slate-600 pt-1.5 border-t border-slate-100 whitespace-pre-line">
+                      <span className="font-medium text-slate-700">Ghi chú: </span>
+                      {item.notes}
+                    </p>
+                  )}
+                </article>
+              );
+            })}
           </div>
         </div>
       )}
+
+      {/* Excel Preview Modal */}
+      <MaterialsExcelImportModal
+        isOpen={isExcelPreviewOpen}
+        fileName={excelFileName}
+        parsedResult={parsedExcel}
+        machines={machines}
+        errorState={materialError}
+        onOpenDriveWebhookModal={onOpenDriveWebhookModal}
+        onClose={() => {
+          setIsExcelPreviewOpen(false);
+          setParsedExcel(null);
+        }}
+        onConfirmImport={async (importedItems) => {
+          await onImportExcelBatch(importedItems);
+          setIsExcelPreviewOpen(false);
+          setParsedExcel(null);
+        }}
+      />
 
       {/* Delete Confirmation Modal */}
       {deletingItem && (
@@ -539,7 +1301,8 @@ export function MaterialsView({
                 Bạn có chắc chắn muốn xóa vật tư này khỏi danh sách?
               </p>
               <p className="text-sm font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-                {deletingItem.name} ({deletingItem.specCode})
+                {deletingItem.name}
+                {deletingItem.specCode ? ` (${deletingItem.specCode})` : ''}
               </p>
             </div>
             <div className="px-6 py-3.5 border-t border-slate-200 flex items-center justify-end gap-3">

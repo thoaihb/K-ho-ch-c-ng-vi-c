@@ -107,9 +107,12 @@ export interface OvertimeRow {
 export interface MaterialRow {
   id: string;
   name: string;
+  name_cn?: string | null;
   spec_code: string;
   quantity: number | string;
   unit: string;
+  supplier_link?: string | null;
+  image_url?: string | null;
   machine_id: string | null;
   project_name: string;
   status: string;
@@ -351,14 +354,36 @@ export function mapMaterialFromRow(row: MaterialRow): MaterialItem {
   const status = MATERIAL_STATUSES.includes(row.status as MaterialStatus)
     ? (row.status as MaterialStatus)
     : 'Cần đặt';
+  const nameCn =
+    typeof row.name_cn === 'string' && row.name_cn.trim()
+      ? row.name_cn.trim()
+      : undefined;
+  const supplierLink = sanitizeSafeExternalUrl(row.supplier_link);
+  const rawImageUrl = sanitizeSafeExternalUrl(row.image_url);
+  const driveId = rawImageUrl ? extractGoogleDriveFileId(rawImageUrl) : null;
+  const imageUrl =
+    rawImageUrl && /lh3\.googleusercontent\.com\/d\//i.test(rawImageUrl)
+      ? rawImageUrl
+      : driveId
+      ? getGoogleDriveDirectImageUrl(driveId)
+      : rawImageUrl;
+  const rawQty = Number(row.quantity);
+  const quantity =
+    Number.isFinite(rawQty) && rawQty > 0
+      ? Math.max(0.01, Math.round(rawQty * 100) / 100)
+      : 1;
+
   return {
     id: row.id,
     name: row.name,
+    ...(nameCn ? { nameCn } : {}),
     specCode: row.spec_code ?? '',
-    quantity: Math.max(1, Math.round(Number(row.quantity) * 100) / 100),
+    quantity,
     unit: row.unit || 'Cái',
+    ...(supplierLink ? { supplierLink } : {}),
+    ...(imageUrl ? { imageUrl } : {}),
     ...(row.machine_id ? { machineId: row.machine_id } : {}),
-    projectName: row.project_name,
+    projectName: row.project_name ?? '',
     status,
     notes: row.notes ?? '',
     updatedAt: toIsoDateOnly(row.updated_at, today),
@@ -374,17 +399,27 @@ export function mapMaterialToRow(
     (!validMachineIds || validMachineIds.has(item.machineId))
       ? item.machineId
       : null;
-  return {
+  const rawQty = Number(item.quantity);
+  const safeQty =
+    Number.isFinite(rawQty) && rawQty > 0
+      ? Math.max(0.01, Math.round(rawQty * 100) / 100)
+      : 1;
+
+  return stripUndefinedFields<Omit<MaterialRow, 'updated_at'>>({
     id: item.id,
     name: item.name.trim(),
+    name_cn: item.nameCn?.trim() || null,
     spec_code: item.specCode ?? '',
-    quantity: Math.max(1, Math.round(Number(item.quantity) * 100) / 100),
+    quantity: safeQty,
     unit: item.unit.trim() || 'Cái',
+    supplier_link: sanitizeSafeExternalUrl(item.supplierLink) ?? null,
+    // Tuyệt đối không lưu chuỗi Base64 (data:image/...) vào Supabase materials.image_url
+    image_url: sanitizeSafeExternalUrl(item.imageUrl) ?? null,
     machine_id: machineId,
-    project_name: item.projectName.trim(),
+    project_name: (item.projectName ?? '').trim(),
     status: item.status,
     notes: item.notes ?? '',
-  };
+  });
 }
 
 export function mapIncidentFromRow(
@@ -528,9 +563,7 @@ export async function fetchWorkspaceFromSupabase(): Promise<SupabaseFetchResult 
       .order('overtime_date', { ascending: false }),
     client
       .from('materials')
-      .select(
-        'id, name, spec_code, quantity, unit, machine_id, project_name, status, notes, updated_at'
-      )
+      .select('*')
       .order('created_at', { ascending: false }),
     client
       .from('incidents')
@@ -651,7 +684,7 @@ export function prepareNormalizedSupabaseRows(
       ? { ...mat, machineId: resolvedMachine.id }
       : mat;
     const row = mapMaterialToRow(enriched, validMachineIds);
-    if (!row.name || !row.project_name) continue;
+    if (!row.name) continue;
     materials.push(row);
   }
 
@@ -1009,12 +1042,11 @@ export async function pushWorkspaceToSupabase(
   }
 
   if (prepared.materials.length > 0) {
-    const { error } = await client
-      .from('materials')
-      .upsert(prepared.materials, { onConflict: 'id' });
-    if (error) {
-      throw new Error(formatSupabaseError(error, 'Lỗi đồng bộ vật tư linh kiện'));
-    }
+    await upsertMaterialRowsResilient(
+      client,
+      prepared.materials,
+      'Lỗi đồng bộ vật tư linh kiện'
+    );
   }
 
   if (prepared.incidents.length > 0) {
@@ -1241,15 +1273,210 @@ export async function syncDeleteOvertimeBatch(entryIds: string[]): Promise<void>
   }
 }
 
-export async function syncUpsertMaterial(item: MaterialItem): Promise<void> {
-  const client = getSupabaseClient();
-  if (!client) return;
-  const { error } = await client
-    .from('materials')
-    .upsert(mapMaterialToRow(item), { onConflict: 'id' });
-  if (error) {
-    throw new Error(formatSupabaseError(error, 'Lỗi lưu vật tư lên Supabase'));
+export const MATERIALS_SETUP_SQL = `-- Tạo bảng materials chuẩn (nếu chưa có)
+CREATE TABLE IF NOT EXISTS public.materials (
+  id TEXT PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  name TEXT NOT NULL,
+  name_cn TEXT,
+  spec_code TEXT NOT NULL DEFAULT '',
+  quantity NUMERIC NOT NULL DEFAULT 1,
+  unit TEXT NOT NULL DEFAULT 'Cái',
+  supplier_link TEXT,
+  image_url TEXT,
+  machine_id TEXT REFERENCES public.machines(id) ON DELETE SET NULL,
+  project_name TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'Cần đặt',
+  notes TEXT NOT NULL DEFAULT ''
+);
+
+-- Bổ sung cột còn thiếu cho vật tư song ngữ, link mua hàng và hình ảnh
+ALTER TABLE public.materials ADD COLUMN IF NOT EXISTS name_cn TEXT;
+ALTER TABLE public.materials ADD COLUMN IF NOT EXISTS supplier_link TEXT;
+ALTER TABLE public.materials ADD COLUMN IF NOT EXISTS image_url TEXT;
+
+-- Cấp quyền đầy đủ cho role anon và authenticated + cấu hình RLS policy
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT ALL ON TABLE public.materials TO anon, authenticated;
+
+ALTER TABLE public.materials ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow anon full access on materials" ON public.materials;
+CREATE POLICY "Allow anon full access on materials"
+  ON public.materials
+  FOR ALL
+  TO anon, authenticated
+  USING (true)
+  WITH CHECK (true);
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.materials;
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+END $$;
+
+NOTIFY pgrst, 'reload schema';`;
+
+export class MaterialSyncError extends Error {
+  code: string;
+  rawMessage: string;
+  details: string;
+  hint: string;
+  needsSqlSetup: boolean;
+
+  constructor(context: string, info: SupabaseRawErrorInfo) {
+    const parts: string[] = [];
+    if (info.code) parts.push(`[${info.code}]`);
+    if (info.message) parts.push(info.message);
+    if (info.details) parts.push(`Details: ${info.details}`);
+    if (info.hint) parts.push(`Hint: ${info.hint}`);
+    super(parts.length > 0 ? `${context}: ${parts.join(' | ')}` : context);
+    this.name = 'MaterialSyncError';
+    this.code = info.code;
+    this.rawMessage = info.message;
+    this.details = info.details;
+    this.hint = info.hint;
+    this.needsSqlSetup = isAuditSchemaOrPermissionError(info);
   }
+}
+
+export function toMaterialErrorState(
+  err: unknown,
+  fallbackSummary = 'Lỗi đồng bộ bảng materials trên Supabase'
+): AuditLogErrorState {
+  if (err instanceof MaterialSyncError) {
+    return {
+      summary: err.message,
+      code: err.code,
+      message: err.rawMessage,
+      details: err.details,
+      hint: err.hint,
+      needsSqlSetup: err.needsSqlSetup,
+    };
+  }
+  const info = extractSupabaseErrorInfo(err);
+  return {
+    summary: formatSupabaseError(err, fallbackSummary),
+    code: info.code,
+    message: info.message,
+    details: info.details,
+    hint: info.hint,
+    needsSqlSetup: isAuditSchemaOrPermissionError(info),
+  };
+}
+
+const OPTIONAL_MATERIAL_COLUMNS = new Set([
+  'image_url',
+  'name_cn',
+  'supplier_link',
+]);
+
+export function extractMissingMaterialColumn(
+  info: SupabaseRawErrorInfo
+): string | null {
+  const combined = `${info.message} ${info.details} ${info.hint}`;
+  const match = combined.match(
+    /Could not find the ['"]?([a-zA-Z0-9_]+)['"]? column|column ['"]?([a-zA-Z0-9_]+)['"]?(?: of relation ['"]?[a-zA-Z0-9_.]+['"]?)? does not exist/i
+  );
+  const col = (match?.[1] || match?.[2] || '').trim().toLowerCase();
+  if (col && OPTIONAL_MATERIAL_COLUMNS.has(col)) {
+    return col;
+  }
+  return null;
+}
+
+export interface MaterialUpsertResult {
+  skippedColumns: string[];
+  droppedNonEmptyColumns: string[];
+}
+
+export function stripColumnsFromMaterialRows(
+  rows: Omit<MaterialRow, 'updated_at'>[],
+  columnsToStrip: ReadonlySet<string>
+): Record<string, unknown>[] {
+  return rows.map((row) => {
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(row)) {
+      if (!columnsToStrip.has(k)) {
+        clean[k] = v;
+      }
+    }
+    return clean;
+  });
+}
+
+async function upsertMaterialRowsResilient(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  rows: Omit<MaterialRow, 'updated_at'>[],
+  errorContext: string
+): Promise<MaterialUpsertResult> {
+  const skippedSet = new Set<string>();
+  const droppedNonEmptySet = new Set<string>();
+
+  for (let attempt = 0; attempt <= OPTIONAL_MATERIAL_COLUMNS.size; attempt++) {
+    const payload =
+      skippedSet.size > 0 ? stripColumnsFromMaterialRows(rows, skippedSet) : rows;
+    const { error } = await client
+      .from('materials')
+      .upsert(payload, { onConflict: 'id' });
+
+    if (!error) {
+      return {
+        skippedColumns: Array.from(skippedSet),
+        droppedNonEmptyColumns: Array.from(droppedNonEmptySet),
+      };
+    }
+
+    const info = extractSupabaseErrorInfo(error);
+    const missingCol = extractMissingMaterialColumn(info);
+    if (missingCol && !skippedSet.has(missingCol)) {
+      const hadNonEmpty = rows.some((r) => {
+        const val = (r as Record<string, unknown>)[missingCol];
+        return val !== null && val !== undefined && String(val).trim().length > 0;
+      });
+      if (hadNonEmpty) {
+        droppedNonEmptySet.add(missingCol);
+      }
+      skippedSet.add(missingCol);
+      continue;
+    }
+
+    throw new MaterialSyncError(errorContext, info);
+  }
+
+  return {
+    skippedColumns: Array.from(skippedSet),
+    droppedNonEmptyColumns: Array.from(droppedNonEmptySet),
+  };
+}
+
+export async function syncUpsertMaterial(
+  item: MaterialItem
+): Promise<MaterialUpsertResult> {
+  const client = getSupabaseClient();
+  if (!client) return { skippedColumns: [], droppedNonEmptyColumns: [] };
+  return upsertMaterialRowsResilient(
+    client,
+    [mapMaterialToRow(item)],
+    'Lỗi lưu vật tư lên Supabase (materials)'
+  );
+}
+
+export async function syncUpsertMaterialBatch(
+  items: MaterialItem[]
+): Promise<MaterialUpsertResult> {
+  const client = getSupabaseClient();
+  if (!client || items.length === 0) {
+    return { skippedColumns: [], droppedNonEmptyColumns: [] };
+  }
+  const rows = items.map((item) => mapMaterialToRow(item));
+  return upsertMaterialRowsResilient(
+    client,
+    rows,
+    'Lỗi lưu hàng loạt vật tư từ Excel lên Supabase (materials)'
+  );
 }
 
 export async function syncDeleteMaterial(itemId: string): Promise<void> {
@@ -1257,7 +1484,10 @@ export async function syncDeleteMaterial(itemId: string): Promise<void> {
   if (!client) return;
   const { error } = await client.from('materials').delete().eq('id', itemId);
   if (error) {
-    throw new Error(formatSupabaseError(error, 'Lỗi xóa vật tư trên Supabase'));
+    throw new MaterialSyncError(
+      'Lỗi xóa vật tư trên Supabase (materials)',
+      extractSupabaseErrorInfo(error)
+    );
   }
 }
 

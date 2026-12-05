@@ -55,10 +55,12 @@ import {
   syncUpsertIncident,
   syncUpsertMachine,
   syncUpsertMaterial,
+  syncUpsertMaterialBatch,
   syncUpsertOvertime,
   syncUpsertOvertimeBatch,
   syncUpsertTask,
   toAuditLogErrorState,
+  toMaterialErrorState,
 } from './services/supabaseSync';
 import {
   AppSection,
@@ -90,6 +92,10 @@ import {
   loadIncidentsFromStorage,
   loadMaterialsFromStorage,
 } from './utils/operations';
+import {
+  reconcileMaterialImportBatch,
+  sanitizeSafeHttpUrl,
+} from './utils/materialExcel';
 import {
   SIDEBAR_COLLAPSED_KEY,
   createOvertimeId,
@@ -231,6 +237,7 @@ export default function App() {
   );
   const [isAuditLoading, setIsAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState<AuditLogErrorState | null>(null);
+  const [materialError, setMaterialError] = useState<AuditLogErrorState | null>(null);
   const currentUserRef = useRef<TeamMember | null>(currentUser);
   currentUserRef.current = currentUser;
   const membersRef = useRef<TeamMember[]>(members);
@@ -1274,6 +1281,20 @@ export default function App() {
     }
   };
 
+  const buildMissingMaterialColumnsWarning = (
+    droppedCols: string[],
+    prefix: string
+  ) => ({
+    summary: `${prefix} Tuy nhiên, bảng materials trên Supabase hiện thiếu cột: ${droppedCols.join(
+      ', '
+    )}.`,
+    code: 'PGRST204',
+    message: `Could not find the '${droppedCols[0]}' column of 'materials' in the schema cache`,
+    details: `Các cột tạm thời chưa lưu được vào DB: ${droppedCols.join(', ')}`,
+    hint: 'Nhấn "Sao chép lệnh SQL chuẩn" và chạy trong Supabase SQL Editor (đã kèm NOTIFY pgrst, \'reload schema\') để lưu đầy đủ tên tiếng Trung, link mua hàng và ảnh Google Drive.',
+    needsSqlSetup: true,
+  });
+
   const handleSaveMaterial = async (
     data: Omit<MaterialItem, 'id' | 'updatedAt'>,
     existingId?: string
@@ -1283,10 +1304,22 @@ export default function App() {
       (m) => m.id === data.machineId || m.name === data.projectName
     );
     const machineName = machine?.name || data.projectName || undefined;
+    const safeImageUrl = sanitizeSafeHttpUrl(data.imageUrl);
+    const sanitizedData: Omit<MaterialItem, 'id' | 'updatedAt'> = {
+      ...data,
+      ...(safeImageUrl ? { imageUrl: safeImageUrl } : { imageUrl: undefined }),
+    };
+
     try {
+      let droppedCols: string[] = [];
       if (existingId) {
-        const updated: MaterialItem = { ...data, id: existingId, updatedAt: today };
-        await syncUpsertMaterial(updated);
+        const updated: MaterialItem = {
+          ...sanitizedData,
+          id: existingId,
+          updatedAt: today,
+        };
+        const upsertRes = await syncUpsertMaterial(updated);
+        droppedCols = upsertRes.droppedNonEmptyColumns;
         setMaterials((prev) =>
           prev.map((item) => (item.id === existingId ? updated : item))
         );
@@ -1295,18 +1328,19 @@ export default function App() {
           'update',
           'material',
           existingId,
-          data.name,
-          `Cập nhật vật tư "${data.name}" (${data.specCode || 'N/A'}): SL ${data.quantity}, Trạng thái: ${data.status}`,
+          sanitizedData.name,
+          `Cập nhật vật tư "${sanitizedData.name}" (${sanitizedData.specCode || 'N/A'}): SL ${sanitizedData.quantity} ${sanitizedData.unit}, Trạng thái: ${sanitizedData.status}`,
           machine?.code,
           machineName
         );
       } else {
         const created: MaterialItem = {
-          ...data,
+          ...sanitizedData,
           id: createMaterialId(),
           updatedAt: today,
         };
-        await syncUpsertMaterial(created);
+        const upsertRes = await syncUpsertMaterial(created);
+        droppedCols = upsertRes.droppedNonEmptyColumns;
         setMaterials((prev) => [created, ...prev]);
         setSupabaseError(null);
         logAudit(
@@ -1314,18 +1348,110 @@ export default function App() {
           'material',
           created.id,
           created.name,
-          `Thêm vật tư mới "${created.name}" (${created.specCode || 'N/A'}): SL ${created.quantity}`,
+          `Thêm vật tư mới "${created.name}" (${created.specCode || 'N/A'}): SL ${created.quantity} ${created.unit}`,
           machine?.code,
           machineName
         );
       }
+
+      if (droppedCols.length > 0) {
+        setMaterialError(
+          buildMissingMaterialColumnsWarning(
+            droppedCols,
+            `Đã lưu thông tin cơ bản của vật tư "${sanitizedData.name}" lên Supabase.`
+          )
+        );
+        setPushToast({
+          isError: true,
+          message: `Đã lưu vật tư nhưng Supabase chưa có cột ${droppedCols.join(
+            ', '
+          )}. Vui lòng chạy SQL chuẩn trong mục Vật tư.`,
+        });
+      } else {
+        setMaterialError(null);
+      }
+
       setIsMaterialModalOpen(false);
       setEditingMaterial(null);
       setMaterialDefaultMachineId(undefined);
     } catch (err) {
+      setMaterialError(
+        toMaterialErrorState(err, 'Lỗi lưu thông tin vật tư lên Supabase (materials)')
+      );
       setSupabaseError(
         formatSupabaseError(err, 'Lỗi lưu thông tin vật tư lên Supabase')
       );
+    }
+  };
+
+  const handleImportMaterialBatch = async (importedItems: MaterialItem[]) => {
+    if (importedItems.length === 0) return;
+    try {
+      const sanitizedIncoming = importedItems.map((item) => {
+        const safeImg = sanitizeSafeHttpUrl(item.imageUrl);
+        return {
+          ...item,
+          ...(safeImg ? { imageUrl: safeImg } : { imageUrl: undefined }),
+        };
+      });
+
+      const { reconciledItems, insertedCount, updatedCount } =
+        reconcileMaterialImportBatch(
+          sanitizedIncoming,
+          materials,
+          (idx) => `${createMaterialId()}-${idx}`
+        );
+
+      const upsertRes = await syncUpsertMaterialBatch(reconciledItems);
+
+      setMaterials((prev) => {
+        const updatedMap = new Map(reconciledItems.map((item) => [item.id, item]));
+        const nextExisting = prev.map((item) => updatedMap.get(item.id) ?? item);
+        const existingIds = new Set(prev.map((item) => item.id));
+        const brandNew = reconciledItems.filter((item) => !existingIds.has(item.id));
+        return [...brandNew, ...nextExisting];
+      });
+      setSupabaseError(null);
+
+      logAudit(
+        'import',
+        'material',
+        'excel-import',
+        'Nhập vật tư từ Excel',
+        `Nhập hàng loạt ${reconciledItems.length} vật tư/linh kiện từ Excel (.xlsx) lên Supabase (Thêm mới: ${insertedCount}, Cập nhật trùng Tên + Quy cách: ${updatedCount})`
+      );
+
+      if (upsertRes.droppedNonEmptyColumns.length > 0) {
+        setMaterialError(
+          buildMissingMaterialColumnsWarning(
+            upsertRes.droppedNonEmptyColumns,
+            `Đã lưu thành công ${reconciledItems.length} dòng vật tư từ Excel lên Supabase (Thêm mới ${insertedCount}, cập nhật ${updatedCount}).`
+          )
+        );
+        setPushToast({
+          isError: true,
+          message: `Đã lưu ${reconciledItems.length} dòng vật tư, nhưng bảng materials chưa có cột ${upsertRes.droppedNonEmptyColumns.join(
+            ', '
+          )} (nhấn "Sao chép lệnh SQL chuẩn" để bổ sung).`,
+        });
+      } else {
+        setMaterialError(null);
+        setPushToast({
+          isError: false,
+          message: `Đã lưu thành công ${reconciledItems.length} dòng vật tư từ Excel lên Supabase (Thêm mới ${insertedCount}, cập nhật ${updatedCount})!`,
+        });
+      }
+    } catch (err) {
+      setMaterialError(
+        toMaterialErrorState(
+          err,
+          'Lỗi lưu hàng loạt vật tư từ Excel lên Supabase (materials)'
+        )
+      );
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi lưu hàng loạt vật tư từ Excel lên Supabase')
+      );
+      throw err;
     }
   };
 
@@ -1344,6 +1470,7 @@ export default function App() {
         prev.map((item) => (item.id === id ? updated : item))
       );
       setSupabaseError(null);
+      setMaterialError(null);
       logAudit(
         'status_change',
         'material',
@@ -1354,9 +1481,79 @@ export default function App() {
         machineName
       );
     } catch (err) {
+      setMaterialError(
+        toMaterialErrorState(
+          err,
+          'Lỗi cập nhật trạng thái vật tư trên Supabase (materials)'
+        )
+      );
       setSupabaseError(
         formatSupabaseError(err, 'Lỗi cập nhật trạng thái vật tư trên Supabase')
       );
+    }
+  };
+
+  const handleUpdateMaterialImage = async (
+    item: MaterialItem,
+    nextImageUrl: string
+  ) => {
+    const safeUrl = sanitizeSafeHttpUrl(nextImageUrl);
+    if (!safeUrl) {
+      throw new Error(
+        'Đường dẫn ảnh không hợp lệ hoặc là chuỗi Base64. Chỉ chấp nhận link Google Drive HTTPS.'
+      );
+    }
+    const today = getTodayIsoDate();
+    const machine = machines.find(
+      (m) => m.id === item.machineId || m.name === item.projectName
+    );
+    const machineName = machine?.name || item.projectName || undefined;
+    const updated: MaterialItem = {
+      ...item,
+      imageUrl: safeUrl,
+      updatedAt: today,
+    };
+    try {
+      const upsertRes = await syncUpsertMaterial(updated);
+      setMaterials((prev) =>
+        prev.map((m) => (m.id === item.id ? updated : m))
+      );
+      setSupabaseError(null);
+      if (upsertRes.droppedNonEmptyColumns.includes('image_url')) {
+        setMaterialError(
+          buildMissingMaterialColumnsWarning(
+            upsertRes.droppedNonEmptyColumns,
+            `Đã tải ảnh lên Google Drive cho "${item.name}".`
+          )
+        );
+        setPushToast({
+          isError: true,
+          message:
+            'Đã tải ảnh lên Google Drive, nhưng bảng materials trên Supabase chưa có cột image_url. Hãy chạy lệnh SQL chuẩn để lưu link ảnh.',
+        });
+      } else {
+        setMaterialError(null);
+      }
+      logAudit(
+        'update',
+        'material',
+        item.id,
+        item.name,
+        `Cập nhật hình ảnh Google Drive cho vật tư "${item.name}"`,
+        machine?.code,
+        machineName
+      );
+    } catch (err) {
+      setMaterialError(
+        toMaterialErrorState(
+          err,
+          'Lỗi cập nhật hình ảnh vật tư lên Supabase (materials)'
+        )
+      );
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi cập nhật hình ảnh vật tư lên Supabase')
+      );
+      throw err;
     }
   };
 
@@ -1372,6 +1569,7 @@ export default function App() {
       await syncDeleteMaterial(id);
       setMaterials((prev) => prev.filter((item) => item.id !== id));
       setSupabaseError(null);
+      setMaterialError(null);
       if (target) {
         logAudit(
           'delete',
@@ -1384,6 +1582,9 @@ export default function App() {
         );
       }
     } catch (err) {
+      setMaterialError(
+        toMaterialErrorState(err, 'Lỗi xóa vật tư trên Supabase (materials)')
+      );
       setSupabaseError(
         formatSupabaseError(err, 'Lỗi xóa vật tư trên Supabase')
       );
@@ -1798,19 +1999,27 @@ export default function App() {
             <MaterialsView
               items={materials}
               machines={machines}
+              materialError={materialError}
+              onDismissError={() => setMaterialError(null)}
               onOpenAddModal={() => {
+                setMaterialError(null);
                 setEditingMaterial(null);
                 setMaterialDefaultMachineId(undefined);
                 setIsMaterialModalOpen(true);
               }}
               onEditItem={(item) => {
+                setMaterialError(null);
                 setEditingMaterial(item);
                 setMaterialDefaultMachineId(undefined);
                 setIsMaterialModalOpen(true);
               }}
               onStatusChange={handleMaterialStatusChange}
+              onUpdateItemImage={handleUpdateMaterialImage}
               onDeleteItem={handleDeleteMaterial}
+              onImportExcelBatch={handleImportMaterialBatch}
               onOpenMachineDetail={(machine) => setDetailMachineId(machine.id)}
+              onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
+              onPreviewImages={handlePreviewImageGroup}
             />
           )}
 
@@ -1955,6 +2164,7 @@ export default function App() {
         }}
         onQuickCreateMachine={handleQuickCreateMachine}
         onSave={handleSaveMaterial}
+        onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
       />
 
       <IncidentFormModal

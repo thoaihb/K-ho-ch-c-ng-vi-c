@@ -7,6 +7,8 @@ import {
 import { getTodayIsoDate } from '../utils/workplan';
 
 export const DRIVE_WEBHOOK_STORAGE_KEY = 'automation_google_drive_webhook_url_v1';
+export const MATERIAL_DRIVE_FOLDER_NAME = 'DU_AN_TU_DONG_HOA_FILES';
+export const MATERIAL_DRIVE_SUBFOLDER_NAME = 'VAT_TU_LINH_KIEN';
 
 export function getGoogleDriveWebhookUrl(): string {
   if (typeof window === 'undefined') return '';
@@ -55,6 +57,18 @@ export function extractGoogleDriveFileId(url?: string | null): string | null {
 
 export function getGoogleDriveDirectImageUrl(fileId: string): string {
   return `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w1600`;
+}
+
+export function getGoogleDriveLh3ImageUrl(fileId: string): string {
+  return `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}`;
+}
+
+export function isGoogleDriveImageUrl(url?: string | null): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  if (extractGoogleDriveFileId(trimmed)) return true;
+  return /drive\.google\.com|googleusercontent\.com/i.test(trimmed);
 }
 
 export function getGoogleDriveDownloadUrl(fileId: string): string {
@@ -185,3 +199,73 @@ export async function uploadFileToGoogleDriveWebhook(
     addedAt: getTodayIsoDate(),
   };
 }
+
+export interface UploadedMaterialImageResult {
+  directImageUrl: string;
+  driveFileId?: string;
+  viewUrl?: string;
+  fileName: string;
+}
+
+export async function uploadMaterialImageToDrive(
+  input: File | Blob,
+  options?: {
+    fileName?: string;
+    onProgress?: (statusMsg: string) => void;
+  }
+): Promise<UploadedMaterialImageResult> {
+  const webhookUrl = getGoogleDriveWebhookUrl();
+  if (!webhookUrl) {
+    throw new Error(
+      'Chưa cấu hình Google Apps Script Webhook URL. Vui lòng thiết lập Drive Webhook để lưu ảnh lên Google Drive (không lưu Base64 vào Supabase).'
+    );
+  }
+
+  const fileObj =
+    input instanceof File
+      ? input
+      : new File(
+          [input],
+          options?.fileName || `vat-tu-${Date.now()}.png`,
+          { type: input.type || 'image/png' }
+        );
+
+  const uploaded = await uploadFileToGoogleDriveWebhook(fileObj, {
+    folderName: MATERIAL_DRIVE_FOLDER_NAME,
+    subFolder: MATERIAL_DRIVE_SUBFOLDER_NAME,
+    onProgress: options?.onProgress,
+  });
+
+  const driveFileId =
+    uploaded.driveFileId ||
+    extractGoogleDriveFileId(uploaded.directImageUrl) ||
+    extractGoogleDriveFileId(uploaded.externalUrl) ||
+    extractGoogleDriveFileId(uploaded.viewUrl) ||
+    undefined;
+
+  const candidateUrl =
+    (driveFileId ? getGoogleDriveLh3ImageUrl(driveFileId) : '') ||
+    (uploaded.directImageUrl && /^https?:\/\//i.test(uploaded.directImageUrl)
+      ? uploaded.directImageUrl
+      : '') ||
+    (uploaded.externalUrl && /^https?:\/\//i.test(uploaded.externalUrl)
+      ? uploaded.externalUrl
+      : '') ||
+    (uploaded.viewUrl && /^https?:\/\//i.test(uploaded.viewUrl)
+      ? uploaded.viewUrl
+      : '');
+
+  if (!candidateUrl || /^data:/i.test(candidateUrl)) {
+    throw new Error(
+      'Google Drive Webhook không trả về directImageUrl (https://...) hợp lệ.'
+    );
+  }
+
+  return {
+    directImageUrl: candidateUrl,
+    ...(driveFileId ? { driveFileId } : {}),
+    ...(uploaded.viewUrl ? { viewUrl: uploaded.viewUrl } : {}),
+    fileName: uploaded.name || fileObj.name,
+  };
+}
+

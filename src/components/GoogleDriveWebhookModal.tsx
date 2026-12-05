@@ -41,6 +41,7 @@ const APPS_SCRIPT_SNIPPET = `function doPost(e) {
       fileId: file.getId(),
       fileName: file.getName(),
       viewUrl: file.getUrl(),
+      directImageUrl: 'https://lh3.googleusercontent.com/d/' + file.getId(),
       downloadUrl: 'https://drive.google.com/uc?export=download&id=' + file.getId()
     })).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {

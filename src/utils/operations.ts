@@ -182,8 +182,10 @@ export function filterMaterials(
     if (query) {
       const haystack = [
         item.name,
+        item.nameCn ?? '',
         item.specCode,
         item.projectName,
+        item.supplierLink ?? '',
         item.notes,
         item.status,
       ]
@@ -291,6 +293,22 @@ export function computeIncidentStats(
   };
 }
 
+function sanitizeMaterialUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return undefined;
+}
+
+function sanitizeMaterialImage(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (/^https?:\/\//i.test(trimmed) || /^data:image\/[a-z0-9.+-]+;base64,/i.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
 export function normalizeStoredMaterial(item: unknown): MaterialItem | null {
   if (!item || typeof item !== 'object') return null;
   const c = item as Record<string, unknown>;
@@ -308,12 +326,20 @@ export function normalizeStoredMaterial(item: unknown): MaterialItem | null {
     return null;
   }
 
+  const nameCn =
+    typeof c.nameCn === 'string' && c.nameCn.trim() ? c.nameCn.trim() : undefined;
+  const supplierLink = sanitizeMaterialUrl(c.supplierLink);
+  const imageUrl = sanitizeMaterialImage(c.imageUrl);
+
   return {
     id: c.id,
     name: c.name,
+    ...(nameCn ? { nameCn } : {}),
     specCode: c.specCode,
-    quantity: Math.max(1, Math.round(c.quantity * 100) / 100),
+    quantity: Math.max(0.01, Math.round(c.quantity * 100) / 100),
     unit: typeof c.unit === 'string' && c.unit.trim() ? c.unit : 'Cái',
+    ...(supplierLink ? { supplierLink } : {}),
+    ...(imageUrl ? { imageUrl } : {}),
     ...(typeof c.machineId === 'string' && c.machineId
       ? { machineId: c.machineId }
       : {}),
@@ -410,10 +436,13 @@ export function loadIncidentsFromStorage(
 export function buildMaterialsCsv(items: MaterialItem[]): string {
   const headers = [
     'STT',
-    'Tên vật tư',
-    'Mã hiệu / Thông số',
+    'Tên vật tư (Tiếng Việt)',
+    'Tên tiếng Trung',
+    'Quy cách / Thông số',
     'Số lượng',
     'Đơn vị',
+    'Link mua hàng (NCC)',
+    'Link hình ảnh',
     'Dự án / Máy áp dụng',
     'Trạng thái',
     'Ghi chú',
@@ -423,9 +452,12 @@ export function buildMaterialsCsv(items: MaterialItem[]): string {
   const rows = items.map((item, idx) => [
     idx + 1,
     item.name,
+    item.nameCn || '',
     item.specCode,
     item.quantity,
     item.unit,
+    item.supplierLink || '',
+    item.imageUrl || '',
     item.projectName,
     item.status,
     item.notes,
