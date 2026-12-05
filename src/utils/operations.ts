@@ -316,8 +316,13 @@ function sanitizeMaterialImage(raw: unknown): string | undefined {
 export function normalizeStoredMaterial(item: unknown): MaterialItem | null {
   if (!item || typeof item !== 'object') return null;
   const c = item as Record<string, unknown>;
+  const isSparePart =
+    typeof c.projectName === 'string' &&
+    c.projectName.trim().toUpperCase().startsWith('[SPARE_PART]');
   const hasValidQtyType =
-    (typeof c.quantity === 'number' && Number.isFinite(c.quantity) && c.quantity > 0) ||
+    (typeof c.quantity === 'number' &&
+      Number.isFinite(c.quantity) &&
+      (isSparePart ? c.quantity >= 0 : c.quantity > 0)) ||
     (typeof c.quantity === 'string' && c.quantity.trim().length > 0);
   if (
     typeof c.id !== 'string' ||
@@ -333,7 +338,8 @@ export function normalizeStoredMaterial(item: unknown): MaterialItem | null {
 
   const parsedQty = parseQuantityAndUnit(
     c.quantity,
-    typeof c.unit === 'string' ? c.unit : undefined
+    typeof c.unit === 'string' ? c.unit : undefined,
+    { allowZero: isSparePart }
   );
 
   const nameCn =

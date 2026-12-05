@@ -18,9 +18,14 @@ import { MachinesView } from './components/MachinesView';
 import { LoginView } from './components/LoginView';
 import { MaterialFormModal } from './components/MaterialFormModal';
 import { MaterialExcelImportMode } from './components/MaterialsExcelImportModal';
-import { MaterialsView } from './components/MaterialsView';
+import {
+  AddToSparePartsInput,
+  MaterialsView,
+} from './components/MaterialsView';
 import { OvertimeView } from './components/OvertimeView';
 import { Sidebar } from './components/Sidebar';
+import { StockAdjustmentPayload } from './components/SparePartStockModal';
+import { SparePartsView } from './components/SparePartsView';
 import { SummaryExportView } from './components/SummaryExportView';
 import { SummaryStrip } from './components/SummaryStrip';
 import { SupabaseConfigModal } from './components/SupabaseConfigModal';
@@ -104,6 +109,15 @@ import {
   reconcileMaterialImportBatch,
   sanitizeSafeHttpUrl,
 } from './utils/materialExcel';
+import {
+  SparePartViewItem,
+  buildSparePartMaterialPayload,
+  createOrMergeSparePartFromMaterial,
+  createPurchaseRequestFromSparePart,
+  parseSparePartNotes,
+  reconcileSparePartImportBatch,
+  splitMaterialsAndSpareParts,
+} from './utils/spareParts';
 import {
   SIDEBAR_COLLAPSED_KEY,
   createOvertimeId,
@@ -246,6 +260,7 @@ export default function App() {
   const [isAuditLoading, setIsAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState<AuditLogErrorState | null>(null);
   const [materialError, setMaterialError] = useState<AuditLogErrorState | null>(null);
+  const [spareError, setSpareError] = useState<AuditLogErrorState | null>(null);
   const currentUserRef = useRef<TeamMember | null>(currentUser);
   currentUserRef.current = currentUser;
   const membersRef = useRef<TeamMember[]>(members);
@@ -266,6 +281,12 @@ export default function App() {
   const [isDriveSigningIn, setIsDriveSigningIn] = useState(false);
   const [driveAuthError, setDriveAuthError] = useState<string | null>(null);
   const [driveUploadTrigger, setDriveUploadTrigger] = useState(0);
+  const [spareQuickAddTrigger, setSpareQuickAddTrigger] = useState(0);
+
+  const { purchaseMaterials, sparePartMaterials } = useMemo(
+    () => splitMaterialsAndSpareParts(materials),
+    [materials]
+  );
 
   const refreshAuditLogs = async (memberList: TeamMember[] = membersRef.current) => {
     if (!isSupabaseConfigured()) {
@@ -899,6 +920,8 @@ export default function App() {
       setEditingMaterial(null);
       setMaterialDefaultMachineId(undefined);
       setIsMaterialModalOpen(true);
+    } else if (activeSection === 'spare-parts') {
+      setSpareQuickAddTrigger((prev) => prev + 1);
     } else if (activeSection === 'incidents') {
       setEditingIncident(null);
       setIncidentDefaultMachineId(undefined);
@@ -1412,7 +1435,7 @@ export default function App() {
       if (mode === 'overwrite_links') {
         const matchedResult = matchMaterialLinksFromExcelBatch(
           sanitizedIncoming,
-          materials
+          purchaseMaterials
         );
         if (matchedResult.updates.length === 0) {
           const msg =
@@ -1461,7 +1484,7 @@ export default function App() {
       }
 
       if (mode === 'replace_all') {
-        const oldCount = materials.length;
+        const oldCount = purchaseMaterials.length;
         await syncDeleteAllMaterials();
 
         const { reconciledItems } = reconcileMaterialImportBatch(
@@ -1470,8 +1493,9 @@ export default function App() {
           (idx) => `${createMaterialId()}-${idx}`
         );
 
-        const upsertRes = await syncUpsertMaterialBatch(reconciledItems);
-        setMaterials(reconciledItems);
+        const combinedToSync = [...reconciledItems, ...sparePartMaterials];
+        const upsertRes = await syncUpsertMaterialBatch(combinedToSync);
+        setMaterials(combinedToSync);
         setSupabaseError(null);
 
         const withLinkCount = reconciledItems.filter((i) =>
@@ -1483,7 +1507,7 @@ export default function App() {
           'material',
           'excel-replace-all',
           'Xóa cũ & Import lại vật tư từ Excel',
-          `Đã xóa ${oldCount} dòng vật tư cũ và nhập lại sạch sẽ ${reconciledItems.length} dòng mới từ Excel (${withLinkCount} dòng có Link mua hàng).`
+          `Đã xóa ${oldCount} dòng vật tư đặt mua cũ và nhập lại sạch sẽ ${reconciledItems.length} dòng mới từ Excel (${withLinkCount} dòng có Link mua hàng).`
         );
 
         if (upsertRes.droppedNonEmptyColumns.length > 0) {
@@ -1512,7 +1536,7 @@ export default function App() {
       const { reconciledItems, insertedCount, updatedCount } =
         reconcileMaterialImportBatch(
           sanitizedIncoming,
-          materials,
+          purchaseMaterials,
           (idx) => `${createMaterialId()}-${idx}`
         );
 
@@ -1571,12 +1595,15 @@ export default function App() {
 
   const handleAddMaterialsToMachineBom = async (
     machine: MachineProject,
-    selections: BomMaterialSelection[]
+    selections: BomMaterialSelection[],
+    options?: { deductFromSpareStock?: boolean }
   ) => {
     if (selections.length === 0) return;
     try {
       const {
         itemsToUpsert,
+        spareStockUpdates,
+        spareDeductions,
         updatedCount,
         attachedUnassignedCount,
         clonedCount,
@@ -1585,28 +1612,40 @@ export default function App() {
         selections,
         materials,
         (idx) => `${createMaterialId()}-${idx}`,
-        getTodayIsoDate()
+        getTodayIsoDate(),
+        options
       );
 
-      const upsertRes = await syncUpsertMaterialBatch(itemsToUpsert);
+      const batchToSync = [...itemsToUpsert, ...spareStockUpdates];
+      const upsertRes = await syncUpsertMaterialBatch(batchToSync);
 
       setMaterials((prev) => {
-        const updatedMap = new Map(itemsToUpsert.map((item) => [item.id, item]));
+        const updatedMap = new Map(batchToSync.map((item) => [item.id, item]));
         const nextExisting = prev.map((item) => updatedMap.get(item.id) ?? item);
         const existingIds = new Set(prev.map((item) => item.id));
-        const brandNew = itemsToUpsert.filter((item) => !existingIds.has(item.id));
+        const brandNew = batchToSync.filter((item) => !existingIds.has(item.id));
         return [...brandNew, ...nextExisting];
       });
       setSupabaseError(null);
+
+      const deductionNote =
+        spareDeductions.length > 0
+          ? ` | Trừ Tồn kho dự phòng: ${spareDeductions
+              .map(
+                (d) =>
+                  `[${d.partCode}] -${d.deductedQuantity} ${d.unit} (còn ${d.nextQuantity})`
+              )
+              .join('; ')}`
+          : '';
 
       logAudit(
         'update',
         'material',
         machine.id,
         machine.name,
-        `Thêm ${itemsToUpsert.length} vật tư từ danh sách chung vào BOM máy "${machine.name}" (Gắn mới: ${
+        `Thêm ${itemsToUpsert.length} vật tư vào BOM máy "${machine.name}" (Gắn mới: ${
           attachedUnassignedCount + clonedCount
-        }, Cập nhật SL: ${updatedCount})`,
+        }, Cập nhật SL: ${updatedCount})${deductionNote}`,
         machine.code,
         machine.name
       );
@@ -1624,7 +1663,10 @@ export default function App() {
 
       setPushToast({
         isError: false,
-        message: `Đã thêm ${itemsToUpsert.length} vật tư vào BOM của "${machine.name}"!`,
+        message:
+          spareDeductions.length > 0
+            ? `Đã xuất ${spareDeductions.length} mã linh kiện từ Tồn kho dự phòng và thêm vào BOM "${machine.name}"!`
+            : `Đã thêm ${itemsToUpsert.length} vật tư vào BOM của "${machine.name}"!`,
       });
     } catch (err) {
       setMaterialError(
@@ -1632,6 +1674,309 @@ export default function App() {
       );
       setSupabaseError(
         formatSupabaseError(err, 'Lỗi thêm vật tư vào BOM máy trên Supabase')
+      );
+      throw err;
+    }
+  };
+
+  const handleSaveSparePart = async (
+    payload: Omit<MaterialItem, 'id' | 'updatedAt'>,
+    existingId?: string
+  ) => {
+    const today = getTodayIsoDate();
+    const safeImg = sanitizeSafeHttpUrl(payload.imageUrl);
+    const cleanPayload: Omit<MaterialItem, 'id' | 'updatedAt'> = {
+      ...payload,
+      ...(safeImg ? { imageUrl: safeImg } : { imageUrl: undefined }),
+    };
+    const meta = parseSparePartNotes(cleanPayload.notes);
+
+    try {
+      if (existingId) {
+        const updated: MaterialItem = {
+          ...cleanPayload,
+          id: existingId,
+          updatedAt: today,
+        };
+        await syncUpsertMaterial(updated);
+        setMaterials((prev) =>
+          prev.map((m) => (m.id === existingId ? updated : m))
+        );
+        setSpareError(null);
+        setSupabaseError(null);
+        logAudit(
+          'update',
+          'material',
+          existingId,
+          updated.name,
+          `Cập nhật linh kiện dự phòng [${meta.partCode || 'LK'}] "${updated.name}": Tồn ${updated.quantity} ${updated.unit}, Định mức min ${meta.minStock}, Vị trí: ${meta.location || 'Chưa ghi'}`
+        );
+        setPushToast({
+          isError: false,
+          message: `Đã cập nhật linh kiện dự phòng [${meta.partCode}] "${updated.name}".`,
+        });
+      } else {
+        const created: MaterialItem = {
+          ...cleanPayload,
+          id: createMaterialId(),
+          updatedAt: today,
+        };
+        await syncUpsertMaterial(created);
+        setMaterials((prev) => [created, ...prev]);
+        setSpareError(null);
+        setSupabaseError(null);
+        logAudit(
+          'create',
+          'material',
+          created.id,
+          created.name,
+          `Thêm linh kiện dự phòng mới [${meta.partCode || 'LK'}] "${created.name}": Tồn ${created.quantity} ${created.unit}, Định mức min ${meta.minStock}, Vị trí: ${meta.location || 'Chưa ghi'}`
+        );
+        setPushToast({
+          isError: false,
+          message: `Đã thêm [${meta.partCode}] "${created.name}" vào Tồn kho dự phòng!`,
+        });
+      }
+    } catch (err) {
+      setSpareError(
+        toMaterialErrorState(err, 'Lỗi lưu linh kiện dự phòng lên Supabase (materials)')
+      );
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi lưu linh kiện dự phòng lên Supabase')
+      );
+      throw err;
+    }
+  };
+
+  const handleAdjustSparePartStock = async (payload: StockAdjustmentPayload) => {
+    const { item, direction, deltaQuantity, machineName, actorName, reasonNote } =
+      payload;
+    const today = getTodayIsoDate();
+    const prevQty = item.quantity;
+    const nextQty =
+      direction === 'in'
+        ? Math.round((prevQty + deltaQuantity) * 100) / 100
+        : Math.max(0, Math.round((prevQty - deltaQuantity) * 100) / 100);
+
+    const updatedPayload = buildSparePartMaterialPayload({
+      partCode: item.partCode,
+      name: item.name,
+      nameCn: item.nameCn,
+      specCode: item.specCode,
+      location: item.location,
+      category: item.category,
+      quantity: nextQty,
+      minStock: item.minStock,
+      unit: item.unit,
+      supplierLink: item.supplierLink,
+      imageUrl: item.imageUrl,
+      userNote: item.userNote,
+      projectName: item.raw.projectName,
+    });
+
+    const updated: MaterialItem = {
+      ...updatedPayload,
+      id: item.id,
+      updatedAt: today,
+    };
+
+    try {
+      await syncUpsertMaterial(updated);
+      setMaterials((prev) => prev.map((m) => (m.id === item.id ? updated : m)));
+      setSpareError(null);
+      setSupabaseError(null);
+
+      const linkedMachine = machineName
+        ? machines.find((m) => m.name === machineName)
+        : undefined;
+      const actionVerb = direction === 'in' ? 'Nhập kho' : 'Xuất kho';
+      const signedDelta = direction === 'in' ? `+${deltaQuantity}` : `-${deltaQuantity}`;
+      const detailParts = [
+        `${actionVerb} [${item.partCode}] "${item.name}": ${signedDelta} ${item.unit} (Tồn: ${prevQty} -> ${nextQty} ${item.unit})`,
+        actorName ? `Người thực hiện: ${actorName}` : '',
+        machineName ? `Máy/Nguồn: ${machineName}` : '',
+        reasonNote ? `Ghi chú: ${reasonNote}` : '',
+      ].filter(Boolean);
+
+      logAudit(
+        'update',
+        'material',
+        item.id,
+        item.name,
+        detailParts.join(' · '),
+        linkedMachine?.code,
+        machineName || undefined
+      );
+
+      setPushToast({
+        isError: false,
+        message: `${actionVerb} thành công [${item.partCode}] "${item.name}": ${prevQty} → ${nextQty} ${item.unit}.`,
+      });
+    } catch (err) {
+      setSpareError(
+        toMaterialErrorState(
+          err,
+          `Lỗi ${direction === 'in' ? 'nhập' : 'xuất'} kho trên Supabase (materials)`
+        )
+      );
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi cập nhật tồn kho trên Supabase')
+      );
+      throw err;
+    }
+  };
+
+  const handleImportSparePartsBatch = async (importedItems: MaterialItem[]) => {
+    if (importedItems.length === 0) return;
+    try {
+      const sanitizedIncoming = importedItems.map((item) => {
+        const safeImg = sanitizeSafeHttpUrl(item.imageUrl);
+        const safeLink = sanitizeSafeHttpUrl(item.supplierLink);
+        return {
+          ...item,
+          ...(safeLink ? { supplierLink: safeLink } : { supplierLink: undefined }),
+          ...(safeImg ? { imageUrl: safeImg } : { imageUrl: undefined }),
+        };
+      });
+
+      const { reconciledItems, insertedCount, updatedCount } =
+        reconcileSparePartImportBatch(
+          sanitizedIncoming,
+          sparePartMaterials,
+          (idx) => `${createMaterialId()}-${idx}`
+        );
+
+      await syncUpsertMaterialBatch(reconciledItems);
+
+      setMaterials((prev) => {
+        const updatedMap = new Map(reconciledItems.map((item) => [item.id, item]));
+        const nextExisting = prev.map((item) => updatedMap.get(item.id) ?? item);
+        const existingIds = new Set(prev.map((item) => item.id));
+        const brandNew = reconciledItems.filter((item) => !existingIds.has(item.id));
+        return [...brandNew, ...nextExisting];
+      });
+      setSpareError(null);
+      setSupabaseError(null);
+
+      logAudit(
+        'import',
+        'material',
+        'spare-parts-excel-import',
+        'Nhập Tồn kho dự phòng từ Excel',
+        `Nhập hàng loạt ${reconciledItems.length} mã linh kiện dự phòng từ Excel lên Supabase (Thêm mới: ${insertedCount}, Cập nhật: ${updatedCount})`
+      );
+
+      setPushToast({
+        isError: false,
+        message: `Đã nhập thành công ${reconciledItems.length} mã linh kiện vào Tồn kho dự phòng (Thêm mới ${insertedCount}, cập nhật ${updatedCount})!`,
+      });
+    } catch (err) {
+      setSpareError(
+        toMaterialErrorState(
+          err,
+          'Lỗi lưu danh sách Tồn kho dự phòng từ Excel lên Supabase'
+        )
+      );
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi nhập Excel tồn kho lên Supabase')
+      );
+      throw err;
+    }
+  };
+
+  const handlePushSparePartToPurchase = async (
+    spare: SparePartViewItem,
+    orderQuantity: number,
+    options: { machineId?: string; projectName?: string; extraNote?: string }
+  ) => {
+    const today = getTodayIsoDate();
+    const purchaseItem = createPurchaseRequestFromSparePart(spare, orderQuantity, {
+      id: createMaterialId(),
+      todayIso: today,
+      machineId: options.machineId,
+      projectName: options.projectName,
+      extraNote: options.extraNote,
+    });
+
+    try {
+      await syncUpsertMaterial(purchaseItem);
+      setMaterials((prev) => [purchaseItem, ...prev]);
+      setSpareError(null);
+      setSupabaseError(null);
+
+      const linkedMachine = options.machineId
+        ? machines.find((m) => m.id === options.machineId)
+        : undefined;
+
+      logAudit(
+        'create',
+        'material',
+        purchaseItem.id,
+        purchaseItem.name,
+        `Đẩy từ Tồn kho [${spare.partCode}] "${spare.name}" sang danh sách Cần đặt mua: ${orderQuantity} ${spare.unit}`,
+        linkedMachine?.code,
+        purchaseItem.projectName
+      );
+
+      setPushToast({
+        isError: false,
+        message: `Đã đẩy [${spare.partCode}] "${spare.name}" (${orderQuantity} ${spare.unit}) vào mục Cần đặt mua trong Vật tư & Linh kiện!`,
+      });
+    } catch (err) {
+      setSpareError(
+        toMaterialErrorState(err, 'Lỗi tạo yêu cầu đặt mua trên Supabase (materials)')
+      );
+      throw err;
+    }
+  };
+
+  const handleMovePurchasedMaterialToSpareParts = async (
+    purchasedItem: MaterialItem,
+    input: AddToSparePartsInput
+  ) => {
+    const today = getTodayIsoDate();
+    const { itemToSave, isMerged, previousQuantity } =
+      createOrMergeSparePartFromMaterial(
+        purchasedItem,
+        input,
+        sparePartMaterials,
+        {
+          newId: createMaterialId(),
+          todayIso: today,
+        }
+      );
+
+    try {
+      await syncUpsertMaterial(itemToSave);
+      setMaterials((prev) => {
+        const exists = prev.some((m) => m.id === itemToSave.id);
+        return exists
+          ? prev.map((m) => (m.id === itemToSave.id ? itemToSave : m))
+          : [itemToSave, ...prev];
+      });
+      setMaterialError(null);
+      setSupabaseError(null);
+
+      const meta = parseSparePartNotes(itemToSave.notes);
+      logAudit(
+        isMerged ? 'update' : 'create',
+        'material',
+        itemToSave.id,
+        itemToSave.name,
+        isMerged
+          ? `Cộng ${input.addQuantity} ${itemToSave.unit} từ Vật tư đã về kho vào Tồn kho dự phòng [${meta.partCode}] (Tồn: ${previousQuantity} -> ${itemToSave.quantity} ${itemToSave.unit})`
+          : `Nhập mới [${meta.partCode}] "${itemToSave.name}" (${itemToSave.quantity} ${itemToSave.unit}) từ Vật tư đã về kho vào Tồn kho dự phòng`
+      );
+
+      setPushToast({
+        isError: false,
+        message: isMerged
+          ? `Đã cộng thêm ${input.addQuantity} ${itemToSave.unit} vào mã [${meta.partCode}] trong Tồn kho dự phòng (Tồn mới: ${itemToSave.quantity} ${itemToSave.unit})!`
+          : `Đã thêm [${meta.partCode}] "${itemToSave.name}" (${itemToSave.quantity} ${itemToSave.unit}) vào Tồn kho dự phòng!`,
+      });
+    } catch (err) {
+      setMaterialError(
+        toMaterialErrorState(err, 'Lỗi cộng vật tư vào Tồn kho dự phòng trên Supabase')
       );
       throw err;
     }
@@ -2230,7 +2575,8 @@ export default function App() {
 
           {activeSection === 'materials' && (
             <MaterialsView
-              items={materials}
+              items={purchaseMaterials}
+              existingSpareParts={sparePartMaterials}
               machines={machines}
               materialError={materialError}
               isNormalizingPcs={isNormalizingPcs}
@@ -2249,6 +2595,7 @@ export default function App() {
                 setIsMaterialModalOpen(true);
               }}
               onStatusChange={handleMaterialStatusChange}
+              onAddToSpareParts={handleMovePurchasedMaterialToSpareParts}
               onUpdateItemImage={handleUpdateMaterialImage}
               onDeleteItem={handleDeleteMaterial}
               onImportExcelBatch={handleImportMaterialBatch}
@@ -2264,6 +2611,25 @@ export default function App() {
                   `Xuất phiếu Đề nghị mua hàng "${info.requestNo}" (${info.itemCount} dòng vật tư, tổng SL ${info.totalQuantity}) ra file ${info.filename}`
                 );
               }}
+            />
+          )}
+
+          {activeSection === 'spare-parts' && (
+            <SparePartsView
+              rawItems={sparePartMaterials}
+              machines={machines}
+              currentUser={currentUser}
+              spareError={spareError}
+              quickAddTrigger={spareQuickAddTrigger}
+              onDismissError={() => setSpareError(null)}
+              onSaveSparePart={handleSaveSparePart}
+              onAdjustStock={handleAdjustSparePartStock}
+              onDeleteSparePart={handleDeleteMaterial}
+              onUpdateItemImage={handleUpdateMaterialImage}
+              onImportExcelBatch={handleImportSparePartsBatch}
+              onPushToPurchase={handlePushSparePartToPurchase}
+              onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
+              onPreviewImages={handlePreviewImageGroup}
             />
           )}
 

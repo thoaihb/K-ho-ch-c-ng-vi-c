@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   Check,
   Image as ImageIcon,
   Loader2,
+  Package,
   PackagePlus,
   Search,
   X,
@@ -23,14 +25,26 @@ import {
   normalizeMaterialUnit,
   sanitizeSafeHttpUrl,
 } from '../utils/materialExcel';
+import {
+  SPARE_PART_CATEGORIES,
+  SparePartCategory,
+  splitMaterialsAndSpareParts,
+  toSparePartViewItem,
+} from '../utils/spareParts';
+
+export type BomPickerSourceTab = 'purchase' | 'spare_parts';
 
 interface MachineMaterialPickerModalProps {
   isOpen: boolean;
   machine: MachineProject | null;
   allMaterials: MaterialItem[];
   machines: MachineProject[];
+  initialSource?: BomPickerSourceTab;
   onClose: () => void;
-  onConfirm: (selections: BomMaterialSelection[]) => Promise<void>;
+  onConfirm: (
+    selections: BomMaterialSelection[],
+    options?: { deductFromSpareStock?: boolean }
+  ) => Promise<void>;
 }
 
 function resolveThumbSrc(raw?: string): string {
@@ -46,29 +60,54 @@ export function MachineMaterialPickerModal({
   machine,
   allMaterials,
   machines,
+  initialSource = 'purchase',
   onClose,
   onConfirm,
 }: MachineMaterialPickerModalProps) {
+  const [sourceTab, setSourceTab] = useState<BomPickerSourceTab>(initialSource);
   const [search, setSearch] = useState('');
   const [machineFilter, setMachineFilter] = useState<string>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | SparePartCategory>(
+    'all'
+  );
+  const [deductFromSpareStock, setDeductFromSpareStock] = useState(true);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [qtyById, setQtyById] = useState<Record<string, string>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  const { purchaseMaterials, sparePartMaterials } = useMemo(
+    () => splitMaterialsAndSpareParts(allMaterials),
+    [allMaterials]
+  );
+
+  const spareViewById = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof toSparePartViewItem>>();
+    sparePartMaterials.forEach((m, idx) => {
+      map.set(m.id, toSparePartViewItem(m, idx));
+    });
+    return map;
+  }, [sparePartMaterials]);
+
   useEffect(() => {
     if (!isOpen) return;
+    setSourceTab(initialSource);
     setSearch('');
     setMachineFilter('all');
+    setCategoryFilter('all');
+    setDeductFromSpareStock(true);
     setSelectedIds(new Set());
     const initialQty: Record<string, string> = {};
-    for (const item of allMaterials) {
+    for (const item of purchaseMaterials) {
       initialQty[item.id] = String(item.quantity || 1);
+    }
+    for (const item of sparePartMaterials) {
+      initialQty[item.id] = item.quantity > 0 ? '1' : '0';
     }
     setQtyById(initialQty);
     setSaveError(null);
     setIsSaving(false);
-  }, [isOpen, machine?.id, allMaterials]);
+  }, [isOpen, machine?.id, initialSource, purchaseMaterials, sparePartMaterials]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -85,7 +124,7 @@ export function MachineMaterialPickerModal({
   const currentMachineBomKeys = useMemo(() => {
     if (!machine) return new Set<string>();
     const keys = new Set<string>();
-    for (const m of allMaterials) {
+    for (const m of purchaseMaterials) {
       if (isRecordLinkedToMachine(machine, m.machineId, m.projectName)) {
         keys.add(m.id);
         keys.add(
@@ -96,12 +135,12 @@ export function MachineMaterialPickerModal({
       }
     }
     return keys;
-  }, [machine, allMaterials]);
+  }, [machine, purchaseMaterials]);
 
   const unlinkedProjectNames = useMemo(() => {
     const known = new Set(machines.map((m) => normalizeMachineName(m.name)));
     const extra = new Set<string>();
-    for (const m of allMaterials) {
+    for (const m of purchaseMaterials) {
       if (
         m.projectName.trim() &&
         !m.machineId &&
@@ -111,40 +150,51 @@ export function MachineMaterialPickerModal({
       }
     }
     return Array.from(extra).sort((a, b) => a.localeCompare(b, 'vi'));
-  }, [allMaterials, machines]);
+  }, [purchaseMaterials, machines]);
+
+  const activeSourceList =
+    sourceTab === 'spare_parts' ? sparePartMaterials : purchaseMaterials;
 
   const filteredMaterials = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return allMaterials.filter((item) => {
-      if (machineFilter === 'unassigned') {
-        if (item.machineId || item.projectName.trim()) return false;
-      } else if (machineFilter.startsWith('name:')) {
-        const target = normalizeMachineName(machineFilter.slice(5));
-        if (normalizeMachineName(item.projectName) !== target) return false;
-      } else if (machineFilter !== 'all') {
-        const targetMachine = machines.find((m) => m.id === machineFilter);
-        if (targetMachine) {
-          if (
-            !isRecordLinkedToMachine(
-              targetMachine,
-              item.machineId,
-              item.projectName
-            )
-          ) {
+    return activeSourceList.filter((item) => {
+      if (sourceTab === 'purchase') {
+        if (machineFilter === 'unassigned') {
+          if (item.machineId || item.projectName.trim()) return false;
+        } else if (machineFilter.startsWith('name:')) {
+          const target = normalizeMachineName(machineFilter.slice(5));
+          if (normalizeMachineName(item.projectName) !== target) return false;
+        } else if (machineFilter !== 'all') {
+          const targetMachine = machines.find((m) => m.id === machineFilter);
+          if (targetMachine) {
+            if (
+              !isRecordLinkedToMachine(
+                targetMachine,
+                item.machineId,
+                item.projectName
+              )
+            ) {
+              return false;
+            }
+          } else if (item.machineId !== machineFilter) {
             return false;
           }
-        } else if (item.machineId !== machineFilter) {
-          return false;
         }
+      } else if (categoryFilter !== 'all') {
+        const sp = spareViewById.get(item.id);
+        if (!sp || sp.category !== categoryFilter) return false;
       }
 
       if (q) {
+        const sp = spareViewById.get(item.id);
         const hay = [
+          sp?.partCode || '',
+          sp?.location || '',
           item.name,
           item.nameCn || '',
           item.specCode,
           item.projectName,
-          item.notes,
+          sp?.userNote || item.notes,
         ]
           .join(' ')
           .toLowerCase();
@@ -152,19 +202,34 @@ export function MachineMaterialPickerModal({
       }
       return true;
     });
-  }, [allMaterials, machines, machineFilter, search]);
+  }, [
+    activeSourceList,
+    sourceTab,
+    machines,
+    machineFilter,
+    categoryFilter,
+    spareViewById,
+    search,
+  ]);
 
   if (!isOpen || !machine) return null;
 
-  const allFilteredSelected =
-    filteredMaterials.length > 0 &&
-    filteredMaterials.every((item) => selectedIds.has(item.id));
+  const selectableFiltered = filteredMaterials.filter(
+    (item) => !(sourceTab === 'spare_parts' && deductFromSpareStock && item.quantity <= 0)
+  );
 
-  const toggleItem = (id: string) => {
+  const allFilteredSelected =
+    selectableFiltered.length > 0 &&
+    selectableFiltered.every((item) => selectedIds.has(item.id));
+
+  const toggleItem = (item: MaterialItem) => {
+    if (sourceTab === 'spare_parts' && deductFromSpareStock && item.quantity <= 0) {
+      return;
+    }
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(item.id)) next.delete(item.id);
+      else next.add(item.id);
       return next;
     });
   };
@@ -173,49 +238,77 @@ export function MachineMaterialPickerModal({
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (allFilteredSelected) {
-        for (const item of filteredMaterials) next.delete(item.id);
+        for (const item of selectableFiltered) next.delete(item.id);
       } else {
-        for (const item of filteredMaterials) next.add(item.id);
+        for (const item of selectableFiltered) next.add(item.id);
       }
       return next;
     });
   };
 
-  const handleQtyChange = (id: string, value: string) => {
-    setQtyById((prev) => ({ ...prev, [id]: value }));
+  const handleQtyChange = (item: MaterialItem, value: string) => {
+    setQtyById((prev) => ({ ...prev, [item.id]: value }));
     const parsed = Number(value);
-    if (Number.isFinite(parsed) && parsed > 0) {
+    if (
+      Number.isFinite(parsed) &&
+      parsed > 0 &&
+      !(sourceTab === 'spare_parts' && deductFromSpareStock && item.quantity <= 0)
+    ) {
       setSelectedIds((prev) => {
-        if (prev.has(id)) return prev;
+        if (prev.has(item.id)) return prev;
         const next = new Set(prev);
-        next.add(id);
+        next.add(item.id);
         return next;
       });
     }
   };
 
-  const selectedItemsList = allMaterials.filter((item) =>
+  const selectedItemsList = activeSourceList.filter((item) =>
     selectedIds.has(item.id)
   );
 
+  const handleTabSwitch = (tab: BomPickerSourceTab) => {
+    setSourceTab(tab);
+    setSelectedIds(new Set());
+    setSaveError(null);
+  };
+
   const handleSubmit = async () => {
     if (selectedItemsList.length === 0) return;
+
+    const selections: BomMaterialSelection[] = [];
+    for (const item of selectedItemsList) {
+      const parsedQty = Number(qtyById[item.id] ?? item.quantity);
+      const cleanQty =
+        Number.isFinite(parsedQty) && parsedQty > 0
+          ? Math.round(parsedQty * 100) / 100
+          : item.quantity > 0
+          ? item.quantity
+          : 1;
+
+      if (sourceTab === 'spare_parts' && deductFromSpareStock) {
+        if (cleanQty > item.quantity) {
+          const sp = spareViewById.get(item.id);
+          setSaveError(
+            `Linh kiện [${sp?.partCode || ''}] "${item.name}" chỉ còn tồn ${item.quantity} ${normalizeMaterialUnit(item.unit)} (không đủ xuất ${cleanQty}).`
+          );
+          return;
+        }
+      }
+
+      selections.push({
+        sourceItem: item,
+        quantity: cleanQty,
+      });
+    }
+
     setIsSaving(true);
     setSaveError(null);
     try {
-      const selections: BomMaterialSelection[] = selectedItemsList.map(
-        (item) => {
-          const parsedQty = Number(qtyById[item.id] ?? item.quantity);
-          return {
-            sourceItem: item,
-            quantity:
-              Number.isFinite(parsedQty) && parsedQty > 0
-                ? Math.round(parsedQty * 100) / 100
-                : item.quantity || 1,
-          };
-        }
-      );
-      await onConfirm(selections);
+      await onConfirm(selections, {
+        deductFromSpareStock:
+          sourceTab === 'spare_parts' ? deductFromSpareStock : false,
+      });
       onClose();
     } catch (err) {
       setSaveError(
@@ -247,7 +340,9 @@ export function MachineMaterialPickerModal({
                 id="bom-picker-title"
                 className="text-base font-bold text-slate-900"
               >
-                Chọn vật tư từ danh sách chung vào BOM
+                {sourceTab === 'spare_parts'
+                  ? 'Lấy linh kiện từ Tồn kho dự phòng vào BOM máy'
+                  : 'Chọn vật tư từ danh sách chung vào BOM'}
               </h2>
               <p className="text-xs text-slate-600 mt-0.5">
                 Máy / Dự án đích:{' '}
@@ -270,8 +365,51 @@ export function MachineMaterialPickerModal({
           </button>
         </div>
 
-        {/* Search & Machine Filter Toolbar */}
-        <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
+        {/* Source Tabs */}
+        <div className="px-5 pt-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleTabSwitch('purchase')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                sourceTab === 'purchase'
+                  ? 'border-[#2563EB] text-[#2563EB]'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Package className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Vật tư đặt mua ({purchaseMaterials.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleTabSwitch('spare_parts')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                sourceTab === 'spare_parts'
+                  ? 'border-emerald-600 text-emerald-700'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Tồn kho dự phòng ({sparePartMaterials.length})</span>
+            </button>
+          </div>
+
+          {sourceTab === 'spare_parts' && (
+            <label className="inline-flex items-center gap-2 pb-2 text-xs font-medium text-emerald-900 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={deductFromSpareStock}
+                onChange={(e) => setDeductFromSpareStock(e.target.checked)}
+                className="w-4 h-4 rounded border-emerald-400 text-emerald-600 cursor-pointer"
+              />
+              <span>Tự động trừ số lượng Tồn kho dự phòng khi lưu BOM</span>
+            </label>
+          )}
+        </div>
+
+        {/* Search & Filter Toolbar */}
+        <div className="px-5 py-3 bg-slate-50/60 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
           <div className="relative flex-1 min-w-[220px]">
             <Search
               className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -281,38 +419,70 @@ export function MachineMaterialPickerModal({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm theo tên tiếng Việt, tên tiếng Trung, quy cách..."
+              placeholder={
+                sourceTab === 'spare_parts'
+                  ? 'Tìm mã LK, tên Việt/Trung, quy cách, vị trí tủ/kệ...'
+                  : 'Tìm theo tên tiếng Việt, tên tiếng Trung, quy cách...'
+              }
               className="w-full h-9 pl-9 pr-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
             />
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <label
-              htmlFor="bom-picker-machine-filter"
-              className="text-xs font-medium text-slate-600 whitespace-nowrap"
-            >
-              Lọc theo máy:
-            </label>
-            <select
-              id="bom-picker-machine-filter"
-              value={machineFilter}
-              onChange={(e) => setMachineFilter(e.target.value)}
-              className="h-9 max-w-[240px] px-2.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-            >
-              <option value="all">Tất cả vật tư ({allMaterials.length})</option>
-              <option value="unassigned">Chưa gán máy nào</option>
-              {machines.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.code} — {m.name}
+          {sourceTab === 'purchase' ? (
+            <div className="flex items-center gap-2 shrink-0">
+              <label
+                htmlFor="bom-picker-machine-filter"
+                className="text-xs font-medium text-slate-600 whitespace-nowrap"
+              >
+                Lọc theo máy:
+              </label>
+              <select
+                id="bom-picker-machine-filter"
+                value={machineFilter}
+                onChange={(e) => setMachineFilter(e.target.value)}
+                className="h-9 max-w-[240px] px-2.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              >
+                <option value="all">
+                  Tất cả vật tư ({purchaseMaterials.length})
                 </option>
-              ))}
-              {unlinkedProjectNames.map((name) => (
-                <option key={`name:${name}`} value={`name:${name}`}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </div>
+                <option value="unassigned">Chưa gán máy nào</option>
+                {machines.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.code} — {m.name}
+                  </option>
+                ))}
+                {unlinkedProjectNames.map((name) => (
+                  <option key={`name:${name}`} value={`name:${name}`}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 shrink-0">
+              <label
+                htmlFor="bom-picker-category-filter"
+                className="text-xs font-medium text-slate-600 whitespace-nowrap"
+              >
+                Nhóm linh kiện:
+              </label>
+              <select
+                id="bom-picker-category-filter"
+                value={categoryFilter}
+                onChange={(e) =>
+                  setCategoryFilter(e.target.value as 'all' | SparePartCategory)
+                }
+                className="h-9 max-w-[220px] px-2.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              >
+                <option value="all">Tất cả nhóm</option>
+                {SPARE_PART_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {saveError && (
@@ -329,7 +499,9 @@ export function MachineMaterialPickerModal({
         <div className="flex-1 overflow-auto p-5">
           {filteredMaterials.length === 0 ? (
             <div className="border border-dashed border-slate-300 rounded-xl py-10 px-4 text-center text-xs text-slate-500">
-              Không tìm thấy vật tư phù hợp trong danh sách chung.
+              {sourceTab === 'spare_parts'
+                ? 'Không tìm thấy linh kiện phù hợp trong Tồn kho dự phòng.'
+                : 'Không tìm thấy vật tư phù hợp trong danh sách chung.'}
             </div>
           ) : (
             <div className="border border-slate-200 rounded-lg overflow-x-auto">
@@ -350,10 +522,18 @@ export function MachineMaterialPickerModal({
                       Tên vật tư (Việt - Trung)
                     </th>
                     <th className="py-2.5 px-3 min-w-[150px]">Quy cách</th>
-                    <th className="py-2.5 px-3 min-w-[140px]">Máy hiện tại</th>
-                    <th className="py-2.5 px-3 w-20 text-center">SL gốc</th>
+                    <th className="py-2.5 px-3 min-w-[140px]">
+                      {sourceTab === 'spare_parts'
+                        ? 'Mã & Vị trí kho'
+                        : 'Máy hiện tại'}
+                    </th>
+                    <th className="py-2.5 px-3 w-24 text-center">
+                      {sourceTab === 'spare_parts' ? 'Tồn sẵn có' : 'SL gốc'}
+                    </th>
                     <th className="py-2.5 px-3 w-36 text-center">
-                      SL cần dùng cho máy
+                      {sourceTab === 'spare_parts'
+                        ? 'SL xuất cho máy'
+                        : 'SL cần dùng cho máy'}
                     </th>
                   </tr>
                 </thead>
@@ -361,11 +541,22 @@ export function MachineMaterialPickerModal({
                   {filteredMaterials.map((item) => {
                     const checked = selectedIds.has(item.id);
                     const thumbSrc = resolveThumbSrc(item.imageUrl);
-                    const linkedMachine = findMachineForRecord(
-                      machines,
-                      item.machineId,
-                      item.projectName
-                    );
+                    const spareInfo =
+                      sourceTab === 'spare_parts'
+                        ? spareViewById.get(item.id)
+                        : undefined;
+                    const outOfSpareStock =
+                      sourceTab === 'spare_parts' &&
+                      deductFromSpareStock &&
+                      item.quantity <= 0;
+                    const linkedMachine =
+                      sourceTab === 'purchase'
+                        ? findMachineForRecord(
+                            machines,
+                            item.machineId,
+                            item.projectName
+                          )
+                        : undefined;
                     const isAlreadyInTarget =
                       currentMachineBomKeys.has(item.id) ||
                       currentMachineBomKeys.has(
@@ -378,16 +569,21 @@ export function MachineMaterialPickerModal({
                       <tr
                         key={item.id}
                         className={`align-middle transition-colors ${
-                          checked ? 'bg-blue-50/50' : 'hover:bg-slate-50/70'
+                          outOfSpareStock
+                            ? 'bg-slate-50/70 opacity-60'
+                            : checked
+                            ? 'bg-blue-50/50'
+                            : 'hover:bg-slate-50/70'
                         }`}
                       >
                         <td className="py-2.5 px-3 text-center">
                           <input
                             type="checkbox"
                             checked={checked}
-                            onChange={() => toggleItem(item.id)}
+                            disabled={outOfSpareStock}
+                            onChange={() => toggleItem(item)}
                             aria-label={`Chọn ${item.name}`}
-                            className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                            className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer disabled:cursor-not-allowed"
                           />
                         </td>
                         <td className="py-2 px-2.5 text-center">
@@ -395,6 +591,7 @@ export function MachineMaterialPickerModal({
                             <img
                               src={thumbSrc}
                               alt={item.name}
+                              referrerPolicy="no-referrer"
                               className="w-10 h-10 object-cover rounded border border-slate-200 mx-auto bg-white"
                             />
                           ) : (
@@ -407,8 +604,10 @@ export function MachineMaterialPickerModal({
                           )}
                         </td>
                         <td
-                          className="py-2.5 px-3 cursor-pointer"
-                          onClick={() => toggleItem(item.id)}
+                          className={`py-2.5 px-3 ${
+                            outOfSpareStock ? 'cursor-not-allowed' : 'cursor-pointer'
+                          }`}
+                          onClick={() => toggleItem(item)}
                         >
                           <div className="font-semibold text-slate-900 leading-snug">
                             {item.name}
@@ -421,7 +620,9 @@ export function MachineMaterialPickerModal({
                           {isAlreadyInTarget && (
                             <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-emerald-50 border border-emerald-200 text-emerald-700">
                               <Check className="w-2.5 h-2.5" />
-                              Đã có trong BOM máy này (sẽ cập nhật SL)
+                              {sourceTab === 'spare_parts'
+                                ? 'Đã có trong BOM (sẽ cộng thêm SL)'
+                                : 'Đã có trong BOM máy này (sẽ cập nhật SL)'}
                             </span>
                           )}
                         </td>
@@ -429,7 +630,16 @@ export function MachineMaterialPickerModal({
                           {item.specCode || '—'}
                         </td>
                         <td className="py-2.5 px-3 text-slate-600">
-                          {linkedMachine ? (
+                          {sourceTab === 'spare_parts' && spareInfo ? (
+                            <div className="space-y-0.5">
+                              <span className="inline-block px-1.5 py-0.5 font-mono font-bold text-[11px] rounded bg-slate-100 border border-slate-200 text-slate-800">
+                                {spareInfo.partCode}
+                              </span>
+                              <div className="text-[11px] text-slate-600">
+                                {spareInfo.location || 'Chưa ghi tủ/kệ'}
+                              </div>
+                            </div>
+                          ) : linkedMachine ? (
                             <span className="inline-block px-2 py-0.5 text-[11px] font-medium rounded bg-slate-100 border border-slate-200 text-slate-700">
                               {linkedMachine.code} — {linkedMachine.name}
                             </span>
@@ -443,8 +653,24 @@ export function MachineMaterialPickerModal({
                             </span>
                           )}
                         </td>
-                        <td className="py-2.5 px-3 text-center font-mono text-slate-700 whitespace-nowrap">
-                          {item.quantity} {normalizeMaterialUnit(item.unit)}
+                        <td className="py-2.5 px-3 text-center font-mono whitespace-nowrap">
+                          {sourceTab === 'spare_parts' ? (
+                            <span
+                              className={`font-bold ${
+                                item.quantity <= 0
+                                  ? 'text-red-600'
+                                  : item.quantity <= (spareInfo?.minStock ?? 0)
+                                  ? 'text-amber-700'
+                                  : 'text-emerald-700'
+                              }`}
+                            >
+                              {item.quantity} {normalizeMaterialUnit(item.unit)}
+                            </span>
+                          ) : (
+                            <span className="text-slate-700">
+                              {item.quantity} {normalizeMaterialUnit(item.unit)}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-center">
                           <div className="inline-flex items-center gap-1.5">
@@ -452,12 +678,16 @@ export function MachineMaterialPickerModal({
                               type="number"
                               min="0.01"
                               step="any"
-                              value={qtyById[item.id] ?? String(item.quantity)}
-                              onChange={(e) =>
-                                handleQtyChange(item.id, e.target.value)
+                              disabled={outOfSpareStock}
+                              max={
+                                sourceTab === 'spare_parts' && deductFromSpareStock
+                                  ? item.quantity
+                                  : undefined
                               }
+                              value={qtyById[item.id] ?? String(item.quantity)}
+                              onChange={(e) => handleQtyChange(item, e.target.value)}
                               aria-label={`Số lượng cần dùng cho ${item.name}`}
-                              className={`w-20 h-8 px-2 text-center font-mono font-semibold rounded border text-xs focus:outline-none focus:ring-2 focus:ring-blue-600/20 ${
+                              className={`w-20 h-8 px-2 text-center font-mono font-semibold rounded border text-xs focus:outline-none focus:ring-2 focus:ring-blue-600/20 disabled:opacity-50 ${
                                 checked
                                   ? 'border-blue-400 bg-white text-blue-900'
                                   : 'border-slate-300 bg-slate-50 text-slate-700'
@@ -484,7 +714,7 @@ export function MachineMaterialPickerModal({
             <span className="font-mono font-bold text-blue-700">
               {selectedItemsList.length}
             </span>{' '}
-            vật tư để đưa vào BOM của{' '}
+            {sourceTab === 'spare_parts' ? 'linh kiện từ Tồn kho dự phòng' : 'vật tư'} để đưa vào BOM của{' '}
             <span className="font-semibold text-slate-900">{machine.name}</span>
           </div>
 
@@ -501,7 +731,11 @@ export function MachineMaterialPickerModal({
               type="button"
               disabled={selectedItemsList.length === 0 || isSaving}
               onClick={() => void handleSubmit()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg cursor-pointer disabled:opacity-50"
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white rounded-lg cursor-pointer disabled:opacity-50 ${
+                sourceTab === 'spare_parts'
+                  ? 'bg-emerald-700 hover:bg-emerald-800'
+                  : 'bg-[#2563EB] hover:bg-blue-700'
+              }`}
             >
               {isSaving ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -509,7 +743,11 @@ export function MachineMaterialPickerModal({
                 <PackagePlus className="w-3.5 h-3.5" />
               )}
               <span>
-                {isSaving ? 'Đang lưu BOM...' : 'Thêm vào BOM của máy'}
+                {isSaving
+                  ? 'Đang lưu BOM...'
+                  : sourceTab === 'spare_parts' && deductFromSpareStock
+                  ? 'Xuất kho & Thêm vào BOM'
+                  : 'Thêm vào BOM của máy'}
               </span>
             </button>
           </div>

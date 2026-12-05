@@ -9,6 +9,7 @@ import {
   WorkTask,
 } from '../types/workplan';
 import { escapeCsvCell } from './overtime';
+import { isSparePartProject, parseSparePartNotes } from './spareParts';
 import {
   StorageLike,
   clampProgress,
@@ -370,10 +371,21 @@ export interface BomMaterialSelection {
   quantity: number;
 }
 
+export interface SparePartBomDeduction {
+  spareItemId: string;
+  partCode: string;
+  name: string;
+  previousQuantity: number;
+  deductedQuantity: number;
+  nextQuantity: number;
+  unit: string;
+}
+
 /**
  * Chuẩn bị danh sách bản ghi MaterialItem để thêm vào BOM của một máy cụ thể:
- * - Nếu máy đã có vật tư trùng ID hoặc trùng (Tên + Quy cách) trong BOM -> cập nhật số lượng mới.
+ * - Nếu máy đã có vật tư trùng ID hoặc trùng (Tên + Quy cách) trong BOM -> cập nhật số lượng mới (hoặc cộng dồn nếu xuất thêm từ Tồn kho).
  * - Nếu vật tư gốc chưa gắn cho máy nào (!machineId && !projectName) -> gán trực tiếp sang máy này.
+ * - Nếu vật tư gốc thuộc Tồn kho dự phòng ([SPARE_PART]) -> làm sạch ghi chú [SP_META], đánh dấu "Đã về kho" trong BOM và tùy chọn trừ tồn kho dự phòng.
  * - Nếu vật tư gốc đang thuộc máy khác -> nhân bản thành bản ghi BOM riêng cho máy hiện tại (không làm mất BOM máy kia).
  */
 export function buildBomMaterialsForMachine(
@@ -381,15 +393,20 @@ export function buildBomMaterialsForMachine(
   selections: BomMaterialSelection[],
   existingMaterials: MaterialItem[],
   createUniqueId: (index: number) => string,
-  todayIso: string = getTodayIsoDate()
+  todayIso: string = getTodayIsoDate(),
+  options?: { deductFromSpareStock?: boolean }
 ): {
   itemsToUpsert: MaterialItem[];
+  spareStockUpdates: MaterialItem[];
+  spareDeductions: SparePartBomDeduction[];
   updatedCount: number;
   attachedUnassignedCount: number;
   clonedCount: number;
 } {
-  const existingMachineBom = existingMaterials.filter((m) =>
-    isRecordLinkedToMachine(machine, m.machineId, m.projectName)
+  const existingMachineBom = existingMaterials.filter(
+    (m) =>
+      !isSparePartProject(m.projectName) &&
+      isRecordLinkedToMachine(machine, m.machineId, m.projectName)
   );
   const bomById = new Map(existingMachineBom.map((m) => [m.id, m]));
   const bomByNameSpec = new Map<string, MaterialItem>();
@@ -403,6 +420,8 @@ export function buildBomMaterialsForMachine(
   }
 
   const itemsToUpsert: MaterialItem[] = [];
+  const spareStockUpdatesMap = new Map<string, MaterialItem>();
+  const spareDeductions: SparePartBomDeduction[] = [];
   let updatedCount = 0;
   let attachedUnassignedCount = 0;
   let clonedCount = 0;
@@ -414,24 +433,74 @@ export function buildBomMaterialsForMachine(
         ? Math.round(qtyNum * 100) / 100
         : 1;
     const src = sel.sourceItem;
+    const isFromSpare = isSparePartProject(src.projectName);
     const key = `${normalizeMachineName(src.name)}||${normalizeMachineName(
       src.specCode || ''
     )}`;
     const existingTarget = bomById.get(src.id) || bomByNameSpec.get(key);
 
+    if (isFromSpare && options?.deductFromSpareStock) {
+      const currentSpare = spareStockUpdatesMap.get(src.id) ?? src;
+      const available =
+        Number.isFinite(currentSpare.quantity) && currentSpare.quantity > 0
+          ? currentSpare.quantity
+          : 0;
+      const deductQty = Math.min(available, cleanQty);
+      if (deductQty > 0) {
+        const nextQty = Math.max(
+          0,
+          Math.round((available - deductQty) * 100) / 100
+        );
+        const updatedSpare: MaterialItem = {
+          ...currentSpare,
+          quantity: nextQty,
+          updatedAt: todayIso,
+        };
+        spareStockUpdatesMap.set(src.id, updatedSpare);
+        const meta = parseSparePartNotes(src.notes);
+        spareDeductions.push({
+          spareItemId: src.id,
+          partCode: meta.partCode || 'LK',
+          name: src.name,
+          previousQuantity: available,
+          deductedQuantity: deductQty,
+          nextQuantity: nextQty,
+          unit: src.unit,
+        });
+      }
+    }
+
+    const spareMeta = isFromSpare ? parseSparePartNotes(src.notes) : null;
+    const spareCleanNote = spareMeta
+      ? [
+          `Xuất từ Tồn kho [${spareMeta.partCode || 'Dự phòng'}]`,
+          spareMeta.location ? `Vị trí: ${spareMeta.location}` : '',
+          spareMeta.userNote || '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : src.notes;
+
     if (existingTarget) {
       updatedCount += 1;
+      const nextBomQty = isFromSpare
+        ? Math.round((existingTarget.quantity + cleanQty) * 100) / 100
+        : cleanQty;
       itemsToUpsert.push({
         ...existingTarget,
-        quantity: cleanQty,
+        quantity: nextBomQty,
         machineId: machine.id,
         projectName: machine.name,
+        status: isFromSpare ? 'Đã về kho' : existingTarget.status,
+        notes: isFromSpare
+          ? [existingTarget.notes, spareCleanNote].filter(Boolean).join('\n')
+          : existingTarget.notes,
         updatedAt: todayIso,
       });
       return;
     }
 
-    const isUnassigned = !src.machineId && !src.projectName.trim();
+    const isUnassigned = !isFromSpare && !src.machineId && !src.projectName.trim();
     if (isUnassigned) {
       attachedUnassignedCount += 1;
       itemsToUpsert.push({
@@ -451,13 +520,16 @@ export function buildBomMaterialsForMachine(
       quantity: cleanQty,
       machineId: machine.id,
       projectName: machine.name,
-      status: 'Cần đặt',
+      status: isFromSpare ? 'Đã về kho' : 'Cần đặt',
+      notes: isFromSpare ? spareCleanNote : src.notes,
       updatedAt: todayIso,
     });
   });
 
   return {
     itemsToUpsert,
+    spareStockUpdates: Array.from(spareStockUpdatesMap.values()),
+    spareDeductions,
     updatedCount,
     attachedUnassignedCount,
     clonedCount,

@@ -65,7 +65,7 @@ export function sanitizeSafeHttpUrl(raw?: string | null): string | undefined {
   return undefined;
 }
 
-function isGoogleDriveOrImageHostUrl(url: string): boolean {
+export function isGoogleDriveOrImageHostUrl(url: string): boolean {
   return /(?:drive\.google\.com|lh3\.googleusercontent\.com|docs\.google\.com)/i.test(
     url
   );
@@ -149,14 +149,20 @@ export function normalizeMaterialUnit(rawUnit?: unknown): string {
 
 export function parseQuantityAndUnit(
   rawQty: unknown,
-  rawUnit?: unknown
+  rawUnit?: unknown,
+  options?: { allowZero?: boolean }
 ): { quantity: number; unit: string } {
+  const allowZero = Boolean(options?.allowZero);
   const explicitUnit =
     rawUnit !== null && rawUnit !== undefined ? String(rawUnit).trim() : '';
   const hasNonLegacyExplicitUnit =
     explicitUnit.length > 0 && !/^c[aá]i$/i.test(explicitUnit);
 
-  if (typeof rawQty === 'number' && Number.isFinite(rawQty) && rawQty > 0) {
+  if (
+    typeof rawQty === 'number' &&
+    Number.isFinite(rawQty) &&
+    (allowZero ? rawQty >= 0 : rawQty > 0)
+  ) {
     return {
       quantity: Math.round(rawQty * 100) / 100,
       unit: normalizeMaterialUnit(explicitUnit),
@@ -186,8 +192,10 @@ export function parseQuantityAndUnit(
       resolvedUnit = normalizeMaterialUnit(embeddedUnit);
     }
 
+    const isValidNum =
+      Number.isFinite(num) && (allowZero ? num >= 0 : num > 0);
     return {
-      quantity: Number.isFinite(num) && num > 0 ? Math.round(num * 100) / 100 : 1,
+      quantity: isValidNum ? Math.round(num * 100) / 100 : 1,
       unit: resolvedUnit,
     };
   }
@@ -200,9 +208,10 @@ export function parseQuantityAndUnit(
 
 export function formatMaterialQuantityWithUnit(
   quantity: number | string,
-  unit?: unknown
+  unit?: unknown,
+  options?: { allowZero?: boolean }
 ): string {
-  const parsed = parseQuantityAndUnit(quantity, unit);
+  const parsed = parseQuantityAndUnit(quantity, unit, options);
   return `${parsed.quantity} ${parsed.unit}`;
 }
 
@@ -250,7 +259,7 @@ export function extractCellHyperlink(
   return undefined;
 }
 
-function getCellText(cell: XLSX.CellObject | undefined): string {
+export function getCellText(cell: XLSX.CellObject | undefined): string {
   if (!cell) return '';
   if (cell.v !== undefined && cell.v !== null) {
     return String(cell.v).trim();

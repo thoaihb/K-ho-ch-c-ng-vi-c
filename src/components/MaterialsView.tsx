@@ -1,6 +1,7 @@
-import { ChangeEvent, ClipboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, ClipboardEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   Check,
   Circle,
   Copy,
@@ -53,6 +54,13 @@ import {
   sanitizeSafeHttpUrl,
 } from '../utils/materialExcel';
 import { computeMaterialStats, filterMaterials } from '../utils/operations';
+import {
+  SPARE_PART_CATEGORIES,
+  SparePartCategory,
+  generateNextSparePartCode,
+  normalizeSparePartCategory,
+  toSparePartViewItem,
+} from '../utils/spareParts';
 import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
 import { MaterialPurchaseRequestModal } from './MaterialPurchaseRequestModal';
 import {
@@ -60,8 +68,18 @@ import {
   MaterialsExcelImportModal,
 } from './MaterialsExcelImportModal';
 
+export interface AddToSparePartsInput {
+  partCode: string;
+  location: string;
+  category: SparePartCategory;
+  minStock: number;
+  addQuantity: number;
+  userNote?: string;
+}
+
 interface MaterialsViewProps {
   items: MaterialItem[];
+  existingSpareParts?: MaterialItem[];
   machines: MachineProject[];
   materialError?: AuditLogErrorState | null;
   isNormalizingPcs?: boolean;
@@ -70,6 +88,10 @@ interface MaterialsViewProps {
   onOpenAddModal: () => void;
   onEditItem: (item: MaterialItem) => void;
   onStatusChange: (id: string, status: MaterialStatus) => void;
+  onAddToSpareParts?: (
+    item: MaterialItem,
+    input: AddToSparePartsInput
+  ) => Promise<void>;
   onUpdateItemImage: (item: MaterialItem, nextImageUrl: string) => Promise<void>;
   onDeleteItem: (id: string) => void;
   onImportExcelBatch: (
@@ -114,6 +136,7 @@ function resolveMaterialImageSrc(raw?: string): string {
 
 export function MaterialsView({
   items,
+  existingSpareParts = [],
   machines,
   materialError = null,
   isNormalizingPcs = false,
@@ -122,6 +145,7 @@ export function MaterialsView({
   onOpenAddModal,
   onEditItem,
   onStatusChange,
+  onAddToSpareParts,
   onUpdateItemImage,
   onDeleteItem,
   onImportExcelBatch,
@@ -162,6 +186,97 @@ export function MaterialsView({
     useState<MaterialExcelImportMode>('merge');
   const [isPurchaseRequestOpen, setIsPurchaseRequestOpen] = useState(false);
   const [isQuantitySqlModalOpen, setIsQuantitySqlModalOpen] = useState(false);
+  const [spareTransferItem, setSpareTransferItem] =
+    useState<MaterialItem | null>(null);
+  const [transferPartCode, setTransferPartCode] = useState('');
+  const [transferLocation, setTransferLocation] = useState('');
+  const [transferCategory, setTransferCategory] =
+    useState<SparePartCategory>('Linh kiện chung');
+  const [transferMinStock, setTransferMinStock] = useState('2');
+  const [transferQty, setTransferQty] = useState('1');
+  const [transferNote, setTransferNote] = useState('');
+  const [isTransferringSpare, setIsTransferringSpare] = useState(false);
+  const [transferError, setTransferError] = useState<string | null>(null);
+
+  const spareViews = useMemo(
+    () => existingSpareParts.map((sp, idx) => toSparePartViewItem(sp, idx)),
+    [existingSpareParts]
+  );
+
+  const openTransferToSpareModal = (item: MaterialItem) => {
+    const normName = item.name.trim().toLowerCase().replace(/\s+/g, ' ');
+    const normSpec = (item.specCode || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const matched = spareViews.find(
+      (sp) =>
+        `${sp.name.trim().toLowerCase().replace(/\s+/g, ' ')}||${sp.specCode
+          .trim()
+          .toLowerCase()
+          .replace(/\s+/g, ' ')}` === `${normName}||${normSpec}`
+    );
+
+    setSpareTransferItem(item);
+    setTransferPartCode(
+      matched ? matched.partCode : generateNextSparePartCode(spareViews)
+    );
+    setTransferLocation(matched ? matched.location : '');
+    setTransferCategory(
+      matched
+        ? matched.category
+        : normalizeSparePartCategory(`${item.name} ${item.specCode}`)
+    );
+    setTransferMinStock(matched ? String(matched.minStock) : '2');
+    setTransferQty(String(item.quantity > 0 ? item.quantity : 1));
+    setTransferNote(
+      matched
+        ? matched.userNote
+        : item.projectName
+        ? `Nhập từ đơn: ${item.projectName}`
+        : ''
+    );
+    setTransferError(null);
+    setIsTransferringSpare(false);
+  };
+
+  const handleSubmitTransferToSpare = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!spareTransferItem || !onAddToSpareParts) return;
+    const qtyNum = Number(transferQty);
+    const minNum = Number(transferMinStock);
+    if (!transferPartCode.trim()) {
+      setTransferError('Vui lòng nhập mã linh kiện dự phòng.');
+      return;
+    }
+    if (!Number.isFinite(qtyNum) || qtyNum <= 0) {
+      setTransferError('Số lượng cộng vào tồn kho phải lớn hơn 0.');
+      return;
+    }
+    if (!Number.isFinite(minNum) || minNum < 0) {
+      setTransferError('Định mức tối thiểu phải >= 0.');
+      return;
+    }
+
+    setTransferError(null);
+    setIsTransferringSpare(true);
+    try {
+      await onAddToSpareParts(spareTransferItem, {
+        partCode: transferPartCode.trim(),
+        location: transferLocation.trim(),
+        category: transferCategory,
+        minStock: Math.round(minNum * 100) / 100,
+        addQuantity: Math.round(qtyNum * 100) / 100,
+        userNote: transferNote.trim(),
+      });
+      setSpareTransferItem(null);
+    } catch (err) {
+      setTransferError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể cộng vật tư vào Tồn kho dự phòng.'
+      );
+    } finally {
+      setIsTransferringSpare(false);
+    }
+  };
 
   const isQuantityNumericError = Boolean(
     materialError &&
@@ -1083,6 +1198,16 @@ export function MaterialsView({
                               </button>
                             );
                           })}
+                          {item.status === 'Đã về kho' && onAddToSpareParts && (
+                            <button
+                              type="button"
+                              onClick={() => openTransferToSpareModal(item)}
+                              className="mt-1 w-full inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <Archive className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              <span>Cộng vào Tồn kho dự phòng</span>
+                            </button>
+                          )}
                         </div>
                       </td>
 
@@ -1335,6 +1460,16 @@ export function MaterialsView({
                         </button>
                       );
                     })}
+                    {item.status === 'Đã về kho' && onAddToSpareParts && (
+                      <button
+                        type="button"
+                        onClick={() => openTransferToSpareModal(item)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded cursor-pointer"
+                      >
+                        <Archive className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Cộng vào Tồn kho dự phòng</span>
+                      </button>
+                    )}
                   </div>
 
                   {item.notes && (
@@ -1581,6 +1716,213 @@ NOTIFY pgrst, 'reload schema';`}
                 </button>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Move/Add to Spare Parts Modal */}
+      {spareTransferItem && onAddToSpareParts && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mat-to-spare-title"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg overflow-hidden shadow-2xl">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+                  <Archive className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2
+                    id="mat-to-spare-title"
+                    className="text-base font-bold text-slate-900"
+                  >
+                    Cộng vào Tồn kho dự phòng
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Tự động cộng dồn nếu trùng mã / tên quy cách hoặc tạo mã mới
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSpareTransferItem(null)}
+                disabled={isTransferringSpare}
+                aria-label="Đóng hộp thoại cộng tồn kho"
+                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md cursor-pointer"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSubmitTransferToSpare}
+              className="p-5 space-y-4"
+            >
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1">
+                <div className="text-sm font-bold text-slate-900">
+                  {spareTransferItem.name}
+                </div>
+                {spareTransferItem.nameCn && (
+                  <div className="text-xs text-slate-500">
+                    {spareTransferItem.nameCn}
+                  </div>
+                )}
+                {spareTransferItem.specCode && (
+                  <div className="text-xs font-mono text-slate-600">
+                    {spareTransferItem.specCode}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="sp-transfer-code"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Mã linh kiện <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    id="sp-transfer-code"
+                    type="text"
+                    value={transferPartCode}
+                    onChange={(e) => setTransferPartCode(e.target.value)}
+                    className="w-full h-9 px-3 text-xs font-mono font-bold bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="sp-transfer-cat"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Nhóm linh kiện
+                  </label>
+                  <select
+                    id="sp-transfer-cat"
+                    value={transferCategory}
+                    onChange={(e) =>
+                      setTransferCategory(e.target.value as SparePartCategory)
+                    }
+                    className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  >
+                    {SPARE_PART_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-1">
+                  <label
+                    htmlFor="sp-transfer-qty"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    SL nhập kho ({normalizeMaterialUnit(spareTransferItem.unit)})
+                  </label>
+                  <input
+                    id="sp-transfer-qty"
+                    type="number"
+                    min="0.01"
+                    step="any"
+                    value={transferQty}
+                    onChange={(e) => setTransferQty(e.target.value)}
+                    className="w-full h-9 px-3 text-xs font-mono font-bold bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                </div>
+
+                <div className="sm:col-span-1">
+                  <label
+                    htmlFor="sp-transfer-min"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Định mức tối thiểu
+                  </label>
+                  <input
+                    id="sp-transfer-min"
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={transferMinStock}
+                    onChange={(e) => setTransferMinStock(e.target.value)}
+                    className="w-full h-9 px-3 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                </div>
+
+                <div className="sm:col-span-1">
+                  <label
+                    htmlFor="sp-transfer-loc"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Vị trí lưu kho
+                  </label>
+                  <input
+                    id="sp-transfer-loc"
+                    type="text"
+                    placeholder="Tủ A - Ngăn 2"
+                    value={transferLocation}
+                    onChange={(e) => setTransferLocation(e.target.value)}
+                    className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="sp-transfer-note"
+                  className="block text-xs font-semibold text-slate-700 mb-1.5"
+                >
+                  Ghi chú tồn kho
+                </label>
+                <input
+                  id="sp-transfer-note"
+                  type="text"
+                  value={transferNote}
+                  onChange={(e) => setTransferNote(e.target.value)}
+                  className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                />
+              </div>
+
+              {transferError && (
+                <div
+                  role="alert"
+                  className="bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-xs text-red-800"
+                >
+                  {transferError}
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSpareTransferItem(null)}
+                  disabled={isTransferringSpare}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={isTransferringSpare}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer disabled:opacity-50"
+                >
+                  {isTransferringSpare && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  <span>
+                    {isTransferringSpare
+                      ? 'Đang cộng kho...'
+                      : 'Xác nhận cộng vào Tồn kho'}
+                  </span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

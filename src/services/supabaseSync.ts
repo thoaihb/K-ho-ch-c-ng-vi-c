@@ -375,7 +375,13 @@ export function mapMaterialFromRow(row: MaterialRow): MaterialItem {
       : driveId
       ? getGoogleDriveDirectImageUrl(driveId)
       : rawImageUrl;
-  const parsedQty = parseQuantityAndUnit(row.quantity, row.unit);
+  const isSparePart = String(row.project_name || '')
+    .trim()
+    .toUpperCase()
+    .startsWith('[SPARE_PART]');
+  const parsedQty = parseQuantityAndUnit(row.quantity, row.unit, {
+    allowZero: isSparePart,
+  });
 
   return {
     id: row.id,
@@ -403,11 +409,18 @@ export function mapMaterialToRow(
     (!validMachineIds || validMachineIds.has(item.machineId))
       ? item.machineId
       : null;
+  const isSparePart = String(item.projectName || '')
+    .trim()
+    .toUpperCase()
+    .startsWith('[SPARE_PART]');
   const rawQty = Number(item.quantity);
-  const safeQty =
-    Number.isFinite(rawQty) && rawQty > 0
-      ? Math.max(0.01, Math.round(rawQty * 100) / 100)
-      : 1;
+  const safeQty = isSparePart
+    ? Number.isFinite(rawQty) && rawQty >= 0
+      ? Math.round(rawQty * 100) / 100
+      : 0
+    : Number.isFinite(rawQty) && rawQty > 0
+    ? Math.max(0.01, Math.round(rawQty * 100) / 100)
+    : 1;
 
   return stripUndefinedFields<Omit<MaterialRow, 'updated_at'>>({
     id: item.id,
@@ -1628,7 +1641,13 @@ export async function syncNormalizeMaterialsPcsBatch(
     if (!rawUnit || /^c[aá]i$/i.test(rawUnit)) {
       convertedToPcsCount += 1;
     }
-    const quantityText = formatMaterialQuantityWithUnit(item.quantity, nextUnit);
+    const isSpare = String(item.projectName || '')
+      .trim()
+      .toUpperCase()
+      .startsWith('[SPARE_PART]');
+    const quantityText = formatMaterialQuantityWithUnit(item.quantity, nextUnit, {
+      allowZero: isSpare,
+    });
     return {
       id: item.id,
       quantityText,

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Archive,
   ClipboardList,
   ExternalLink,
   History,
@@ -27,7 +28,10 @@ import {
 } from '../utils/machines';
 import { normalizeMaterialUnit, sanitizeSafeHttpUrl } from '../utils/materialExcel';
 import { clampProgress, formatDateVi, formatFileSize } from '../utils/workplan';
-import { MachineMaterialPickerModal } from './MachineMaterialPickerModal';
+import {
+  BomPickerSourceTab,
+  MachineMaterialPickerModal,
+} from './MachineMaterialPickerModal';
 
 interface MachineDetailModalProps {
   machine: MachineProject | null;
@@ -43,7 +47,8 @@ interface MachineDetailModalProps {
   onQuickAddMaterial: (machine: MachineProject) => void;
   onAddMaterialsToBom?: (
     machine: MachineProject,
-    selections: BomMaterialSelection[]
+    selections: BomMaterialSelection[],
+    options?: { deductFromSpareStock?: boolean }
   ) => Promise<void>;
   onQuickAddIncident: (machine: MachineProject) => void;
   onPreviewAttachment: (attachment: AttachmentItem) => void;
@@ -90,20 +95,21 @@ export function MachineDetailModal({
   onQuickAddIncident,
   onPreviewAttachment,
 }: MachineDetailModalProps) {
-  const [isBomPickerOpen, setIsBomPickerOpen] = useState(false);
+  const [bomPickerSource, setBomPickerSource] =
+    useState<BomPickerSourceTab | null>(null);
 
   useEffect(() => {
-    setIsBomPickerOpen(false);
+    setBomPickerSource(null);
   }, [machine?.id]);
 
   useEffect(() => {
-    if (!machine || isBomPickerOpen) return;
+    if (!machine || bomPickerSource !== null) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [machine, isBomPickerOpen, onClose]);
+  }, [machine, bomPickerSource, onClose]);
 
   const memberMap = useMemo(
     () => new Map(members.map((m) => [m.id, m])),
@@ -361,14 +367,24 @@ export function MachineDetailModal({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {onAddMaterialsToBom && (
-                  <button
-                    type="button"
-                    onClick={() => setIsBomPickerOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg cursor-pointer"
-                  >
-                    <PackagePlus className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>+ Chọn từ danh sách vật tư chung</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setBomPickerSource('spare_parts')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg cursor-pointer"
+                    >
+                      <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Lấy từ Tồn kho dự phòng</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBomPickerSource('purchase')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg cursor-pointer"
+                    >
+                      <PackagePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>+ Chọn từ danh sách vật tư chung</span>
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
@@ -657,12 +673,15 @@ export function MachineDetailModal({
 
       {onAddMaterialsToBom && (
         <MachineMaterialPickerModal
-          isOpen={isBomPickerOpen}
+          isOpen={bomPickerSource !== null}
           machine={machine}
           allMaterials={materials}
           machines={allMachines && allMachines.length > 0 ? allMachines : [machine]}
-          onClose={() => setIsBomPickerOpen(false)}
-          onConfirm={(selections) => onAddMaterialsToBom(machine, selections)}
+          initialSource={bomPickerSource ?? 'purchase'}
+          onClose={() => setBomPickerSource(null)}
+          onConfirm={(selections, options) =>
+            onAddMaterialsToBom(machine, selections, options)
+          }
         />
       )}
     </div>

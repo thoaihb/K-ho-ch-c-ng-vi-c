@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import {
+  Archive,
   BarChart3,
   Boxes,
   ChevronLeft,
@@ -40,6 +41,7 @@ const NAV_ITEMS: Array<{
   { id: 'workplan', label: 'Kế hoạch công việc', icon: ClipboardList },
   { id: 'overtime', label: 'Báo giờ tăng ca', icon: Clock },
   { id: 'materials', label: 'Vật tư & Linh kiện', icon: Package },
+  { id: 'spare-parts', label: 'Tồn kho (Linh kiện dự phòng)', icon: Archive },
   { id: 'incidents', label: 'Nhật ký sự cố & Xử lý', icon: Wrench },
   { id: 'audit', label: 'Lịch sử thay đổi', icon: History },
   { id: 'summary', label: 'Tổng hợp & Xuất dữ liệu', icon: BarChart3 },

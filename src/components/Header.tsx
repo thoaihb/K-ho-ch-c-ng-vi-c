@@ -35,6 +35,7 @@ const SECTION_TITLES: Record<AppSection, string> = {
   workplan: 'Kế hoạch công việc',
   overtime: 'Báo giờ tăng ca',
   materials: 'Vật tư & Linh kiện',
+  'spare-parts': 'Tồn kho (Linh kiện dự phòng)',
   incidents: 'Nhật ký sự cố & Xử lý',
   audit: 'Lịch sử thay đổi (Audit Log)',
   drive: 'Google Drive',
