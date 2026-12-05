@@ -40,7 +40,7 @@ export function FilterToolbar({
   return (
     <section
       aria-label="Bộ lọc công việc"
-      className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3"
+      className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3"
     >
       <div className="flex flex-wrap items-center gap-3">
         <div

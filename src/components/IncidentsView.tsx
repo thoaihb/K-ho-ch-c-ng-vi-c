@@ -1,13 +1,17 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
   Circle,
+  Eye,
   Paperclip,
   Pencil,
   Plus,
   RotateCcw,
   Search,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -108,51 +112,75 @@ export function IncidentsView({
 
   return (
     <div className="space-y-5">
-      {/* Summary Strip */}
+      {/* 4 Soft Gradient Tiered KPI Cards */}
       <section
         aria-label="Thống kê sự cố kỹ thuật"
-        className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-lg"
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
       >
-        <div className="px-4 py-3.5 border-r border-b lg:border-b-0 border-slate-200">
-          <p className="text-xs font-medium text-slate-500">Tổng số sự cố</p>
-          <p
-            data-testid="incidents-total-count"
-            className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900"
-          >
-            {stats.total}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Đã ghi nhận trong nhật ký</p>
+        {/* Thẻ 1 – Tổng số sự cố */}
+        <div className="bg-gradient-to-br from-slate-50 to-indigo-50/70 border border-indigo-200/70 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+          <div>
+            <p className="text-xs font-semibold text-slate-600">Tổng số sự cố</p>
+            <p
+              data-testid="incidents-total-count"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900"
+            >
+              {stats.total}
+            </p>
+            <p className="mt-1.5 text-xs text-slate-500 font-medium">Đã ghi nhận trong nhật ký</p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-indigo-100/80 border border-indigo-200/60 text-indigo-700 flex items-center justify-center shrink-0 shadow-xs">
+            <Wrench className="w-5 h-5" aria-hidden="true" />
+          </div>
         </div>
 
-        <div className="px-4 py-3.5 border-b lg:border-b-0 lg:border-r border-slate-200">
-          <p className="text-xs font-medium text-red-700">Đang xử lý</p>
-          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-            {stats.inProgress}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Cần ưu tiên khắc phục</p>
+        {/* Thẻ 2 – Đang xử lý */}
+        <div className="bg-gradient-to-br from-red-50/90 to-rose-50/70 border border-red-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+          <div>
+            <p className="text-xs font-semibold text-red-700">Đang xử lý</p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-red-700">
+              {stats.inProgress}
+            </p>
+            <p className="mt-1.5 text-xs text-red-600/90 font-medium">Cần ưu tiên khắc phục</p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-red-100/80 border border-red-200/70 text-red-700 flex items-center justify-center shrink-0 shadow-xs">
+            <AlertTriangle className="w-5 h-5" aria-hidden="true" />
+          </div>
         </div>
 
-        <div className="px-4 py-3.5 border-r border-slate-200">
-          <p className="text-xs font-medium text-amber-700">Theo dõi thêm</p>
-          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-            {stats.monitoring}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Kiểm tra độ ổn định</p>
+        {/* Thẻ 3 – Theo dõi thêm */}
+        <div className="bg-gradient-to-br from-amber-50/90 to-orange-50/70 border border-amber-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+          <div>
+            <p className="text-xs font-semibold text-amber-700">Theo dõi thêm</p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-amber-700">
+              {stats.monitoring}
+            </p>
+            <p className="mt-1.5 text-xs text-amber-600/90 font-medium">Kiểm tra độ ổn định</p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-amber-100/80 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0 shadow-xs">
+            <Eye className="w-5 h-5" aria-hidden="true" />
+          </div>
         </div>
 
-        <div className="px-4 py-3.5">
-          <p className="text-xs font-medium text-emerald-700">Đã khắc phục</p>
-          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-            {stats.resolved}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Vận hành bình thường</p>
+        {/* Thẻ 4 – Đã khắc phục */}
+        <div className="bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border border-emerald-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+          <div>
+            <p className="text-xs font-semibold text-emerald-700">Đã khắc phục</p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-emerald-700">
+              {stats.resolved}
+            </p>
+            <p className="mt-1.5 text-xs text-emerald-600/90 font-medium">Vận hành bình thường</p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-emerald-100/80 border border-emerald-200/70 text-emerald-700 flex items-center justify-center shrink-0 shadow-xs">
+            <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+          </div>
         </div>
       </section>
 
       {/* Filter Toolbar */}
       <section
         aria-label="Bộ lọc nhật ký sự cố"
-        className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+        className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
       >
         <div className="flex flex-wrap items-center gap-3">
           <div
@@ -318,45 +346,45 @@ export function IncidentsView({
           </div>
         </div>
       ) : (
-        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
           {/* Desktop Table */}
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                  <th scope="col" className="py-3 px-2.5 text-center w-11">
+                <tr className="bg-slate-100/80 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                  <th scope="col" className="py-3.5 px-3 text-center w-11">
                     STT
                   </th>
-                  <th scope="col" className="py-3 px-2.5 w-24 whitespace-nowrap">
+                  <th scope="col" className="py-3.5 px-3 w-24 whitespace-nowrap">
                     Ngày gặp lỗi
                   </th>
-                  <th scope="col" className="py-3 px-2.5 w-28 whitespace-nowrap">
+                  <th scope="col" className="py-3.5 px-3 w-28 whitespace-nowrap">
                     Thời gian sửa chữa
                   </th>
-                  <th scope="col" className="py-3 px-2.5 min-w-[145px]">
+                  <th scope="col" className="py-3.5 px-3 min-w-[145px]">
                     Tên máy / Cụm máy
                   </th>
-                  <th scope="col" className="py-3 px-2.5 min-w-[175px]">
+                  <th scope="col" className="py-3.5 px-3 min-w-[175px]">
                     Mô tả lỗi
                   </th>
-                  <th scope="col" className="py-3 px-2.5 min-w-[175px]">
+                  <th scope="col" className="py-3.5 px-3 min-w-[175px]">
                     Cách khắc phục
                   </th>
-                  <th scope="col" className="py-3 px-2.5 w-32">
+                  <th scope="col" className="py-3.5 px-3 w-32">
                     Người xử lý
                   </th>
-                  <th scope="col" className="py-3 px-2.5 w-36">
+                  <th scope="col" className="py-3.5 px-3 w-36">
                     Trạng thái
                   </th>
-                  <th scope="col" className="py-3 px-2.5 w-36">
+                  <th scope="col" className="py-3.5 px-3 w-36">
                     File đính kèm
                   </th>
-                  <th scope="col" className="py-3 px-2.5 text-right w-18">
+                  <th scope="col" className="py-3.5 px-3 text-right w-18">
                     Thao tác
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200">
+              <tbody className="divide-y divide-slate-200/80">
                 {filteredEntries.map((entry, idx) => {
                   const member = memberMap.get(entry.assigneeId);
                   const linkedMachine = findMachineForRecord(
@@ -368,12 +396,12 @@ export function IncidentsView({
                   return (
                     <tr
                       key={entry.id}
-                      className="align-top hover:bg-slate-50/70 transition-colors"
+                      className="align-top hover:bg-blue-50/30 transition-colors"
                     >
-                      <td className="py-3.5 px-2.5 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
+                      <td className="py-3.5 px-3 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
                         {idx + 1}
                       </td>
-                      <td className="py-3.5 px-2.5 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
+                      <td className="py-3.5 px-3 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
                         {formatDateVi(entry.occurredAt)}
                       </td>
                       <td className="py-3.5 px-2.5 font-mono tabular-nums text-xs whitespace-nowrap">

@@ -63,7 +63,7 @@ export interface MonthlyReportTextsOverride {
 export interface MonthlyReportConfig {
   departmentName: string;
   reporterName: string;
-  excludeJig: boolean;
+  excludeJig?: boolean;
   orgMembers: Record<string, OrgMemberOverride>;
   machineOverrides: Record<string, MachineReportOverride>;
   monthlyTexts: Record<string, MonthlyReportTextsOverride>; // keyed by YYYY-MM
@@ -80,7 +80,7 @@ export interface MonthlyReportMetadata {
   periodStart: string; // YYYY-MM-DD
   periodEnd: string; // YYYY-MM-DD
   preparedDate: string; // YYYY-MM-DD
-  excludeJig: boolean;
+  excludeJig?: boolean;
 }
 
 export interface OrgMemberNode {
@@ -228,7 +228,7 @@ export interface MonthlyReportData {
 export const DEFAULT_MONTHLY_REPORT_CONFIG: MonthlyReportConfig = {
   departmentName: 'Bộ phận AUTO 1 · AUTO 1팀',
   reporterName: 'Bùi Văn Thoại',
-  excludeJig: true,
+  excludeJig: false,
   orgMembers: {},
   machineOverrides: {},
   monthlyTexts: {},
@@ -253,8 +253,7 @@ export function loadMonthlyReportConfig(storage?: {
         typeof parsed.reporterName === 'string'
           ? parsed.reporterName
           : DEFAULT_MONTHLY_REPORT_CONFIG.reporterName,
-      excludeJig:
-        typeof parsed.excludeJig === 'boolean' ? parsed.excludeJig : true,
+      excludeJig: false,
       orgMembers:
         parsed.orgMembers && typeof parsed.orgMembers === 'object'
           ? parsed.orgMembers
@@ -323,30 +322,23 @@ export function getDefaultReportMonthIso(todayIso = getTodayIsoDate()): string {
   return /^\d{4}-\d{2}/.test(todayIso) ? todayIso.slice(0, 7) : '2026-12';
 }
 
-export function isJigText(text: string): boolean {
-  if (!text) return false;
-  return /\bjig\b|gia công jig|chế tạo jig|đồ gá jig/i.test(text);
+export function isJigText(_text?: string): boolean {
+  return false;
 }
 
 export function isMachineExcludedForAuto1(
-  machine: MachineProject,
-  excludeJig: boolean
+  _machine?: MachineProject,
+  _excludeJig?: boolean
 ): boolean {
-  if (!excludeJig) return false;
-  return isJigText(`${machine.code} ${machine.name} ${machine.description}`);
+  return false;
 }
 
 export function isTaskExcludedForAuto1(
-  task: WorkTask,
-  machineMap: Map<string, MachineProject>,
-  excludeJig: boolean
+  _task?: WorkTask,
+  _machineMap?: Map<string, MachineProject>,
+  _excludeJig?: boolean
 ): boolean {
-  if (!excludeJig) return false;
-  const linked = task.machineId ? machineMap.get(task.machineId) : undefined;
-  if (linked && isMachineExcludedForAuto1(linked, true)) {
-    return true;
-  }
-  return isJigText(`${task.mainContent} ${task.detailContent}`);
+  return false;
 }
 
 function normalizeVietnamese(text: string): string {
@@ -551,18 +543,11 @@ export function isTaskCompletedOnTime(task: WorkTask): boolean {
 function filterMonthTasks(
   tasks: WorkTask[],
   startIso: string,
-  endIso: string,
-  machineMap: Map<string, MachineProject>,
-  excludeJig: boolean
+  endIso: string
 ): { included: WorkTask[]; excludedJigCount: number } {
   const included: WorkTask[] = [];
-  let excludedJigCount = 0;
 
   for (const task of tasks) {
-    if (isTaskExcludedForAuto1(task, machineMap, excludeJig)) {
-      excludedJigCount += 1;
-      continue;
-    }
     const createdIn = task.createdAt >= startIso && task.createdAt <= endIso;
     const targetIn = task.targetDate >= startIso && task.targetDate <= endIso;
     const spansMonth =
@@ -574,7 +559,7 @@ function filterMonthTasks(
       included.push(task);
     }
   }
-  return { included, excludedJigCount };
+  return { included, excludedJigCount: 0 };
 }
 
 function getStageStatusProgress(state: StageState): number {
@@ -847,22 +832,16 @@ export function buildMonthlyReportData(params: {
     params.config.orgMembers
   );
 
-  // Filter non-JIG machines & purchasing materials
-  const auto1Machines = params.machines.filter(
-    (m) => !isMachineExcludedForAuto1(m, excludeJig)
-  );
-  const excludedMachinesCount = params.machines.length - auto1Machines.length;
+  // Include all machine projects
+  const auto1Machines = params.machines;
   const { purchaseMaterials } = splitMaterialsAndSpareParts(params.materials);
 
   // Filter month tasks
-  const { included: monthTasks, excludedJigCount: excludedJigTasksCount } =
-    filterMonthTasks(
-      params.tasks,
-      periodStart,
-      periodEnd,
-      machineMap,
-      excludeJig
-    );
+  const { included: monthTasks } = filterMonthTasks(
+    params.tasks,
+    periodStart,
+    periodEnd
+  );
 
   // Block A KPI
   const totalTasks = monthTasks.length;
@@ -889,10 +868,8 @@ export function buildMonthlyReportData(params: {
   // Slide 6 & 7: Machine 6-Stage Rows
   const machineRows: MachineSixStageRow[] = auto1Machines.map((machine) => {
     const ov = params.config.machineOverrides[machine.id];
-    const mTasks = params.tasks.filter(
-      (t) =>
-        !isTaskExcludedForAuto1(t, machineMap, excludeJig) &&
-        isRecordLinkedToMachine(machine, t.machineId, t.mainContent)
+    const mTasks = params.tasks.filter((t) =>
+      isRecordLinkedToMachine(machine, t.machineId, t.mainContent)
     );
     const mMaterials = purchaseMaterials.filter((m) =>
       isRecordLinkedToMachine(machine, m.machineId, m.projectName)
@@ -973,17 +950,11 @@ export function buildMonthlyReportData(params: {
 
   const memberNameMap = new Map(params.members.map((m) => [m.id, m.name]));
   const filteredIncidents = params.incidents.filter((inc) => {
-    if (excludeJig && isJigText(`${inc.machineName} ${inc.description}`)) {
-      return false;
-    }
     const inPeriod = inc.occurredAt >= periodStart && inc.occurredAt <= periodEnd;
     return inPeriod || inc.status !== 'Đã khắc phục';
   });
 
   const incidentsStrictlyInMonth = params.incidents.filter((inc) => {
-    if (excludeJig && isJigText(`${inc.machineName} ${inc.description}`)) {
-      return false;
-    }
     return inc.occurredAt >= periodStart && inc.occurredAt <= periodEnd;
   });
 
@@ -1014,7 +985,7 @@ export function buildMonthlyReportData(params: {
     openIncidentsCount,
     overtimeHours,
     overtimeWeightedHours,
-    excludedJigCount: excludedMachinesCount + excludedJigTasksCount,
+    excludedJigCount: 0,
   };
 
   // Slide 3: Category breakdown
@@ -1176,7 +1147,6 @@ export function buildMonthlyReportData(params: {
   // Slide 8: Pending Materials & Incidents
   const pendingMaterials: PendingMaterialReportItem[] = purchaseMaterials
     .filter((m) => m.status !== 'Đã về kho')
-    .filter((m) => !excludeJig || !isJigText(`${m.projectName} ${m.name}`))
     .map((m) => ({
       id: m.id,
       name: m.name,

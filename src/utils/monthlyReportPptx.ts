@@ -293,7 +293,7 @@ export function buildAuto1MonthlyPresentation(
         report.metadata.periodEnd
       )}   |   Ngày lập (작성일): ${formatDateVi(
         report.metadata.preparedDate
-      )}   |   Phạm vi: Nhóm AUTO 1 (Không gồm gia công JIG)`,
+      )}   |   Phạm vi (범위): Nhóm AUTO 1 · AUTO 1팀`,
       {
         x: 0.35,
         y: 0.96,
@@ -618,22 +618,6 @@ export function buildAuto1MonthlyPresentation(
       subText: `Tăng ca tháng: ${k.overtimeHours}h (quy đổi ${k.overtimeWeightedHours}h)\nSự cố đang mở: ${k.openIncidentsCount}`,
       accentColor: k.openIncidentsCount > 0 ? RED : TEAL,
     });
-
-    if (k.excludedJigCount > 0) {
-      s2.addText(
-        `Lưu ý phạm vi: Đã tự động loại trừ ${k.excludedJigCount} hạng mục gia công JIG khỏi số liệu Nhóm AUTO 1.`,
-        {
-          x: 0.35,
-          y: 4.86,
-          w: 9.3,
-          h: 0.25,
-          fontSize: 8.5,
-          italic: true,
-          color: SLATE_MUTED,
-          fontFace: FONT,
-        }
-      );
-    }
   }
 
   // =========================================================================

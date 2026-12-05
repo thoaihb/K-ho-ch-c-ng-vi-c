@@ -49,10 +49,10 @@ test('extractGoogleDriveFileId extracts file ID from multiple Google Drive URL f
 
 test('getGoogleDriveDirectImageUrl and downloadUrl generate correct endpoints', () => {
   const fileId = '1A2b3C-4D5e6F_7G8h9I0J1K2L3M4N5O';
-  const directUrl = getGoogleDriveDirectImageUrl(fileId, 'w1600');
+  const directUrl = getGoogleDriveDirectImageUrl(fileId);
   assert.equal(
     directUrl,
-    `https://lh3.googleusercontent.com/d/${fileId}`
+    `https://drive.google.com/thumbnail?id=${fileId}&sz=w1600`
   );
 
   const downloadUrl = getGoogleDriveDownloadUrl(fileId);

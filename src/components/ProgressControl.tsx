@@ -15,9 +15,9 @@ interface ProgressControlProps {
 }
 
 function getProgressFillClass(status: TaskStatus): string {
-  if (status === 'Hoàn thành') return 'bg-emerald-600';
-  if (status === 'Tạm dừng') return 'bg-amber-500';
-  return 'bg-blue-600';
+  if (status === 'Hoàn thành') return 'bg-gradient-to-r from-emerald-500 to-teal-600';
+  if (status === 'Tạm dừng') return 'bg-gradient-to-r from-amber-400 to-orange-500';
+  return 'bg-gradient-to-r from-blue-500 to-indigo-600';
 }
 
 export function ProgressControl({

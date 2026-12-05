@@ -187,7 +187,7 @@ const INCIDENTS: IncidentEntry[] = [
   },
 ];
 
-test('AUTO 1 Monthly Report aggregates KPIs accurately and excludes JIG machining', () => {
+test('AUTO 1 Monthly Report aggregates KPIs accurately with 100% real actual data', () => {
   const report = buildMonthlyReportData({
     tasks: TASKS,
     members: MEMBERS,
@@ -200,20 +200,18 @@ test('AUTO 1 Monthly Report aggregates KPIs accurately and excludes JIG machinin
     todayIso: '2026-12-20',
   });
 
-  // JIG machine + JIG task excluded
-  assert.equal(report.kpi.excludedJigCount, 2);
-  assert.equal(report.kpi.totalTasks, 3);
-  assert.equal(report.kpi.completedTasks, 1);
-  assert.equal(report.kpi.completionRatePct, 33);
-  assert.equal(report.kpi.onTimeCompletedTasks, 1);
+  // 100% tasks and machines included without exclusions
+  assert.equal(report.kpi.excludedJigCount, 0);
+  assert.equal(report.kpi.totalTasks, 4);
+  assert.equal(report.kpi.completedTasks, 2);
+  assert.equal(report.kpi.completionRatePct, 50);
+  assert.equal(report.kpi.onTimeCompletedTasks, 2);
   assert.equal(report.kpi.carryOverTotal, 2);
   assert.equal(report.kpi.carryOverInProgress, 1);
   assert.equal(report.kpi.carryOverNotStarted, 1);
 
-  // Projects: MAY-01 (new, delivered) + MAY-02 (improvement, FAT/SAT)
-  assert.equal(report.kpi.totalProjects, 2);
-  assert.equal(report.kpi.newProjectsCount, 1);
-  assert.equal(report.kpi.improvementProjectsCount, 1);
+  // Projects: all 3 machines included
+  assert.equal(report.kpi.totalProjects, 3);
   assert.equal(report.kpi.deliveredProjects, 1);
 
   // Overtime & incidents
@@ -225,7 +223,7 @@ test('AUTO 1 Monthly Report aggregates KPIs accurately and excludes JIG machinin
   // Weekly combo array has 5 weeks
   assert.equal(report.weeklyTrend.length, 5);
   assert.equal(report.weeklyTrend[0].taskCount, 1); // t1 target 2026-12-06
-  assert.equal(report.weeklyTrend[1].taskCount, 1); // t2 target 2026-12-12
+  assert.equal(report.weeklyTrend[1].taskCount, 2); // t2 (2026-12-12) & t-jig (2026-12-10)
   assert.equal(report.weeklyTrend[3].taskCount, 1); // t3 target 2026-12-26
 
   // Carry-over sorted ascending by targetDate

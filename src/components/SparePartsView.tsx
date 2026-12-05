@@ -12,7 +12,9 @@ import {
   Archive,
   ArrowDownCircle,
   ArrowUpCircle,
+  Boxes,
   Check,
+  CheckCircle2,
   Copy,
   Download,
   ExternalLink,
@@ -26,6 +28,7 @@ import {
   RotateCcw,
   Search,
   Settings,
+  ShieldAlert,
   ShoppingCart,
   Trash2,
   Upload,
@@ -765,94 +768,132 @@ export function SparePartsView({
         </div>
       )}
 
-      {/* 4 KPI Summary Cards */}
+      {/* 4 Soft Gradient Tiered KPI Cards */}
       <section
         aria-label="Thống kê tồn kho linh kiện dự phòng"
-        className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-lg overflow-hidden"
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
       >
+        {/* Thẻ 1 – Tổng mã linh kiện */}
         <button
           type="button"
           onClick={() => setFilter((prev) => ({ ...prev, status: 'all' }))}
-          className={`text-left px-4 py-3.5 border-r border-b lg:border-b-0 border-slate-200 transition-colors cursor-pointer ${
-            filter.status === 'all' ? 'bg-slate-50/90' : 'hover:bg-slate-50/60'
+          className={`text-left bg-gradient-to-br from-slate-50 to-indigo-50/70 border rounded-xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-start justify-between ${
+            filter.status === 'all'
+              ? 'border-indigo-400 ring-2 ring-indigo-200'
+              : 'border-indigo-200/70'
           }`}
         >
-          <p className="text-xs font-medium text-slate-500">
-            Tổng mã linh kiện dự phòng
-          </p>
-          <p
-            data-testid="spare-total-count"
-            className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900"
-          >
-            {stats.total}
-          </p>
-          <p className="mt-1 text-xs font-mono tabular-nums text-slate-500">
-            Tổng SL tồn: {stats.totalUnits}
-          </p>
+          <div>
+            <p className="text-xs font-semibold text-slate-600">
+              Tổng mã linh kiện
+            </p>
+            <p
+              data-testid="spare-total-count"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900"
+            >
+              {stats.total}
+            </p>
+            <p className="mt-1.5 text-xs font-mono tabular-nums text-slate-500 font-medium">
+              Tổng tồn: <span className="font-bold text-slate-700">{stats.totalUnits}</span>
+            </p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-indigo-100/80 border border-indigo-200/60 text-indigo-700 flex items-center justify-center shrink-0 shadow-xs">
+            <Archive className="w-5 h-5" aria-hidden="true" />
+          </div>
         </button>
 
+        {/* Thẻ 2 – Sắp hết hàng */}
         <button
           type="button"
           onClick={() => setFilter((prev) => ({ ...prev, status: 'low' }))}
-          className={`text-left px-4 py-3.5 border-b lg:border-b-0 lg:border-r border-slate-200 transition-colors cursor-pointer ${
-            filter.status === 'low' ? 'bg-amber-50/60' : 'hover:bg-slate-50/60'
+          className={`text-left bg-gradient-to-br from-amber-50/90 to-orange-50/70 border rounded-xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-start justify-between ${
+            filter.status === 'low'
+              ? 'border-amber-400 ring-2 ring-amber-200'
+              : 'border-amber-200/80'
           }`}
         >
-          <p className="text-xs font-medium text-amber-700">
-            Sắp hết hàng / Dưới định mức
-          </p>
-          <p
-            data-testid="spare-below-min-count"
-            className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900"
-          >
-            {stats.belowMinCount}
-          </p>
-          <p className="mt-1 text-xs font-mono tabular-nums text-slate-500">
-            Tồn &le; định mức ({stats.lowOnlyCount} sắp hết)
-          </p>
+          <div>
+            <p className="text-xs font-semibold text-amber-700">
+              Sắp hết / Dưới định mức
+            </p>
+            <p
+              data-testid="spare-below-min-count"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-amber-700"
+            >
+              {stats.belowMinCount}
+            </p>
+            <p className="mt-1.5 text-xs text-amber-600/90 font-medium">
+              {stats.lowOnlyCount} mã cần chú ý
+            </p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-amber-100/80 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0 shadow-xs">
+            <AlertTriangle className="w-5 h-5" aria-hidden="true" />
+          </div>
         </button>
 
+        {/* Thẻ 3 – Hết hàng */}
         <button
           type="button"
           onClick={() => setFilter((prev) => ({ ...prev, status: 'out' }))}
-          className={`text-left px-4 py-3.5 border-r border-slate-200 transition-colors cursor-pointer ${
-            filter.status === 'out' ? 'bg-red-50/60' : 'hover:bg-slate-50/60'
+          className={`text-left bg-gradient-to-br from-red-50/90 to-rose-50/70 border rounded-xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-start justify-between ${
+            filter.status === 'out'
+              ? 'border-red-400 ring-2 ring-red-200'
+              : 'border-red-200/80'
           }`}
         >
-          <p className="text-xs font-medium text-red-700">Hết hàng (Tồn = 0)</p>
-          <p
-            data-testid="spare-out-count"
-            className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900"
-          >
-            {stats.outCount}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Cần đặt mua bổ sung ngay</p>
+          <div>
+            <p className="text-xs font-semibold text-red-700">
+              Hết hàng (Tồn = 0)
+            </p>
+            <p
+              data-testid="spare-out-count"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-red-700"
+            >
+              {stats.outCount}
+            </p>
+            <p className="mt-1.5 text-xs text-red-600/90 font-medium">
+              Cần đặt mua ngay
+            </p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-red-100/80 border border-red-200/70 text-red-700 flex items-center justify-center shrink-0 shadow-xs">
+            <ShieldAlert className="w-5 h-5" aria-hidden="true" />
+          </div>
         </button>
 
+        {/* Thẻ 4 – Đủ tồn an toàn */}
         <button
           type="button"
           onClick={() => setFilter((prev) => ({ ...prev, status: 'safe' }))}
-          className={`text-left px-4 py-3.5 transition-colors cursor-pointer ${
-            filter.status === 'safe' ? 'bg-emerald-50/60' : 'hover:bg-slate-50/60'
+          className={`text-left bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border rounded-xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-start justify-between ${
+            filter.status === 'safe'
+              ? 'border-emerald-400 ring-2 ring-emerald-200'
+              : 'border-emerald-200/80'
           }`}
         >
-          <p className="text-xs font-medium text-emerald-700">
-            Đủ tồn kho an toàn
-          </p>
-          <p
-            data-testid="spare-safe-count"
-            className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900"
-          >
-            {stats.safeCount}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Tồn &gt; định mức tối thiểu</p>
+          <div>
+            <p className="text-xs font-semibold text-emerald-700">
+              Đủ tồn an toàn
+            </p>
+            <p
+              data-testid="spare-safe-count"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-emerald-700"
+            >
+              {stats.safeCount}
+            </p>
+            <p className="mt-1.5 text-xs text-emerald-600/90 font-medium">
+              Tồn &gt; định mức min
+            </p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-emerald-100/80 border border-emerald-200/70 text-emerald-700 flex items-center justify-center shrink-0 shadow-xs">
+            <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+          </div>
         </button>
       </section>
 
       {/* Filter Toolbar */}
       <section
         aria-label="Bộ lọc tồn kho linh kiện"
-        className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+        className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
       >
         <div className="flex flex-wrap items-center gap-3">
           <div
@@ -997,51 +1038,51 @@ export function SparePartsView({
           </div>
         </div>
       ) : (
-        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
           {/* Desktop 9-Column Table */}
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                  <th scope="col" className="py-3 px-3 w-28 whitespace-nowrap">
+                <tr className="bg-slate-100/80 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                  <th scope="col" className="py-3.5 px-4 w-28 whitespace-nowrap">
                     STT &amp; Mã LK
                   </th>
-                  <th scope="col" className="py-3 px-3 min-w-[220px]">
+                  <th scope="col" className="py-3.5 px-4 min-w-[220px]">
                     Tên linh kiện (Việt - Trung)
                   </th>
-                  <th scope="col" className="py-3 px-3 min-w-[160px]">
+                  <th scope="col" className="py-3.5 px-4 min-w-[160px]">
                     Quy cách
                   </th>
-                  <th scope="col" className="py-3 px-3 min-w-[140px]">
+                  <th scope="col" className="py-3.5 px-4 min-w-[140px]">
                     Vị trí lưu kho
                   </th>
                   <th
                     scope="col"
-                    className="py-3 px-3 text-right w-32 whitespace-nowrap"
+                    className="py-3.5 px-4 text-right w-32 whitespace-nowrap"
                   >
                     Tồn thực tế
                   </th>
                   <th
                     scope="col"
-                    className="py-3 px-3 text-right w-28 whitespace-nowrap"
+                    className="py-3.5 px-4 text-right w-28 whitespace-nowrap"
                   >
                     Định mức min
                   </th>
                   <th
                     scope="col"
-                    className="py-3 px-3 text-center w-32 whitespace-nowrap"
+                    className="py-3.5 px-4 text-center w-32 whitespace-nowrap"
                   >
                     Link mua bổ sung
                   </th>
-                  <th scope="col" className="py-3 px-3 text-center w-24">
+                  <th scope="col" className="py-3.5 px-4 text-center w-24">
                     Hình ảnh
                   </th>
-                  <th scope="col" className="py-3 px-3 min-w-[235px]">
+                  <th scope="col" className="py-3.5 px-4 min-w-[235px]">
                     Thao tác nhanh
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200">
+              <tbody className="divide-y divide-slate-200/80">
                 {filteredItems.map((item, idx) => {
                   const badge = getStockStatusBadge(item);
                   const safeSupplierLink = sanitizeSafeHttpUrl(
@@ -1060,10 +1101,10 @@ export function SparePartsView({
                     <tr
                       key={item.id}
                       onPaste={(e) => handleRowPasteImage(item, e)}
-                      className="align-top hover:bg-slate-50/70 transition-colors"
+                      className="align-top hover:bg-blue-50/30 transition-colors"
                     >
                       {/* 1. STT & Mã LK */}
-                      <td className="py-3.5 px-3">
+                      <td className="py-3.5 px-4">
                         <div className="font-mono tabular-nums text-[11px] text-slate-400">
                           #{idx + 1}
                         </div>

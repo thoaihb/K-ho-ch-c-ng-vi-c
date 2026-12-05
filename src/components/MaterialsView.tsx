@@ -2,7 +2,9 @@ import { ChangeEvent, ClipboardEvent, FormEvent, useEffect, useMemo, useRef, use
 import {
   AlertTriangle,
   Archive,
+  Boxes,
   Check,
+  CheckCircle2,
   Circle,
   Copy,
   Database,
@@ -18,8 +20,10 @@ import {
   RotateCcw,
   Search,
   Settings,
+  ShoppingCart,
   Sparkles,
   Trash2,
+  Truck,
   Upload,
   X,
   ZoomIn,
@@ -769,53 +773,77 @@ export function MaterialsView({
         </div>
       )}
 
-      {/* Summary Strip */}
+      {/* 4 Soft Gradient Tiered KPI Cards */}
       <section
         aria-label="Thống kê vật tư và linh kiện"
-        className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-lg"
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
       >
-        <div className="px-4 py-3.5 border-r border-b lg:border-b-0 border-slate-200">
-          <p className="text-xs font-medium text-slate-500">Tổng danh mục</p>
-          <p
-            data-testid="materials-total-count"
-            className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900"
-          >
-            {stats.total}
-          </p>
-          <p className="mt-1 text-xs font-mono tabular-nums text-slate-500">
-            Tổng SL: {stats.totalQuantity}
-          </p>
+        {/* Thẻ 1 – Tổng danh mục */}
+        <div className="bg-gradient-to-br from-slate-50 to-indigo-50/70 border border-indigo-200/70 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+          <div>
+            <p className="text-xs font-semibold text-slate-600">Tổng danh mục</p>
+            <p
+              data-testid="materials-total-count"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900"
+            >
+              {stats.total}
+            </p>
+            <p className="mt-1.5 text-xs font-mono tabular-nums text-slate-500 font-medium">
+              Tổng SL: <span className="font-bold text-slate-700">{stats.totalQuantity}</span>
+            </p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-indigo-100/80 border border-indigo-200/60 text-indigo-700 flex items-center justify-center shrink-0 shadow-xs">
+            <Boxes className="w-5 h-5" aria-hidden="true" />
+          </div>
         </div>
 
-        <div className="px-4 py-3.5 border-b lg:border-b-0 lg:border-r border-slate-200">
-          <p className="text-xs font-medium text-amber-700">Cần đặt mua</p>
-          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-            {stats.toOrder}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Chờ xử lý đặt hàng</p>
+        {/* Thẻ 2 – Cần đặt mua */}
+        <div className="bg-gradient-to-br from-amber-50/90 to-orange-50/70 border border-amber-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+          <div>
+            <p className="text-xs font-semibold text-amber-700">Cần đặt mua</p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-amber-700">
+              {stats.toOrder}
+            </p>
+            <p className="mt-1.5 text-xs text-amber-600/90 font-medium">Chờ xử lý đặt hàng</p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-amber-100/80 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0 shadow-xs">
+            <ShoppingCart className="w-5 h-5" aria-hidden="true" />
+          </div>
         </div>
 
-        <div className="px-4 py-3.5 border-r border-slate-200">
-          <p className="text-xs font-medium text-blue-700">Đã đặt hàng</p>
-          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-            {stats.ordered}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Đang chờ giao về kho</p>
+        {/* Thẻ 3 – Đã đặt hàng */}
+        <div className="bg-gradient-to-br from-blue-50/90 to-sky-50/80 border border-blue-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+          <div>
+            <p className="text-xs font-semibold text-blue-700">Đã đặt hàng</p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-blue-700">
+              {stats.ordered}
+            </p>
+            <p className="mt-1.5 text-xs text-blue-600/90 font-medium">Đang chờ giao về kho</p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-blue-100/80 border border-blue-200/70 text-blue-700 flex items-center justify-center shrink-0 shadow-xs">
+            <Truck className="w-5 h-5" aria-hidden="true" />
+          </div>
         </div>
 
-        <div className="px-4 py-3.5">
-          <p className="text-xs font-medium text-emerald-700">Đã về kho</p>
-          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-            {stats.inStock}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Sẵn sàng lắp ráp</p>
+        {/* Thẻ 4 – Đã về kho */}
+        <div className="bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border border-emerald-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+          <div>
+            <p className="text-xs font-semibold text-emerald-700">Đã về kho</p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-emerald-700">
+              {stats.inStock}
+            </p>
+            <p className="mt-1.5 text-xs text-emerald-600/90 font-medium">Sẵn sàng lắp ráp</p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-emerald-100/80 border border-emerald-200/70 text-emerald-700 flex items-center justify-center shrink-0 shadow-xs">
+            <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+          </div>
         </div>
       </section>
 
       {/* Filter Toolbar */}
       <section
         aria-label="Bộ lọc vật tư và linh kiện"
-        className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+        className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
       >
         <div className="flex flex-wrap items-center gap-3">
           <div
@@ -957,42 +985,42 @@ export function MaterialsView({
           </div>
         </div>
       ) : (
-        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
           {/* Desktop Table */}
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                  <th scope="col" className="py-3 px-3 text-center w-12">
+                <tr className="bg-slate-100/80 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                  <th scope="col" className="py-3.5 px-4 text-center w-12">
                     STT
                   </th>
-                  <th scope="col" className="py-3 px-3 min-w-[230px]">
+                  <th scope="col" className="py-3.5 px-4 min-w-[230px]">
                     Tên hàng (Việt - Trung)
                   </th>
-                  <th scope="col" className="py-3 px-3 min-w-[180px]">
+                  <th scope="col" className="py-3.5 px-4 min-w-[180px]">
                     Quy cách (Specs)
                   </th>
                   <th
                     scope="col"
-                    className="py-3 px-3 text-right w-28 whitespace-nowrap"
+                    className="py-3.5 px-4 text-right w-28 whitespace-nowrap"
                   >
                     SL &amp; Đơn vị
                   </th>
-                  <th scope="col" className="py-3 px-3 text-center w-32">
+                  <th scope="col" className="py-3.5 px-4 text-center w-32">
                     Nhà CC / Link
                   </th>
-                  <th scope="col" className="py-3 px-3 text-center w-24">
+                  <th scope="col" className="py-3.5 px-4 text-center w-24">
                     Hình ảnh
                   </th>
-                  <th scope="col" className="py-3 px-3 w-36">
+                  <th scope="col" className="py-3.5 px-4 w-36">
                     Trạng thái
                   </th>
-                  <th scope="col" className="py-3 px-3 min-w-[210px]">
+                  <th scope="col" className="py-3.5 px-4 min-w-[210px]">
                     Ghi chú &amp; Thao tác
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200">
+              <tbody className="divide-y divide-slate-200/80">
                 {filteredItems.map((item, idx) => {
                   const linkedMachine = findMachineForRecord(
                     machines,
@@ -1011,9 +1039,9 @@ export function MaterialsView({
                     <tr
                       key={item.id}
                       onPaste={(e) => handleRowPasteImage(item, e)}
-                      className="align-top hover:bg-slate-50/70 transition-colors"
+                      className="align-top hover:bg-blue-50/30 transition-colors"
                     >
-                      <td className="py-3.5 px-3 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
+                      <td className="py-3.5 px-4 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
                         {idx + 1}
                       </td>
 

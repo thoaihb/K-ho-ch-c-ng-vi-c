@@ -15,8 +15,6 @@ interface MonthlyReportControlsProps {
   periodStart: string;
   periodEnd: string;
   preparedDate: string;
-  excludeJig: boolean;
-  excludedJigCount: number;
   members: TeamMember[];
   isExportingPptx: boolean;
   onChangeMonth: (nextMonthIso: string) => void;
@@ -25,7 +23,6 @@ interface MonthlyReportControlsProps {
   onChangePeriodStart: (val: string) => void;
   onChangePeriodEnd: (val: string) => void;
   onChangePreparedDate: (val: string) => void;
-  onToggleExcludeJig: (checked: boolean) => void;
   onExportPptx: () => void;
   onOpenPrintPreview: () => void;
   onResetMonthNarratives: () => void;
@@ -50,8 +47,6 @@ export function MonthlyReportControls({
   periodStart,
   periodEnd,
   preparedDate,
-  excludeJig,
-  excludedJigCount,
   members,
   isExportingPptx,
   onChangeMonth,
@@ -60,7 +55,6 @@ export function MonthlyReportControls({
   onChangePeriodStart,
   onChangePeriodEnd,
   onChangePreparedDate,
-  onToggleExcludeJig,
   onExportPptx,
   onOpenPrintPreview,
   onResetMonthNarratives,
@@ -191,22 +185,6 @@ export function MonthlyReportControls({
       {/* Scope & Quick Slide Jump Strip */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 pt-2 border-t border-slate-100">
         <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={excludeJig}
-              onChange={(e) => onToggleExcludeJig(e.target.checked)}
-              className="rounded border-slate-300 text-[#1E3A8A] focus:ring-blue-500"
-            />
-            <span className="font-medium">
-              Chỉ tổng hợp Nhóm AUTO 1 (loại trừ gia công JIG)
-            </span>
-          </label>
-          {excludeJig && excludedJigCount > 0 && (
-            <span className="text-[11px] text-slate-500 font-mono">
-              Đã lọc bỏ {excludedJigCount} mục JIG
-            </span>
-          )}
           <button
             type="button"
             onClick={onResetMonthNarratives}

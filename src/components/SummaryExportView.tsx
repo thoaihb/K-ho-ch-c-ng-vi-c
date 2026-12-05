@@ -854,8 +854,6 @@ export function SummaryExportView({
               periodStart={periodStart}
               periodEnd={periodEnd}
               preparedDate={preparedDate}
-              excludeJig={reportConfig.excludeJig}
-              excludedJigCount={monthlyReport.kpi.excludedJigCount}
               members={members}
               isExportingPptx={isExportingPptx}
               onChangeMonth={handleChangeReportMonth}
@@ -868,9 +866,6 @@ export function SummaryExportView({
               onChangePeriodStart={setPeriodStart}
               onChangePeriodEnd={setPeriodEnd}
               onChangePreparedDate={setPreparedDate}
-              onToggleExcludeJig={(checked) =>
-                setReportConfig((prev) => ({ ...prev, excludeJig: checked }))
-              }
               onExportPptx={() => void handleExportPptx()}
               onOpenPrintPreview={() => setIsPrintPreviewOpen(true)}
               onResetMonthNarratives={handleResetAllMonthNarratives}

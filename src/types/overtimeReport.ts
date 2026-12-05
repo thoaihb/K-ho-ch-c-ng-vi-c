@@ -20,6 +20,8 @@ export interface DailyOvertimeMemberEntry {
   actualUpdatedBy?: string;
 }
 
+export type DailyOvertimeMemberItem = DailyOvertimeMemberEntry;
+
 export interface DailyOvertimeReport {
   date: string; // YYYY-MM-DD
   dayType: OvertimeDayType;
@@ -88,7 +90,8 @@ export function getEffectiveMemberHours(
 
 export function createEmptyDailyReport(
   date: string,
-  members: TeamMember[]
+  members: TeamMember[],
+  reason = ''
 ): DailyOvertimeReport {
   const meta = computeDayReportMeta(date);
   const seenIds = new Set<string>();
@@ -102,7 +105,7 @@ export function createEmptyDailyReport(
   return {
     date,
     dayType: meta.suggestedDayType,
-    reason: '',
+    reason,
     members: uniqueMembers.map((m) => {
       const fullTime = isBuiVanThoai(m.name);
       return {

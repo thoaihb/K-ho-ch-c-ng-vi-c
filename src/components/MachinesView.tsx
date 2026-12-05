@@ -1,8 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
+  Boxes,
   Check,
+  CheckCircle2,
   Circle,
+  Cog,
   Eye,
+  Gauge,
   Pencil,
   Plus,
   RotateCcw,
@@ -98,53 +102,77 @@ export function MachinesView({
 
   return (
     <div className="space-y-5">
-      {/* Summary Strip */}
+      {/* 4 Soft Gradient Tiered KPI Cards */}
       <section
         aria-label="Thống kê danh mục máy và dự án"
-        className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-lg"
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
       >
-        <div className="px-4 py-3.5 border-r border-b lg:border-b-0 border-slate-200">
-          <p className="text-xs font-medium text-slate-500">Tổng số máy / dự án</p>
-          <p
-            data-testid="machines-total-count"
-            className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900"
-          >
-            {stats.total}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Tạm dừng: {stats.paused}
-          </p>
+        {/* Thẻ 1 – Tổng số máy / dự án */}
+        <div className="bg-gradient-to-br from-slate-50 to-indigo-50/70 border border-indigo-200/70 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+          <div>
+            <p className="text-xs font-semibold text-slate-600">Tổng số máy / dự án</p>
+            <p
+              data-testid="machines-total-count"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900"
+            >
+              {stats.total}
+            </p>
+            <p className="mt-1.5 text-xs text-slate-500 font-medium">
+              Tạm dừng: <span className="font-semibold text-slate-700">{stats.paused}</span>
+            </p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-indigo-100/80 border border-indigo-200/60 text-indigo-700 flex items-center justify-center shrink-0 shadow-xs">
+            <Boxes className="w-5 h-5" aria-hidden="true" />
+          </div>
         </div>
 
-        <div className="px-4 py-3.5 border-b lg:border-b-0 lg:border-r border-slate-200">
-          <p className="text-xs font-medium text-blue-700">Đang triển khai</p>
-          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-            {stats.inProgress}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Thiết kế & lắp ráp</p>
+        {/* Thẻ 2 – Đang triển khai */}
+        <div className="bg-gradient-to-br from-blue-50/90 to-sky-50/80 border border-blue-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+          <div>
+            <p className="text-xs font-semibold text-blue-700">Đang triển khai</p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-blue-700">
+              {stats.inProgress}
+            </p>
+            <p className="mt-1.5 text-xs text-blue-600/90 font-medium">Thiết kế & lắp ráp</p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-blue-100/80 border border-blue-200/70 text-blue-700 flex items-center justify-center shrink-0 shadow-xs">
+            <Cog className="w-5 h-5" aria-hidden="true" />
+          </div>
         </div>
 
-        <div className="px-4 py-3.5 border-r border-slate-200">
-          <p className="text-xs font-medium text-indigo-700">Chạy thử FAT/SAT</p>
-          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-            {stats.testing}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Kiểm thử & hiệu chỉnh</p>
+        {/* Thẻ 3 – Chạy thử FAT/SAT */}
+        <div className="bg-gradient-to-br from-amber-50/90 to-orange-50/70 border border-amber-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+          <div>
+            <p className="text-xs font-semibold text-amber-700">Chạy thử FAT/SAT</p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-amber-700">
+              {stats.testing}
+            </p>
+            <p className="mt-1.5 text-xs text-amber-600/90 font-medium">Kiểm thử & hiệu chỉnh</p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-amber-100/80 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0 shadow-xs">
+            <Gauge className="w-5 h-5" aria-hidden="true" />
+          </div>
         </div>
 
-        <div className="px-4 py-3.5">
-          <p className="text-xs font-medium text-emerald-700">Đã bàn giao</p>
-          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-            {stats.delivered}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Nghiệm thu hoàn chỉnh</p>
+        {/* Thẻ 4 – Đã bàn giao */}
+        <div className="bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border border-emerald-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+          <div>
+            <p className="text-xs font-semibold text-emerald-700">Đã bàn giao</p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-emerald-700">
+              {stats.delivered}
+            </p>
+            <p className="mt-1.5 text-xs text-emerald-600/90 font-medium">Nghiệm thu hoàn chỉnh</p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-emerald-100/80 border border-emerald-200/70 text-emerald-700 flex items-center justify-center shrink-0 shadow-xs">
+            <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+          </div>
         </div>
       </section>
 
       {/* Filter Toolbar */}
       <section
         aria-label="Bộ lọc danh mục máy"
-        className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+        className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
       >
         <div
           role="group"
@@ -241,56 +269,56 @@ export function MachinesView({
           </div>
         </div>
       ) : (
-        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
           {/* Desktop Table */}
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                  <th scope="col" className="py-3 px-3 text-center w-12">
+                <tr className="bg-slate-100/80 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                  <th scope="col" className="py-3.5 px-4 text-center w-12">
                     STT
                   </th>
-                  <th scope="col" className="py-3 px-3 w-28 whitespace-nowrap">
+                  <th scope="col" className="py-3.5 px-4 w-28 whitespace-nowrap">
                     Mã máy
                   </th>
-                  <th scope="col" className="py-3 px-3 min-w-[240px]">
+                  <th scope="col" className="py-3.5 px-4 min-w-[240px]">
                     Tên máy / Dự án (Nhấn để xem hồ sơ)
                   </th>
-                  <th scope="col" className="py-3 px-3 min-w-[200px]">
+                  <th scope="col" className="py-3.5 px-4 min-w-[200px]">
                     Mô tả tổng quan
                   </th>
-                  <th scope="col" className="py-3 px-3 w-28 whitespace-nowrap">
+                  <th scope="col" className="py-3.5 px-4 w-28 whitespace-nowrap">
                     Ngày bắt đầu
                   </th>
-                  <th scope="col" className="py-3 px-3 w-44">
+                  <th scope="col" className="py-3.5 px-4 w-44">
                     Trạng thái chung
                   </th>
-                  <th scope="col" className="py-3 px-3 w-48">
+                  <th scope="col" className="py-3.5 px-4 w-48">
                     Hồ sơ liên kết
                   </th>
-                  <th scope="col" className="py-3 px-3 text-right w-24">
+                  <th scope="col" className="py-3.5 px-4 text-right w-24">
                     Thao tác
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200">
+              <tbody className="divide-y divide-slate-200/80">
                 {filteredMachines.map((machine, idx) => {
                   const profile = profileMap.get(machine.id);
                   const avgProgress = profile?.averageProgress ?? 0;
                   return (
                     <tr
                       key={machine.id}
-                      className="align-top hover:bg-slate-50/70 transition-colors"
+                      className="align-top hover:bg-blue-50/30 transition-colors"
                     >
-                      <td className="py-3.5 px-3 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
+                      <td className="py-3.5 px-4 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
                         {idx + 1}
                       </td>
-                      <td className="py-3.5 px-3 whitespace-nowrap">
-                        <span className="inline-block px-2 py-0.5 text-xs font-mono font-semibold text-slate-800 bg-slate-100 border border-slate-200 rounded">
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className="inline-block px-2.5 py-1 text-xs font-mono font-semibold text-slate-800 bg-slate-100/90 border border-slate-200/80 rounded-md">
                           {machine.code}
                         </span>
                       </td>
-                      <td className="py-3.5 px-3">
+                      <td className="py-3.5 px-4">
                         <button
                           type="button"
                           onClick={() => onOpenMachineDetail(machine)}
@@ -299,13 +327,13 @@ export function MachinesView({
                           {machine.name}
                         </button>
                       </td>
-                      <td className="py-3.5 px-3 text-xs text-slate-600 leading-relaxed whitespace-pre-line">
+                      <td className="py-3.5 px-4 text-xs text-slate-600 leading-relaxed whitespace-pre-line">
                         {machine.description || '—'}
                       </td>
-                      <td className="py-3.5 px-3 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
+                      <td className="py-3.5 px-4 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
                         {formatDateVi(machine.startDate)}
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-3.5 px-4">
                         <div
                           role="radiogroup"
                           aria-label={`Trạng thái chung của ${machine.name}`}
@@ -336,25 +364,25 @@ export function MachinesView({
                           })}
                         </div>
                       </td>
-                      <td className="py-3.5 px-3">
+                      <td className="py-3.5 px-4">
                         <button
                           type="button"
                           onClick={() => onOpenMachineDetail(machine)}
                           className="w-full text-left space-y-1.5 group cursor-pointer"
                         >
                           <div className="flex items-center justify-between text-xs font-mono tabular-nums">
-                            <span className="text-slate-600">Tiến độ TB</span>
-                            <span className="font-semibold text-slate-900 group-hover:text-[#2563EB]">
+                            <span className="text-slate-600 font-medium">Tiến độ TB</span>
+                            <span className="font-bold text-slate-900 group-hover:text-[#2563EB]">
                               {avgProgress}%
                             </span>
                           </div>
-                          <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                          <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
                             <div
-                              className="h-full bg-[#2563EB] rounded-full transition-all"
+                              className="h-full bg-gradient-to-r from-blue-600 to-indigo-600 rounded-full transition-all"
                               style={{ width: `${avgProgress}%` }}
                             />
                           </div>
-                          <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                          <div className="text-[11px] font-mono tabular-nums text-slate-500 font-medium">
                             {profile?.tasks.length ?? 0} việc ·{' '}
                             {profile?.materials.length ?? 0} BOM ·{' '}
                             {profile?.incidents.length ?? 0} sự cố

@@ -132,48 +132,48 @@ export function WorkplanTable({
   }
 
   return (
-    <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+    <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
       {/* Desktop & Tablet Table View */}
       <div className="hidden md:block overflow-x-auto">
         <table className="w-full border-collapse text-left text-sm">
           <thead>
-            <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-              <th scope="col" className="py-3 px-2 text-center w-10">
+            <tr className="bg-slate-100/80 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
+              <th scope="col" className="py-3.5 px-3 text-center w-10">
                 STT
               </th>
-              <th scope="col" className="py-3 px-2 w-[86px] whitespace-nowrap">
+              <th scope="col" className="py-3.5 px-3 w-[86px] whitespace-nowrap">
                 Ngày tạo
               </th>
-              <th scope="col" className="py-3 px-2 min-w-[130px] w-[14%]">
+              <th scope="col" className="py-3.5 px-3 min-w-[130px] w-[14%]">
                 Nội dung chính
               </th>
-              <th scope="col" className="py-3 px-2 min-w-[145px] w-[17%]">
+              <th scope="col" className="py-3.5 px-3 min-w-[145px] w-[17%]">
                 Nội dung chi tiết
               </th>
-              <th scope="col" className="py-3 px-2 w-[92px]">
+              <th scope="col" className="py-3.5 px-3 w-[92px]">
                 Kế hoạch hoàn thành
               </th>
-              <th scope="col" className="py-3 px-2 w-[116px]">
+              <th scope="col" className="py-3.5 px-3 w-[116px]">
                 Người đảm nhận
               </th>
-              <th scope="col" className="py-3 px-2 w-[124px]">
+              <th scope="col" className="py-3.5 px-3 w-[124px]">
                 Trạng thái
               </th>
-              <th scope="col" className="py-3 px-2 w-[92px] whitespace-nowrap">
+              <th scope="col" className="py-3.5 px-3 w-[92px] whitespace-nowrap">
                 Tiến độ (%)
               </th>
-              <th scope="col" className="py-3 px-2 w-[114px]">
+              <th scope="col" className="py-3.5 px-3 w-[114px]">
                 File đính kèm
               </th>
-              <th scope="col" className="py-3 px-2 min-w-[110px]">
+              <th scope="col" className="py-3.5 px-3 min-w-[110px]">
                 Ghi chú
               </th>
-              <th scope="col" className="py-3 px-2 text-right w-[68px] whitespace-nowrap">
+              <th scope="col" className="py-3.5 px-3 text-right w-[68px] whitespace-nowrap">
                 Thao tác
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-200">
+          <tbody className="divide-y divide-slate-200/80">
             {tasks.map((task, index) => {
               const assignees = getTaskAssignees(task, members);
               const canEdit = canEditTask(currentUser, task);
@@ -190,13 +190,13 @@ export function WorkplanTable({
                 <tr
                   key={task.id}
                   data-testid={`task-row-${task.id}`}
-                  className="align-top hover:bg-slate-50/70 transition-colors"
+                  className="align-top hover:bg-blue-50/30 transition-colors"
                 >
-                  <td className="py-3 px-2 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
+                  <td className="py-3.5 px-3 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
                     {rowNumber}
                   </td>
 
-                  <td className="py-3 px-2 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
+                  <td className="py-3.5 px-3 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
                     {formatDateVi(task.createdAt)}
                   </td>
 

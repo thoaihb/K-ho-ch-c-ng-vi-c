@@ -78,26 +78,31 @@ export function Sidebar({
 
   return (
     <>
-      {/* Desktop Dark Navy Sidebar */}
+      {/* Desktop Sky Blue Sidebar */}
       <aside
         aria-label="Thanh điều hướng bên trái"
-        className={`hidden lg:flex flex-col shrink-0 bg-[#0F172A] text-slate-300 border-r border-slate-800/90 transition-[width] duration-200 ease-out sticky top-0 h-screen ${
+        className={`hidden lg:flex flex-col shrink-0 bg-gradient-to-b from-sky-100 via-sky-50 to-blue-100/80 text-slate-800 border-r border-sky-200/90 shadow-[1px_0_4px_rgba(14,165,233,0.06)] transition-[width] duration-200 ease-out sticky top-0 h-screen z-20 ${
           isCollapsed ? 'w-[72px]' : 'w-[252px]'
         }`}
       >
         <div
-          className={`h-16 border-b border-slate-800/80 flex items-center shrink-0 ${
+          className={`h-16 border-b border-sky-200/80 flex items-center shrink-0 ${
             isCollapsed ? 'justify-center px-2' : 'justify-between px-4'
           }`}
         >
           {!isCollapsed && (
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-8 h-8 rounded-lg bg-slate-800/90 border border-slate-700/80 flex items-center justify-center shrink-0">
-                <Cpu className="w-4 h-4 text-cyan-400" aria-hidden="true" />
+              <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                <Cpu className="w-5 h-5 text-white" aria-hidden="true" />
               </span>
-              <span className="text-[15px] font-extrabold tracking-wider text-white uppercase whitespace-nowrap truncate">
-                TỰ ĐỘNG HOÁ
-              </span>
+              <div className="flex flex-col min-w-0">
+                <span className="text-[14px] font-bold tracking-wide text-sky-950 uppercase whitespace-nowrap truncate leading-tight">
+                  TỰ ĐỘNG HOÁ
+                </span>
+                <span className="text-[10px] font-semibold text-sky-700 tracking-wider uppercase leading-none mt-0.5">
+                  AUTO 1 · MANAGEMENT
+                </span>
+              </div>
             </div>
           )}
           <button
@@ -114,7 +119,7 @@ export function Sidebar({
                 ? 'Mở rộng thanh điều hướng'
                 : 'Thu gọn thanh điều hướng'
             }
-            className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer shrink-0"
+            className="p-2 text-sky-700 hover:text-sky-950 hover:bg-sky-200/60 rounded-xl transition-colors cursor-pointer shrink-0"
           >
             {isCollapsed ? (
               <ChevronRight className="w-4 h-4" aria-hidden="true" />
@@ -126,7 +131,7 @@ export function Sidebar({
 
         <nav
           aria-label="Danh mục chức năng"
-          className="flex-1 p-3 space-y-1 overflow-y-auto"
+          className="flex-1 p-3 space-y-1.5 overflow-y-auto"
         >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -139,17 +144,17 @@ export function Sidebar({
                 aria-label={isCollapsed ? item.label : undefined}
                 title={isCollapsed ? item.label : undefined}
                 onClick={() => handleNavClick(item.id)}
-                className={`w-full flex items-center gap-3 rounded-lg text-sm cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-400 ${
-                  isCollapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'
+                className={`w-full flex items-center gap-3 text-sm cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-500 transition-all ${
+                  isCollapsed ? 'justify-center px-2 py-2.5 rounded-xl' : 'px-3 py-2.5 rounded-xl'
                 } ${
                   active
-                    ? 'bg-[#2563EB] text-white font-semibold shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white font-medium'
+                    ? 'bg-gradient-to-r from-sky-500 to-blue-600 text-white font-semibold shadow-sm'
+                    : 'text-slate-700 hover:bg-sky-200/60 hover:text-sky-950 font-medium'
                 }`}
               >
                 <Icon
-                  className={`w-4 h-4 shrink-0 ${
-                    active ? 'text-white' : 'text-slate-400'
+                  className={`w-4 h-4 shrink-0 transition-colors ${
+                    active ? 'text-white' : 'text-sky-600'
                   }`}
                   aria-hidden="true"
                 />
@@ -159,7 +164,7 @@ export function Sidebar({
           })}
         </nav>
 
-        <div className="p-3 border-t border-slate-800/80 shrink-0 space-y-1.5">
+        <div className="p-3 border-t border-sky-200/80 shrink-0 space-y-2">
           {currentUser && (
             <button
               type="button"
@@ -169,23 +174,24 @@ export function Sidebar({
                   ? `${currentUser.name} (${currentUser.isAdmin ? 'Admin' : 'Thành viên'}) - Bấm để đổi tài khoản`
                   : 'Bấm để đổi tài khoản / đăng nhập'
               }
-              className={`w-full flex items-center gap-2.5 rounded-lg text-xs font-medium bg-slate-800/50 hover:bg-slate-800 text-slate-200 border border-slate-700/60 transition-colors cursor-pointer whitespace-nowrap ${
-                isCollapsed ? 'justify-center p-2' : 'px-2.5 py-2'
+              className={`w-full flex items-center gap-2.5 rounded-xl text-xs font-medium bg-white/85 backdrop-blur-sm hover:bg-white text-slate-800 border border-sky-200 shadow-sm transition-all cursor-pointer whitespace-nowrap ${
+                isCollapsed ? 'justify-center p-2' : 'px-3 py-2.5'
               }`}
             >
               <span
-                className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 shadow-xs"
-                style={{ backgroundColor: currentUser.avatarColor || '#2563EB' }}
+                className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0 shadow-xs"
+                style={{ backgroundColor: currentUser.avatarColor || '#0ea5e9' }}
               >
                 {getInitials(currentUser.name)}
               </span>
               {!isCollapsed && (
                 <div className="flex-1 text-left min-w-0">
-                  <div className="font-semibold text-white truncate text-xs">
+                  <div className="font-semibold text-sky-950 truncate text-xs">
                     {currentUser.name}
                   </div>
-                  <div className="text-[10px] text-cyan-400 font-mono truncate">
-                    {currentUser.isAdmin ? '● Admin cấp cao' : `● @${currentUser.username || 'member'}`}
+                  <div className="text-[10px] text-sky-700 font-semibold truncate inline-flex items-center gap-1 mt-0.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-sky-500 inline-block"></span>
+                    {currentUser.isAdmin ? 'Admin cấp cao' : `@${currentUser.username || 'member'}`}
                   </div>
                 </div>
               )}
@@ -201,19 +207,19 @@ export function Sidebar({
             title={
               isCollapsed ? `Thành viên nhóm (${memberCount})` : undefined
             }
-            className={`w-full flex items-center gap-2.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800/80 hover:text-white transition-colors cursor-pointer whitespace-nowrap ${
+            className={`w-full flex items-center gap-2.5 rounded-xl text-xs font-medium text-slate-700 hover:bg-sky-200/60 hover:text-sky-950 transition-colors cursor-pointer whitespace-nowrap ${
               isCollapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'
             }`}
           >
             <Users
-              className="w-4 h-4 text-cyan-400/90 shrink-0"
+              className="w-4 h-4 text-sky-600 shrink-0"
               aria-hidden="true"
             />
             {!isCollapsed && (
               <span className="flex-1 flex items-center justify-between gap-2 min-w-0">
                 <span className="truncate">Thành viên nhóm</span>
-                <span className="font-mono tabular-nums text-slate-400 shrink-0">
-                  ({memberCount})
+                <span className="font-mono tabular-nums text-sky-800 font-bold shrink-0 bg-sky-200/70 px-1.5 py-0.5 rounded-md text-[11px]">
+                  {memberCount}
                 </span>
               </span>
             )}
@@ -224,18 +230,18 @@ export function Sidebar({
               type="button"
               onClick={onLogout}
               title={isCollapsed ? 'Đăng xuất khỏi hệ thống' : undefined}
-              className={`w-full flex items-center gap-2.5 rounded-lg text-xs font-medium text-slate-400 hover:text-rose-300 hover:bg-rose-950/30 transition-colors cursor-pointer whitespace-nowrap ${
+              className={`w-full flex items-center gap-2.5 rounded-xl text-xs font-medium text-slate-600 hover:text-rose-600 hover:bg-rose-50/80 transition-colors cursor-pointer whitespace-nowrap ${
                 isCollapsed ? 'justify-center p-2' : 'px-3 py-2'
               }`}
             >
-              <LogOut className="w-3.5 h-3.5 text-rose-400 shrink-0" aria-hidden="true" />
+              <LogOut className="w-3.5 h-3.5 text-rose-500 shrink-0" aria-hidden="true" />
               {!isCollapsed && <span>Đăng xuất</span>}
             </button>
           )}
         </div>
       </aside>
 
-      {/* Mobile Dark Navy Slide-Over Drawer */}
+      {/* Mobile Sky Blue Slide-Over Drawer */}
       {isMobileOpen && (
         <div
           className="fixed inset-0 z-50 lg:hidden flex"
@@ -244,25 +250,30 @@ export function Sidebar({
           aria-label="Menu điều hướng di động"
         >
           <div
-            className="fixed inset-0 bg-slate-950/60"
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-72 max-w-[85vw] bg-[#0F172A] text-slate-300 h-full border-r border-slate-800 flex flex-col">
-            <div className="h-16 px-4 border-b border-slate-800/80 flex items-center justify-between gap-3">
+          <aside className="relative z-10 w-72 max-w-[85vw] bg-gradient-to-b from-sky-100 via-sky-50 to-blue-100/80 text-slate-800 h-full border-r border-sky-200/90 flex flex-col shadow-2xl">
+            <div className="h-16 px-4 border-b border-sky-200/80 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-8 h-8 rounded-lg bg-slate-800/90 border border-slate-700/80 flex items-center justify-center shrink-0">
-                  <Cpu className="w-4 h-4 text-cyan-400" aria-hidden="true" />
+                <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <Cpu className="w-5 h-5 text-white" aria-hidden="true" />
                 </span>
-                <span className="text-[15px] font-extrabold tracking-wider text-white uppercase whitespace-nowrap">
-                  TỰ ĐỘNG HOÁ
-                </span>
+                <div className="flex flex-col min-w-0">
+                  <span className="text-[14px] font-bold tracking-wide text-sky-950 uppercase whitespace-nowrap leading-tight">
+                    TỰ ĐỘNG HOÁ
+                  </span>
+                  <span className="text-[10px] font-semibold text-sky-700 tracking-wider uppercase leading-none mt-0.5">
+                    AUTO 1 · MANAGEMENT
+                  </span>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={onCloseMobile}
                 aria-label="Đóng menu điều hướng"
-                className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-md cursor-pointer"
+                className="p-1.5 text-sky-700 hover:text-sky-950 hover:bg-sky-200/60 rounded-xl cursor-pointer transition-colors"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -270,7 +281,7 @@ export function Sidebar({
 
             <nav
               aria-label="Danh mục chức năng di động"
-              className="flex-1 p-3 space-y-1 overflow-y-auto"
+              className="flex-1 p-3 space-y-1.5 overflow-y-auto"
             >
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
@@ -281,15 +292,15 @@ export function Sidebar({
                     type="button"
                     aria-current={active ? 'page' : undefined}
                     onClick={() => handleNavClick(item.id)}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm cursor-pointer whitespace-nowrap ${
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm cursor-pointer whitespace-nowrap transition-all ${
                       active
-                        ? 'bg-[#2563EB] text-white font-semibold shadow-sm'
-                        : 'text-slate-300 hover:bg-slate-800/80 hover:text-white font-medium'
+                        ? 'bg-gradient-to-r from-sky-500 to-blue-600 text-white font-semibold shadow-sm'
+                        : 'text-slate-700 hover:bg-sky-200/60 hover:text-sky-950 font-medium'
                     }`}
                   >
                     <Icon
                       className={`w-4 h-4 shrink-0 ${
-                        active ? 'text-white' : 'text-slate-400'
+                        active ? 'text-white' : 'text-sky-600'
                       }`}
                       aria-hidden="true"
                     />
@@ -299,7 +310,7 @@ export function Sidebar({
               })}
             </nav>
 
-            <div className="p-3 border-t border-slate-800/80 space-y-2">
+            <div className="p-3 border-t border-sky-200/80 space-y-2">
               {currentUser && (
                 <button
                   type="button"
@@ -307,20 +318,21 @@ export function Sidebar({
                     onCloseMobile();
                     onOpenUserSwitchModal?.();
                   }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-800/50 hover:bg-slate-800 rounded-lg border border-slate-700/60 cursor-pointer"
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs font-medium text-slate-800 bg-white/85 backdrop-blur-sm hover:bg-white rounded-xl border border-sky-200 cursor-pointer shadow-sm transition-all"
                 >
                   <span
-                    className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 shadow-xs"
-                    style={{ backgroundColor: currentUser.avatarColor || '#2563EB' }}
+                    className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0 shadow-xs"
+                    style={{ backgroundColor: currentUser.avatarColor || '#0ea5e9' }}
                   >
                     {getInitials(currentUser.name)}
                   </span>
                   <div className="flex-1 text-left min-w-0">
-                    <div className="font-semibold text-white truncate text-xs">
+                    <div className="font-semibold text-sky-950 truncate text-xs">
                       {currentUser.name}
                     </div>
-                    <div className="text-[10px] text-cyan-400 font-mono truncate">
-                      {currentUser.isAdmin ? '● Admin cấp cao' : `● @${currentUser.username || 'member'}`}
+                    <div className="text-[10px] text-sky-700 font-semibold truncate inline-flex items-center gap-1 mt-0.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-sky-500 inline-block"></span>
+                      {currentUser.isAdmin ? 'Admin cấp cao' : `@${currentUser.username || 'member'}`}
                     </div>
                   </div>
                 </button>
@@ -332,16 +344,16 @@ export function Sidebar({
                   onCloseMobile();
                   onOpenTeamModal();
                 }}
-                className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium text-slate-200 bg-slate-800/70 hover:bg-slate-800 rounded-lg cursor-pointer"
+                className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-xs font-medium text-slate-700 bg-white/60 hover:bg-white/90 rounded-xl border border-sky-200/70 cursor-pointer transition-all"
               >
                 <span className="inline-flex items-center gap-2">
                   <Users
-                    className="w-4 h-4 text-cyan-400/90"
+                    className="w-4 h-4 text-sky-600"
                     aria-hidden="true"
                   />
                   <span>Thành viên nhóm</span>
                 </span>
-                <span className="font-mono tabular-nums text-slate-400">
+                <span className="font-mono tabular-nums text-sky-800 font-bold bg-sky-200/70 px-1.5 py-0.5 rounded-md text-[11px]">
                   ({memberCount})
                 </span>
               </button>
@@ -353,9 +365,9 @@ export function Sidebar({
                     onCloseMobile();
                     onLogout();
                   }}
-                  className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-rose-300 bg-rose-950/40 hover:bg-rose-900/60 rounded-lg border border-rose-800/60 cursor-pointer transition-colors"
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-rose-600 bg-rose-50/80 hover:bg-rose-100 rounded-xl border border-rose-200/80 cursor-pointer transition-colors"
                 >
-                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                  <LogOut className="w-3.5 h-3.5 text-rose-500" aria-hidden="true" />
                   <span>Đăng xuất khỏi hệ thống</span>
                 </button>
               )}

@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  TrendingUp,
   Users,
   X,
 } from 'lucide-react';
@@ -463,60 +464,83 @@ export function OvertimeView({
       {/* TAB 4: MANUAL DIRECT ENTRIES CRUD (LEGACY & INDIVIDUAL OVERTIME) */}
       {activeTab === 'all_entries' && (
         <div className="space-y-5">
-          {/* Overtime Summary Strip */}
+          {/* 4 Soft Gradient Tiered Overtime KPI Cards */}
           <section
             aria-label="Thống kê giờ tăng ca"
-            className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-hidden"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
           >
-            <div className="px-4 py-3.5 border-r border-b lg:border-b-0 border-slate-200">
-              <p className="text-xs font-medium text-slate-500">Tổng số lượt</p>
-              <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-                {stats.count}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                {hasActiveFilter ? 'Theo bộ lọc hiện tại' : 'Toàn bộ bản ghi'}
-              </p>
+            {/* Thẻ 1 – Tổng số lượt */}
+            <div className="bg-gradient-to-br from-slate-50 to-indigo-50/70 border border-indigo-200/70 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+              <div>
+                <p className="text-xs font-semibold text-slate-600">Tổng số lượt</p>
+                <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900">
+                  {stats.count}
+                </p>
+                <p className="mt-1.5 text-xs text-slate-500 font-medium">
+                  {hasActiveFilter ? 'Theo bộ lọc hiện tại' : 'Toàn bộ bản ghi'}
+                </p>
+              </div>
+              <div className="w-10 h-10 rounded-xl bg-indigo-100/80 border border-indigo-200/60 text-indigo-700 flex items-center justify-center shrink-0 shadow-xs">
+                <Users className="w-5 h-5" aria-hidden="true" />
+              </div>
             </div>
 
-            <div className="px-4 py-3.5 border-b lg:border-b-0 lg:border-r border-slate-200">
-              <p className="text-xs font-medium text-blue-700">Tổng giờ thực tế</p>
-              <p
-                data-testid="overtime-total-hours"
-                className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900"
-              >
-                {formatHours(stats.totalHours)}
-              </p>
-              <p className="mt-1 text-xs font-mono tabular-nums text-slate-500">
-                Thường: {formatHours(stats.regularHours)}
-              </p>
+            {/* Thẻ 2 – Tổng giờ thực tế */}
+            <div className="bg-gradient-to-br from-blue-50/90 to-sky-50/80 border border-blue-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+              <div>
+                <p className="text-xs font-semibold text-blue-700">Tổng giờ thực tế</p>
+                <p
+                  data-testid="overtime-total-hours"
+                  className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-blue-700"
+                >
+                  {formatHours(stats.totalHours)}
+                </p>
+                <p className="mt-1.5 text-xs font-mono tabular-nums text-blue-600/90 font-medium">
+                  Thường: {formatHours(stats.regularHours)}
+                </p>
+              </div>
+              <div className="w-10 h-10 rounded-xl bg-blue-100/80 border border-blue-200/70 text-blue-700 flex items-center justify-center shrink-0 shadow-xs">
+                <Clock className="w-5 h-5" aria-hidden="true" />
+              </div>
             </div>
 
-            <div className="px-4 py-3.5 border-r border-slate-200">
-              <p className="text-xs font-medium text-emerald-700">
-                Tổng giờ quy đổi
-              </p>
-              <p
-                data-testid="overtime-weighted-hours"
-                className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900"
-              >
-                {formatHours(stats.totalWeightedHours)}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Tính theo 1.5x / 2.0x / 3.0x
-              </p>
+            {/* Thẻ 3 – Cuối tuần & Ngày lễ */}
+            <div className="bg-gradient-to-br from-amber-50/90 to-orange-50/70 border border-amber-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+              <div>
+                <p className="text-xs font-semibold text-amber-700">
+                  Cuối tuần &amp; Ngày lễ
+                </p>
+                <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-amber-700">
+                  {formatHours(stats.weekendHours + stats.holidayHours)}
+                </p>
+                <p className="mt-1.5 text-xs font-mono tabular-nums text-amber-600/90 font-medium">
+                  CT: {formatHours(stats.weekendHours)} · Lễ: {formatHours(stats.holidayHours)}
+                </p>
+              </div>
+              <div className="w-10 h-10 rounded-xl bg-amber-100/80 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0 shadow-xs">
+                <CalendarDays className="w-5 h-5" aria-hidden="true" />
+              </div>
             </div>
 
-            <div className="px-4 py-3.5">
-              <p className="text-xs font-medium text-amber-700">
-                Cuối tuần &amp; Ngày lễ
-              </p>
-              <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-                {formatHours(stats.weekendHours + stats.holidayHours)}
-              </p>
-              <p className="mt-1 text-xs font-mono tabular-nums text-slate-500">
-                CT: {formatHours(stats.weekendHours)} · Lễ:{' '}
-                {formatHours(stats.holidayHours)}
-              </p>
+            {/* Thẻ 4 – Tổng giờ quy đổi */}
+            <div className="bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border border-emerald-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+              <div>
+                <p className="text-xs font-semibold text-emerald-700">
+                  Tổng giờ quy đổi
+                </p>
+                <p
+                  data-testid="overtime-weighted-hours"
+                  className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-emerald-700"
+                >
+                  {formatHours(stats.totalWeightedHours)}
+                </p>
+                <p className="mt-1.5 text-xs text-emerald-600/90 font-medium">
+                  Hệ số 1.5x / 2.0x / 3.0x
+                </p>
+              </div>
+              <div className="w-10 h-10 rounded-xl bg-emerald-100/80 border border-emerald-200/70 text-emerald-700 flex items-center justify-center shrink-0 shadow-xs">
+                <TrendingUp className="w-5 h-5" aria-hidden="true" />
+              </div>
             </div>
           </section>
 
@@ -805,47 +829,47 @@ export function OvertimeView({
               </p>
             </div>
           ) : (
-            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+            <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden shadow-sm">
               <div className="hidden md:block overflow-x-auto">
                 <table className="w-full border-collapse text-left text-sm">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                      <th scope="col" className="py-3 px-3 text-center w-12">
+                    <tr className="bg-slate-100/80 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                      <th scope="col" className="py-3.5 px-4 text-center w-12">
                         STT
                       </th>
-                      <th scope="col" className="py-3 px-3 w-28 whitespace-nowrap">
+                      <th scope="col" className="py-3.5 px-4 w-28 whitespace-nowrap">
                         Ngày tăng ca
                       </th>
-                      <th scope="col" className="py-3 px-3 w-44">
+                      <th scope="col" className="py-3.5 px-4 w-44">
                         Người thực hiện
                       </th>
-                      <th scope="col" className="py-3 px-3 w-36 whitespace-nowrap">
+                      <th scope="col" className="py-3.5 px-4 w-36 whitespace-nowrap">
                         Loại ngày
                       </th>
                       <th
                         scope="col"
-                        className="py-3 px-3 text-right w-24 whitespace-nowrap"
+                        className="py-3.5 px-4 text-right w-24 whitespace-nowrap"
                       >
                         Số giờ
                       </th>
                       <th
                         scope="col"
-                        className="py-3 px-3 text-right w-28 whitespace-nowrap"
+                        className="py-3.5 px-4 text-right w-28 whitespace-nowrap"
                       >
                         Giờ quy đổi
                       </th>
-                      <th scope="col" className="py-3 px-3 min-w-[200px]">
+                      <th scope="col" className="py-3.5 px-4 min-w-[200px]">
                         Nội dung công việc tăng ca
                       </th>
-                      <th scope="col" className="py-3 px-3 min-w-[160px]">
+                      <th scope="col" className="py-3.5 px-4 min-w-[160px]">
                         Ghi chú
                       </th>
-                      <th scope="col" className="py-3 px-3 text-right w-20">
+                      <th scope="col" className="py-3.5 px-4 text-right w-20">
                         Thao tác
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
+                  <tbody className="divide-y divide-slate-200/80">
                     {filteredEntries.map((entry, idx) => {
                       const member = memberMap.get(entry.memberId);
                       const multiplier = getOvertimeMultiplier(entry.dayType);
@@ -857,9 +881,9 @@ export function OvertimeView({
                       return (
                         <tr
                           key={entry.id}
-                          className="align-top hover:bg-slate-50/70 transition-colors"
+                          className="align-top hover:bg-blue-50/30 transition-colors"
                         >
-                          <td className="py-3.5 px-3 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
+                          <td className="py-3.5 px-4 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
                             {idx + 1}
                           </td>
                           <td className="py-3.5 px-3 font-mono tabular-nums text-xs text-slate-700 whitespace-nowrap">

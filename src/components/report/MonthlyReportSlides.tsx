@@ -229,9 +229,7 @@ export function MonthlyReportSlides({
               <div>
                 <span className="text-blue-300">Phạm vi (범위): </span>
                 <span className="font-semibold text-white">
-                  {report.metadata.excludeJig
-                    ? 'Nhóm AUTO 1 (Không gồm JIG)'
-                    : 'Toàn bộ dự án đã chọn'}
+                  Nhóm AUTO 1 · AUTO 1팀
                 </span>
               </div>
             </div>

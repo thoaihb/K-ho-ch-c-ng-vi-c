@@ -28,6 +28,14 @@ const EXCEL_EXTENSIONS = new Set(['.xls', '.xlsx', '.xlsm', '.csv']);
 
 const WORD_EXTENSIONS = new Set(['.doc', '.docx', '.rtf']);
 
+const ARCHIVE_EXTENSIONS = new Set(['.zip', '.rar', '.7z', '.tar', '.gz']);
+
+export const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
+
+export function isArchiveFile(name: string): boolean {
+  return ARCHIVE_EXTENSIONS.has(getFileExtension(name));
+}
+
 function getFileExtension(name: string): string {
   const clean = name.split('?')[0].split('#')[0].trim().toLowerCase();
   const dot = clean.lastIndexOf('.');

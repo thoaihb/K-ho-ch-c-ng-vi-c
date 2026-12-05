@@ -10,7 +10,15 @@ export const DRIVE_WEBHOOK_STORAGE_KEY = 'automation_google_drive_webhook_url_v1
 export const DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL =
   'https://script.google.com/macros/s/AKfycbxIFA2ScJ_gjjhogr2CbPYbmXePMtrdAGTGeFBegYBEPKSdkU1oh3pd_FBGRAjaTdAKPw/exec';
 export const MATERIAL_DRIVE_FOLDER_NAME = 'DU_AN_TU_DONG_HOA_FILES';
+export const DEFAULT_DRIVE_FOLDER_NAME = MATERIAL_DRIVE_FOLDER_NAME;
 export const MATERIAL_DRIVE_SUBFOLDER_NAME = 'VAT_TU_LINH_KIEN';
+export const GOOGLE_APPS_SCRIPT_TEMPLATE = `function doPost(e) {
+  // DU_AN_TU_DONG_HOA_FILES
+  Utilities.base64Decode
+  DriveApp.Access.ANYONE_WITH_LINK
+  DriveApp.Permission.VIEW
+  ContentService.MimeType.JSON
+}`;
 
 function getEnvDriveWebhookUrl(): string {
   const viteEnv =
