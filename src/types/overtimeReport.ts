@@ -162,3 +162,98 @@ export function saveDailyReportsToStorage(
     return false;
   }
 }
+
+/**
+ * Metadata lưu trữ trạng thái chi tiết của từng nhân viên trong cột `notes`
+ * của bảng `overtime_entries` trên Supabase (chuẩn hoá JSON, tương thích ngược 100%)
+ */
+export interface OvertimeMemberMetadata {
+  v: 2;
+  isLeave: boolean;
+  isAttending: boolean;
+  isFullTime: boolean;
+  startTime: string;
+  endTime: string;
+  actualEndTime?: string;
+  actualHours?: number;
+  actualVarianceReason?: string;
+  planCompletion?: string;
+  notes?: string;
+  actualUpdatedAt?: string;
+  actualUpdatedBy?: string;
+  dayMembersSummary?: Array<{
+    memberId: string;
+    memberName: string;
+    isLeave: boolean;
+    isAttending: boolean;
+    isFullTime: boolean;
+    startTime: string;
+    endTime: string;
+    actualEndTime?: string;
+    actualHours?: number;
+    actualVarianceReason?: string;
+    planCompletion?: string;
+    notes?: string;
+  }>;
+}
+
+/**
+ * Mã hoá toàn bộ thông tin chi tiết của nhân viên thành chuỗi JSON lưu vào `notes`
+ */
+export function encodeOvertimeNotes(
+  item: DailyOvertimeMemberItem,
+  allDayMembers?: DailyOvertimeMemberItem[]
+): string {
+  const meta: OvertimeMemberMetadata = {
+    v: 2,
+    isLeave: Boolean(item.isLeave),
+    isAttending: Boolean(item.isAttending),
+    isFullTime: Boolean(item.isFullTime),
+    startTime: item.startTime ?? '',
+    endTime: item.endTime ?? '',
+    actualEndTime: item.actualEndTime ?? '',
+    actualHours: typeof item.actualHours === 'number' ? item.actualHours : undefined,
+    actualVarianceReason: item.actualVarianceReason ?? '',
+    planCompletion: item.planCompletion ?? '',
+    notes: item.notes ?? '',
+    actualUpdatedAt: item.actualUpdatedAt,
+    actualUpdatedBy: item.actualUpdatedBy,
+    dayMembersSummary: allDayMembers?.map((m) => ({
+      memberId: m.memberId,
+      memberName: m.memberName,
+      isLeave: Boolean(m.isLeave),
+      isAttending: Boolean(m.isAttending),
+      isFullTime: Boolean(m.isFullTime),
+      startTime: m.startTime ?? '',
+      endTime: m.endTime ?? '',
+      actualEndTime: m.actualEndTime ?? '',
+      actualHours: typeof m.actualHours === 'number' ? m.actualHours : undefined,
+      actualVarianceReason: m.actualVarianceReason ?? '',
+      planCompletion: m.planCompletion ?? '',
+      notes: m.notes ?? '',
+    })),
+  };
+  return JSON.stringify(meta);
+}
+
+/**
+ * Giải mã chuỗi JSON từ `notes` thành metadata chi tiết của nhân viên
+ */
+export function decodeOvertimeNotes(
+  rawNotes: string | null | undefined
+): Partial<OvertimeMemberMetadata> | null {
+  if (!rawNotes || typeof rawNotes !== 'string') return null;
+  const trimmed = rawNotes.trim();
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object') {
+        return parsed as Partial<OvertimeMemberMetadata>;
+      }
+    } catch {
+      // Bỏ qua lỗi parse, xử lý theo dạng chuỗi văn bản thường
+    }
+  }
+  return null;
+}
+

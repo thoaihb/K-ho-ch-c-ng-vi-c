@@ -52,6 +52,7 @@ import {
   syncUpsertMachine,
   syncUpsertMaterial,
   syncUpsertOvertime,
+  syncUpsertOvertimeBatch,
   syncUpsertTask,
 } from './services/supabaseSync';
 import {
@@ -1113,6 +1114,30 @@ export default function App() {
     }
   };
 
+  const handleSaveOvertimeBatch = async (
+    entriesToUpsert: OvertimeEntry[]
+  ): Promise<void> => {
+    if (entriesToUpsert.length === 0) return;
+    try {
+      await syncUpsertOvertimeBatch(entriesToUpsert);
+      setOvertimeEntries((prev) => {
+        const idMap = new Map(entriesToUpsert.map((e) => [e.id, e]));
+        const kept = prev.map((e) => idMap.get(e.id) || e);
+        const existingIds = new Set(prev.map((e) => e.id));
+        const newOnes = entriesToUpsert.filter((e) => !existingIds.has(e.id));
+        return [...newOnes, ...kept];
+      });
+      setSupabaseError(null);
+    } catch (err) {
+      const errMsg = formatSupabaseError(
+        err,
+        'Lỗi lưu dữ liệu tăng ca lên Supabase'
+      );
+      setSupabaseError(errMsg);
+      throw err;
+    }
+  };
+
   const handleSaveMaterial = async (
     data: Omit<MaterialItem, 'id' | 'updatedAt'>,
     existingId?: string
@@ -1581,6 +1606,7 @@ export default function App() {
               onAddEntry={handleAddOvertime}
               onUpdateEntry={handleUpdateOvertime}
               onDeleteEntry={handleDeleteOvertime}
+              onSaveBatch={handleSaveOvertimeBatch}
               onAuditLog={(action, targetType, targetId, targetName, details) => {
                 logAudit(action, targetType, targetId, targetName, details);
               }}

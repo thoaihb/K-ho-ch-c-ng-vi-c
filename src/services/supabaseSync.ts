@@ -26,7 +26,13 @@ import {
   getGoogleDriveDownloadUrl,
 } from './googleDriveWebhook';
 import { formatSupabaseError, getSupabaseClient } from './supabaseClient';
-import { DailyOvertimeReport, createEmptyDailyReport } from '../types/overtimeReport';
+import {
+  DailyOvertimeReport,
+  createEmptyDailyReport,
+  decodeOvertimeNotes,
+  isBuiVanThoai,
+} from '../types/overtimeReport';
+import { calculateElapsedHours } from '../utils/lunarDate';
 
 export interface WorkspaceSnapshot {
   members: TeamMember[];
@@ -301,7 +307,7 @@ export function mapOvertimeFromRow(row: OvertimeRow): OvertimeEntry {
     id: row.id,
     date: toIsoDateOnly(row.overtime_date, today),
     memberId: row.member_id,
-    hours: Math.max(0.25, Math.round(Number(row.hours) * 100) / 100),
+    hours: Math.max(0, Math.round(Number(row.hours) * 100) / 100),
     dayType,
     content: row.content,
     notes: row.notes ?? '',
@@ -311,11 +317,13 @@ export function mapOvertimeFromRow(row: OvertimeRow): OvertimeEntry {
 
 export function mapOvertimeToRow(entry: OvertimeEntry): Omit<OvertimeRow, 'created_at'> {
   const today = getTodayIsoDate();
+  const rawHours = Number(entry.hours);
+  const safeHours = !Number.isFinite(rawHours) || rawHours < 0 ? 0 : Number(rawHours.toFixed(2));
   return {
     id: entry.id,
     overtime_date: toIsoDateOnly(entry.date, today),
     member_id: entry.memberId,
-    hours: Math.max(0.25, Math.round(Number(entry.hours) * 100) / 100),
+    hours: safeHours,
     day_type: entry.dayType,
     content: entry.content.trim(),
     notes: entry.notes ?? '',
@@ -1135,11 +1143,57 @@ export async function syncDeleteTask(taskId: string): Promise<void> {
 export async function syncUpsertOvertime(entry: OvertimeEntry): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
+
+  if (!entry.memberId || typeof entry.memberId !== 'string' || !entry.memberId.trim()) {
+    throw new Error('Chưa chọn nhân sự tăng ca.');
+  }
+  const h = Number(entry.hours);
+  if (!Number.isFinite(h) || h <= 0 || h > 24) {
+    throw new Error('Số giờ tăng ca phải lớn hơn 0 và không quá 24 giờ');
+  }
+
+  const sanitizedEntry: OvertimeEntry = {
+    ...entry,
+    hours: Number(h.toFixed(2)),
+  };
+
   const { error } = await client
     .from('overtime_entries')
-    .upsert(mapOvertimeToRow(entry), { onConflict: 'id' });
+    .upsert(mapOvertimeToRow(sanitizedEntry), { onConflict: 'id' });
   if (error) {
     throw new Error(formatSupabaseError(error, 'Lỗi lưu giờ tăng ca lên Supabase'));
+  }
+}
+
+export async function syncUpsertOvertimeBatch(entries: OvertimeEntry[]): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || entries.length === 0) return;
+
+  // Lọc và chuẩn hóa dữ liệu:
+  // 1. Tự động bỏ qua các dòng trống chưa có thông tin nhân viên hoặc giờ công.
+  // 2. Không gửi các bản ghi có hours <= 0 lên bảng overtime_entries để tuân thủ ràng buộc CHECK (hours > 0).
+  // 3. Chuẩn hóa hours là Number hợp lệ làm tròn 2 chữ số thập phân, tuyệt đối không gửi NaN, null, undefined.
+  const validEntries = entries
+    .filter((e) => {
+      if (!e.memberId || typeof e.memberId !== 'string' || !e.memberId.trim()) return false;
+      const h = Number(e.hours);
+      return Number.isFinite(h) && h > 0 && h <= 24;
+    })
+    .map((e) => ({
+      ...e,
+      hours: Number(Number(e.hours).toFixed(2)),
+    }));
+
+  if (validEntries.length === 0) {
+    return;
+  }
+
+  const rows = validEntries.map(mapOvertimeToRow);
+  const { error } = await client
+    .from('overtime_entries')
+    .upsert(rows, { onConflict: 'id' });
+  if (error) {
+    throw new Error(formatSupabaseError(error, 'Lỗi lưu danh sách tăng ca lên Supabase'));
   }
 }
 
@@ -1295,23 +1349,131 @@ export function buildDailyReportsFromEntries(
 
     const entryByMemberId = new Map(dateEntries.map((e) => [e.memberId, e]));
 
+    // Tìm snapshot dayMembersSummary nếu có trong bất kỳ entry nào của ngày đó
+    type DaySummaryItem = NonNullable<NonNullable<ReturnType<typeof decodeOvertimeNotes>>['dayMembersSummary']>[number];
+    const daySummaryMap = new Map<string, DaySummaryItem>();
+    for (const entry of dateEntries) {
+      const decoded = decodeOvertimeNotes(entry.notes);
+      if (decoded && Array.isArray(decoded.dayMembersSummary) && decoded.dayMembersSummary.length > 0) {
+        for (const s of decoded.dayMembersSummary) {
+          if (s.memberId) {
+            daySummaryMap.set(s.memberId, s);
+          }
+        }
+        break;
+      }
+    }
+
     report.members = report.members.map((m) => {
       const entry = entryByMemberId.get(m.memberId);
       if (entry) {
-        // Tách ghi chú thực tế nếu có: e.g. "(Thực tế: ...)"
+        // Kiểm tra xem notes có chứa metadata chuẩn JSON (v: 2) không
+        const decoded = decodeOvertimeNotes(entry.notes);
+        if (decoded && decoded.v === 2) {
+          const isLeave = Boolean(decoded.isLeave);
+          const isAttending = Boolean(decoded.isAttending);
+          const isFullTime =
+            typeof decoded.isFullTime === 'boolean'
+              ? decoded.isFullTime
+              : isBuiVanThoai(m.memberName);
+
+          const startTime = decoded.startTime || (isLeave ? '' : '16h10');
+          const endTime = decoded.endTime || (isLeave || isFullTime ? '' : '18h10');
+          const actualEndTime = decoded.actualEndTime || '';
+
+          let hours = 0;
+          let actualHours: number | undefined = undefined;
+
+          if (!isLeave && !isFullTime && isAttending) {
+            hours = calculateElapsedHours(startTime, endTime);
+            if (actualEndTime && actualEndTime.trim().length > 0) {
+              actualHours = calculateElapsedHours(startTime, actualEndTime);
+            } else if (typeof decoded.actualHours === 'number') {
+              actualHours = decoded.actualHours;
+            }
+          }
+
+          return {
+            ...m,
+            isLeave,
+            isAttending,
+            isFullTime,
+            startTime,
+            endTime,
+            hours,
+            actualEndTime,
+            actualHours,
+            actualVarianceReason: decoded.actualVarianceReason || '',
+            planCompletion: decoded.planCompletion || '',
+            notes: decoded.notes || '',
+            actualUpdatedAt: decoded.actualUpdatedAt,
+            actualUpdatedBy: decoded.actualUpdatedBy,
+          };
+        }
+
+        // Tương thích ngược: dữ liệu legacy dạng văn bản thuần
         const matchVariance = entry.notes?.match(/\(Thực tế: ([^)]+)\)/);
         const cleanNotes =
           entry.notes?.replace(/\(Thực tế: [^)]+\)/, '').trim() ?? '';
 
+        const legacyIsThoai = isBuiVanThoai(m.memberName);
+        const isAttending = entry.hours > 0 || legacyIsThoai;
+
         return {
           ...m,
-          isAttending: true,
+          isAttending,
+          isLeave: false,
+          isFullTime: legacyIsThoai,
           hours: entry.hours,
           actualHours: entry.hours,
           notes: cleanNotes,
           actualVarianceReason: matchVariance ? matchVariance[1] : undefined,
         };
       }
+
+      // Nếu thành viên không có entry riêng (ví dụ nghỉ hoặc 0 giờ để tuân thủ CHECK hours > 0)
+      // nhưng có trong daySummaryMap của ngày: khôi phục nguyên vẹn trạng thái
+      if (daySummaryMap.has(m.memberId)) {
+        const sumItem = daySummaryMap.get(m.memberId)!;
+        const isLeave = Boolean(sumItem.isLeave);
+        const isAttending = Boolean(sumItem.isAttending);
+        const isFullTime =
+          typeof sumItem.isFullTime === 'boolean'
+            ? sumItem.isFullTime
+            : isBuiVanThoai(m.memberName);
+
+        const startTime = sumItem.startTime || (isLeave ? '' : '16h10');
+        const endTime = sumItem.endTime || (isLeave || isFullTime ? '' : '18h10');
+        const actualEndTime = sumItem.actualEndTime || '';
+
+        let hours = 0;
+        let actualHours: number | undefined = undefined;
+
+        if (!isLeave && !isFullTime && isAttending) {
+          hours = calculateElapsedHours(startTime, endTime);
+          if (actualEndTime && actualEndTime.trim().length > 0) {
+            actualHours = calculateElapsedHours(startTime, actualEndTime);
+          } else if (typeof sumItem.actualHours === 'number') {
+            actualHours = sumItem.actualHours;
+          }
+        }
+
+        return {
+          ...m,
+          isLeave,
+          isAttending,
+          isFullTime,
+          startTime,
+          endTime,
+          hours,
+          actualEndTime,
+          actualHours,
+          actualVarianceReason: sumItem.actualVarianceReason || '',
+          planCompletion: sumItem.planCompletion || '',
+          notes: sumItem.notes || '',
+        };
+      }
+
       return m;
     });
 

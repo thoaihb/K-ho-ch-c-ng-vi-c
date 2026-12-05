@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   Check,
@@ -61,7 +61,7 @@ interface DailyOvertimeSheetViewProps {
   machines: MachineProject[];
   tasks: WorkTask[];
   reports: Record<string, DailyOvertimeReport>;
-  onSaveReport: (report: DailyOvertimeReport) => void;
+  onSaveReport: (report: DailyOvertimeReport) => Promise<void> | void;
   currentUser?: TeamMember | null;
   onAuditLog?: (
     action: AuditAction,
@@ -121,6 +121,10 @@ export function DailyOvertimeSheetView({
 
   // Working editable state
   const [report, setReport] = useState<DailyOvertimeReport>(initialReport);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [lastSavedTime, setLastSavedTime] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
   const [toastMessage, setToastMessage] = useState<{
     text: string;
     isError?: boolean;
@@ -131,11 +135,117 @@ export function DailyOvertimeSheetView({
   const [showDirectTemplate, setShowDirectTemplate] = useState(true);
   const [templateDisplayMode, setTemplateDisplayMode] = useState<'actual' | 'registered'>('actual');
   const [clipboardFallbackImageUrl, setClipboardFallbackImageUrl] = useState<string | null>(null);
+  const [showSqlGuide, setShowSqlGuide] = useState(false);
+  const [sqlCopied, setSqlCopied] = useState(false);
 
-  // Sync state when currentDate or initialReport changes
-  useMemo(() => {
-    setReport(initialReport);
-  }, [initialReport]);
+  const reportRef = useRef(report);
+  reportRef.current = report;
+
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveCounterRef = useRef(0);
+  const isTypingRef = useRef(false);
+  const lastLoadedDateRef = useRef(currentDate);
+
+  // Helper validation: Kiểm tra tất cả nhân sự tham gia tăng ca phải có số giờ hợp lệ (> 0 và <= 24)
+  const validateReportHours = (rpt: DailyOvertimeReport): string | null => {
+    for (const m of rpt.members) {
+      if (m.isAttending && !m.isLeave && !isBuiVanThoai(m.memberName)) {
+        const hours = getEffectiveMemberHours(m);
+        if (!Number.isFinite(hours) || hours <= 0 || hours > 24) {
+          return `Số giờ tăng ca của ${m.memberName} phải lớn hơn 0 và không quá 24 giờ`;
+        }
+      }
+    }
+    return null;
+  };
+
+  // Sync state when currentDate changes
+  useEffect(() => {
+    if (lastLoadedDateRef.current !== currentDate) {
+      lastLoadedDateRef.current = currentDate;
+      setReport(initialReport);
+      setSaveStatus('idle');
+      setLastSavedTime(null);
+      setSaveError(null);
+    }
+  }, [currentDate, initialReport]);
+
+  // Sync from remote reports if not actively typing and date is same
+  useEffect(() => {
+    if (!isTypingRef.current && reports[currentDate]) {
+      setReport(initialReport);
+    }
+  }, [reports, currentDate, initialReport]);
+
+  // Comprehensive triggerSave function handling immediate or debounced sync to Supabase
+  const triggerSave = useCallback(
+    (updatedReport: DailyOvertimeReport, immediate = false) => {
+      setReport(updatedReport);
+      reportRef.current = updatedReport;
+
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+
+      const doSave = async () => {
+        isTypingRef.current = false;
+        const reqId = ++saveCounterRef.current;
+
+        // Validation: Nếu có nhân viên được chọn tham gia tăng ca nhưng số giờ <= 0 hoặc > 24, chặn lại
+        const valErr = validateReportHours(reportRef.current);
+        if (valErr) {
+          if (saveCounterRef.current === reqId) {
+            setSaveStatus('error');
+            setSaveError(valErr);
+            setToastMessage({ text: valErr, isError: true });
+          }
+          return;
+        }
+
+        setSaveStatus('saving');
+        setSaveError(null);
+
+        try {
+          const toSave: DailyOvertimeReport = {
+            ...reportRef.current,
+            meta: computeDayReportMeta(reportRef.current.date),
+            updatedAt: new Date().toISOString(),
+            updatedBy: currentUser?.name || 'Người dùng',
+          };
+          await onSaveReport(toSave);
+          if (saveCounterRef.current === reqId) {
+            setSaveStatus('saved');
+            const now = new Date();
+            const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(
+              now.getMinutes()
+            ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+            setLastSavedTime(timeStr);
+          }
+        } catch (err) {
+          if (saveCounterRef.current === reqId) {
+            setSaveStatus('error');
+            const msg =
+              err instanceof Error
+                ? err.message
+                : 'Không thể lưu dữ liệu tăng ca lên Supabase';
+            setSaveError(msg);
+            setToastMessage({ text: msg, isError: true });
+          }
+        }
+      };
+
+      if (immediate) {
+        void doSave();
+      } else {
+        isTypingRef.current = true;
+        saveTimerRef.current = setTimeout(() => {
+          void doSave();
+        }, 500);
+      }
+    },
+    [onSaveReport, currentUser]
+  );
 
   const meta = report.meta || computeDayReportMeta(report.date);
 
@@ -159,7 +269,7 @@ export function DailyOvertimeSheetView({
     onDateChange(todayIso);
   };
 
-  // Admin-only: Attendance toggle
+  // Admin-only: Attendance checkbox toggle
   const handleToggleAttendance = (memberId: string) => {
     if (!isAdmin) {
       setToastMessage({
@@ -170,30 +280,32 @@ export function DailyOvertimeSheetView({
       return;
     }
 
-    setReport((prev) => {
-      const updatedMembers = prev.members.map((m) => {
-        if (m.memberId === memberId) {
-          const nextAttending = !m.isAttending;
-          const isThoai = isBuiVanThoai(m.memberName);
-          return {
-            ...m,
-            isAttending: nextAttending,
-            isLeave: nextAttending ? false : m.isLeave,
-            isFullTime: nextAttending && isThoai ? true : m.isFullTime,
-            hours: nextAttending
-              ? isThoai
-                ? 0
-                : calculateElapsedHours(m.startTime || '16h10', m.endTime || '18h10')
-              : 0,
-          };
-        }
-        return m;
-      });
-      return { ...prev, members: updatedMembers };
+    const updatedMembers = report.members.map((m) => {
+      if (m.memberId === memberId) {
+        const nextAttending = !m.isAttending;
+        const isThoai = isBuiVanThoai(m.memberName);
+        const effectiveHours = nextAttending && !m.isLeave
+          ? isThoai
+            ? 0
+            : calculateElapsedHours(m.startTime || '16h10', m.endTime || '18h10')
+          : 0;
+
+        return {
+          ...m,
+          isAttending: nextAttending,
+          // Đảm bảo tách biệt checkbox và trạng thái Nghỉ:
+          // Không được tự động chuyển Nghỉ thành Đi làm khi bật/tắt checkbox
+          isFullTime: nextAttending && isThoai ? true : m.isFullTime,
+          hours: effectiveHours,
+        };
+      }
+      return m;
     });
+
+    triggerSave({ ...report, members: updatedMembers }, true);
   };
 
-  // Admin-only: Leave toggle
+  // Admin-only: Leave toggle (Nghỉ / Đi làm)
   const handleToggleLeave = (memberId: string) => {
     if (!isAdmin) {
       setToastMessage({
@@ -204,80 +316,84 @@ export function DailyOvertimeSheetView({
       return;
     }
 
-    setReport((prev) => {
-      const updatedMembers = prev.members.map((m) => {
-        if (m.memberId === memberId) {
-          const nextLeave = !m.isLeave;
-          return {
-            ...m,
-            isLeave: nextLeave,
-            isFullTime: nextLeave ? false : isBuiVanThoai(m.memberName),
-            isAttending: nextLeave ? false : m.isAttending,
-            hours: nextLeave ? 0 : m.hours,
-            actualHours: nextLeave ? 0 : m.actualHours,
-            notes: nextLeave ? (m.notes ? m.notes : 'Nghỉ') : m.notes === 'Nghỉ' ? '' : m.notes,
-          };
-        }
-        return m;
-      });
-      return { ...prev, members: updatedMembers };
+    const updatedMembers = report.members.map((m) => {
+      if (m.memberId === memberId) {
+        const nextLeave = !m.isLeave;
+        const isThoai = isBuiVanThoai(m.memberName);
+        const recomputedHours = !nextLeave && m.isAttending && !isThoai
+          ? calculateElapsedHours(m.startTime || '16h10', m.endTime || '18h10')
+          : 0;
+
+        return {
+          ...m,
+          isLeave: nextLeave,
+          isFullTime: nextLeave ? false : isThoai,
+          // Giữ nguyên checkbox isAttending riêng biệt, không nhầm lẫn
+          hours: recomputedHours,
+          actualHours: nextLeave ? 0 : m.actualHours,
+          notes: nextLeave ? (m.notes ? m.notes : 'Nghỉ') : m.notes === 'Nghỉ' ? '' : m.notes,
+        };
+      }
+      return m;
     });
+
+    triggerSave({ ...report, members: updatedMembers }, true);
   };
 
   // Admin-only: Update registered times
   const handleUpdateRegisteredTime = (
     memberId: string,
     field: 'startTime' | 'endTime',
-    value: string
+    value: string,
+    immediate = false
   ) => {
     if (!isAdmin) return;
 
-    setReport((prev) => {
-      const updatedMembers = prev.members.map((m) => {
-        if (m.memberId === memberId) {
-          const updated = {
-            ...m,
-            [field]: value,
-          };
-          if (!m.isFullTime && !m.isLeave) {
-            const start = field === 'startTime' ? value : m.startTime;
-            const end = field === 'endTime' ? value : m.endTime;
-            updated.hours = calculateElapsedHours(start, end);
-          }
-          return updated;
+    const updatedMembers = report.members.map((m) => {
+      if (m.memberId === memberId) {
+        const updated = {
+          ...m,
+          [field]: value,
+        };
+        if (!m.isFullTime && !m.isLeave && m.isAttending) {
+          const start = field === 'startTime' ? value : m.startTime;
+          const end = field === 'endTime' ? value : m.endTime;
+          updated.hours = calculateElapsedHours(start, end);
         }
-        return m;
-      });
-      return { ...prev, members: updatedMembers };
+        return updated;
+      }
+      return m;
     });
+
+    triggerSave({ ...report, members: updatedMembers }, immediate);
   };
 
   // Update actual end time (Allowed for Admin OR the member themselves)
   const handleUpdateActualEndTime = (
     memberId: string,
-    value: string
+    value: string,
+    immediate = false
   ) => {
-    setReport((prev) => {
-      const updatedMembers = prev.members.map((m) => {
-        if (m.memberId === memberId) {
-          const raw = value;
-          const normalized = normalizeTimeString(raw);
-          const computedActualHours = raw.trim()
-            ? calculateElapsedHours(m.startTime || '16h10', normalized || raw)
-            : undefined;
+    const updatedMembers = report.members.map((m) => {
+      if (m.memberId === memberId) {
+        const raw = value;
+        const normalized = normalizeTimeString(raw);
+        const computedActualHours = raw.trim() && !m.isLeave
+          ? calculateElapsedHours(m.startTime || '16h10', normalized || raw)
+          : undefined;
 
-          return {
-            ...m,
-            actualEndTime: raw,
-            actualHours: computedActualHours,
-            actualUpdatedAt: new Date().toISOString(),
-            actualUpdatedBy: currentUser?.name || 'Thành viên',
-          };
-        }
-        return m;
-      });
-      return { ...prev, members: updatedMembers };
+        return {
+          ...m,
+          actualEndTime: raw,
+          actualHours: computedActualHours,
+          actualUpdatedAt: new Date().toISOString(),
+          actualUpdatedBy: currentUser?.name || 'Thành viên',
+        };
+      }
+      return m;
     });
+
+    triggerSave({ ...report, members: updatedMembers }, immediate);
   };
 
   // Update actual variance reason (Allowed for Admin OR the member themselves)
@@ -285,19 +401,18 @@ export function DailyOvertimeSheetView({
     memberId: string,
     value: string
   ) => {
-    setReport((prev) => ({
-      ...prev,
-      members: prev.members.map((m) =>
-        m.memberId === memberId
-          ? {
-              ...m,
-              actualVarianceReason: value,
-              actualUpdatedAt: new Date().toISOString(),
-              actualUpdatedBy: currentUser?.name || 'Thành viên',
-            }
-          : m
-      ),
-    }));
+    const updatedMembers = report.members.map((m) =>
+      m.memberId === memberId
+        ? {
+            ...m,
+            actualVarianceReason: value,
+            actualUpdatedAt: new Date().toISOString(),
+            actualUpdatedBy: currentUser?.name || 'Thành viên',
+          }
+        : m
+    );
+
+    triggerSave({ ...report, members: updatedMembers }, false);
   };
 
   // Quick preset button for actual time
@@ -324,21 +439,20 @@ export function DailyOvertimeSheetView({
 
     const computedHours = calculateElapsedHours(target.startTime || '16h10', targetEndTime);
 
-    setReport((prev) => ({
-      ...prev,
-      members: prev.members.map((m) =>
-        m.memberId === memberId
-          ? {
-              ...m,
-              actualEndTime: targetEndTime,
-              actualHours: computedHours,
-              actualVarianceReason: m.actualVarianceReason || defaultReason,
-              actualUpdatedAt: new Date().toISOString(),
-              actualUpdatedBy: currentUser?.name || 'Thành viên',
-            }
-          : m
-      ),
-    }));
+    const updatedMembers = report.members.map((m) =>
+      m.memberId === memberId
+        ? {
+            ...m,
+            actualEndTime: targetEndTime,
+            actualHours: computedHours,
+            actualVarianceReason: m.actualVarianceReason || defaultReason,
+            actualUpdatedAt: new Date().toISOString(),
+            actualUpdatedBy: currentUser?.name || 'Thành viên',
+          }
+        : m
+    );
+
+    triggerSave({ ...report, members: updatedMembers }, true);
   };
 
   // Save single member's actual overtime (Used by Member or Admin)
@@ -350,29 +464,31 @@ export function DailyOvertimeSheetView({
     const normalizedActualEndTime = target.actualEndTime
       ? normalizeTimeString(target.actualEndTime)
       : '';
-    const finalActualHours = normalizedActualEndTime
+    const finalActualHours = normalizedActualEndTime && !target.isLeave
       ? calculateElapsedHours(target.startTime || '16h10', normalizedActualEndTime)
       : target.actualHours;
+
+    const updatedMembers = report.members.map((m) =>
+      m.memberId === memberId
+        ? {
+            ...m,
+            actualEndTime: normalizedActualEndTime,
+            actualHours: finalActualHours,
+            actualUpdatedAt: new Date().toISOString(),
+            actualUpdatedBy: currentUser?.name || 'Thành viên',
+          }
+        : m
+    );
 
     const updatedReport: DailyOvertimeReport = {
       ...report,
       meta: computeDayReportMeta(report.date),
-      members: report.members.map((m) =>
-        m.memberId === memberId
-          ? {
-              ...m,
-              actualEndTime: normalizedActualEndTime,
-              actualHours: finalActualHours,
-              actualUpdatedAt: new Date().toISOString(),
-              actualUpdatedBy: currentUser?.name || 'Thành viên',
-            }
-          : m
-      ),
+      members: updatedMembers,
       updatedAt: new Date().toISOString(),
       updatedBy: currentUser?.name || 'Thành viên',
     };
 
-    onSaveReport(updatedReport);
+    triggerSave(updatedReport, true);
 
     // Audit log
     const variance =
@@ -396,7 +512,7 @@ export function DailyOvertimeSheetView({
     );
 
     setToastMessage({
-      text: `Đã lưu giờ thực tế của ${target.memberName} (${finalActualHours ?? target.hours}h) thành công!`,
+      text: `Đã lưu giờ thực tế của ${target.memberName} (${finalActualHours ?? target.hours}h) lên Supabase!`,
       isError: false,
     });
     setTimeout(() => setToastMessage(null), 4000);
@@ -407,35 +523,38 @@ export function DailyOvertimeSheetView({
     field: 'planCompletion' | 'notes',
     value: string
   ) => {
-    setReport((prev) => ({
-      ...prev,
-      members: prev.members.map((m) =>
-        m.memberId === memberId ? { ...m, [field]: value } : m
-      ),
-    }));
+    const updatedMembers = report.members.map((m) =>
+      m.memberId === memberId ? { ...m, [field]: value } : m
+    );
+
+    triggerSave({ ...report, members: updatedMembers }, false);
   };
 
   // Quick insert machine or task name into reason (Admin only)
   const handleAppendReason = (text: string) => {
     if (!isAdmin) return;
-    setReport((prev) => {
-      const current = prev.reason.trim();
-      if (!current) {
-        return { ...prev, reason: `1. ${text}` };
-      }
-      return { ...prev, reason: `${current}\n- ${text}` };
-    });
+    const current = report.reason.trim();
+    const nextReason = current ? `${current}\n- ${text}` : `1. ${text}`;
+    triggerSave({ ...report, reason: nextReason }, true);
   };
 
   // Save report (Admin or overall)
   const handleSave = () => {
+    const valErr = validateReportHours(report);
+    if (valErr) {
+      setSaveStatus('error');
+      setSaveError(valErr);
+      setToastMessage({ text: valErr, isError: true });
+      return;
+    }
+
     const toSave: DailyOvertimeReport = {
       ...report,
       meta: computeDayReportMeta(report.date),
       updatedAt: new Date().toISOString(),
       updatedBy: currentUser?.name || 'Người dùng',
     };
-    onSaveReport(toSave);
+    triggerSave(toSave, true);
 
     onAuditLog?.(
       'update',
@@ -446,7 +565,7 @@ export function DailyOvertimeSheetView({
     );
 
     setToastMessage({
-      text: `Đã lưu báo cáo tăng ca ngày ${meta.solarDateVi} thành công!`,
+      text: `Đã lưu báo cáo tăng ca ngày ${meta.solarDateVi} thành công lên Supabase!`,
       isError: false,
     });
     setTimeout(() => setToastMessage(null), 4000);
@@ -701,16 +820,69 @@ export function DailyOvertimeSheetView({
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* Supabase Auto-save Status Indicator */}
+          <div className="flex items-center gap-1.5 mr-1">
+            {saveStatus === 'saving' && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-xl shadow-2xs">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                <span>Đang lưu Supabase...</span>
+              </span>
+            )}
+            {saveStatus === 'saved' && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-xl shadow-2xs">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Đã lưu Supabase{lastSavedTime ? ` (${lastSavedTime})` : ''}</span>
+              </span>
+            )}
+            {saveStatus === 'error' && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-300 rounded-xl shadow-2xs">
+                <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
+                <span title={saveError || 'Lỗi lưu dữ liệu'}>Lỗi lưu Supabase</span>
+                <button
+                  type="button"
+                  onClick={() => triggerSave(reportRef.current, true)}
+                  className="underline text-rose-900 font-bold hover:text-rose-950 cursor-pointer ml-1"
+                >
+                  Thử lại
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSqlGuide(true)}
+                  className="underline text-rose-900 font-bold hover:text-rose-950 cursor-pointer ml-1"
+                  title="Xem hướng dẫn câu lệnh SQL sửa ràng buộc Supabase"
+                >
+                  Sửa SQL
+                </button>
+              </span>
+            )}
+          </div>
+
+          {/* Supabase SQL Constraint Button */}
+          <button
+            type="button"
+            onClick={() => setShowSqlGuide(!showSqlGuide)}
+            className="px-3 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-xl transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+            title="Xem hướng dẫn câu lệnh SQL cập nhật ràng buộc Supabase (hours >= 0 AND hours <= 24)"
+          >
+            <Info className="w-4 h-4 text-slate-600" />
+            <span>Lệnh SQL Supabase</span>
+          </button>
+
           {/* Save Button (Admin can save full day report) */}
           {isAdmin && (
             <button
               type="button"
               onClick={handleSave}
-              className="px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-xl shadow-xs transition-colors inline-flex items-center gap-2 cursor-pointer"
-              title="Lưu toàn bộ báo cáo tăng ca ngày"
+              disabled={saveStatus === 'saving'}
+              className="px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-xl shadow-xs transition-colors inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              title="Lưu toàn bộ báo cáo tăng ca ngày lên Supabase"
             >
-              <Save className="w-4 h-4" />
-              <span>Lưu báo cáo ngày</span>
+              {saveStatus === 'saving' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4" />
+              )}
+              <span>{saveStatus === 'saving' ? 'Đang lưu...' : 'Lưu báo cáo ngày'}</span>
             </button>
           )}
 
@@ -763,6 +935,71 @@ export function DailyOvertimeSheetView({
           </button>
         </div>
       </div>
+
+      {/* Supabase CHECK Constraint SQL Guide Card */}
+      {showSqlGuide && (
+        <div className="bg-slate-900 text-slate-100 rounded-2xl p-5 border border-slate-800 shadow-md space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-amber-400" />
+              <h3 className="text-sm font-bold text-white">
+                Hướng dẫn câu lệnh SQL cập nhật ràng buộc Supabase
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowSqlGuide(false)}
+              className="text-xs text-slate-400 hover:text-white cursor-pointer px-2 py-1 rounded hover:bg-slate-800"
+            >
+              Đóng ✕
+            </button>
+          </div>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            Nếu cơ sở dữ liệu Supabase của bạn có ràng buộc <code className="text-amber-300 font-mono">overtime_entries_hours_check CHECK (hours &gt; 0)</code>, hệ thống đã tự động lọc an toàn các dòng trống/báo nghỉ để không vi phạm. Để cho phép lưu cả các bản ghi 0 giờ công trực tiếp vào PostgreSQL, hãy sao chép lệnh sau và chạy trong <strong>Supabase Dashboard &rarr; SQL Editor &rarr; Run</strong>:
+          </p>
+          <div className="relative">
+            <pre className="bg-slate-950 p-3.5 rounded-xl text-xs font-mono text-emerald-400 overflow-x-auto border border-slate-800 leading-relaxed">
+{`-- 1. Xóa ràng buộc cũ (nếu có ràng buộc CHECK hours > 0)
+ALTER TABLE public.overtime_entries 
+  DROP CONSTRAINT IF EXISTS overtime_entries_hours_check;
+
+-- 2. Thêm ràng buộc mới cho phép số giờ từ 0 đến 24 giờ
+ALTER TABLE public.overtime_entries 
+  ADD CONSTRAINT overtime_entries_hours_check 
+  CHECK (hours >= 0 AND hours <= 24);`}
+            </pre>
+            <button
+              type="button"
+              onClick={() => {
+                const sql = `-- 1. Xóa ràng buộc cũ (nếu có ràng buộc CHECK hours > 0)
+ALTER TABLE public.overtime_entries 
+  DROP CONSTRAINT IF EXISTS overtime_entries_hours_check;
+
+-- 2. Thêm ràng buộc mới cho phép số giờ từ 0 đến 24 giờ
+ALTER TABLE public.overtime_entries 
+  ADD CONSTRAINT overtime_entries_hours_check 
+  CHECK (hours >= 0 AND hours <= 24);`;
+                navigator.clipboard.writeText(sql);
+                setSqlCopied(true);
+                setTimeout(() => setSqlCopied(false), 3000);
+              }}
+              className="absolute top-2.5 right-2.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+            >
+              {sqlCopied ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-white" />
+                  <span>Đã sao chép!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-white" />
+                  <span>Sao chép lệnh SQL</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Overview Stat Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 sm:gap-4">
@@ -858,7 +1095,8 @@ export function DailyOvertimeSheetView({
           <textarea
             rows={3}
             value={report.reason}
-            onChange={(e) => setReport({ ...report, reason: e.target.value })}
+            onChange={(e) => triggerSave({ ...report, reason: e.target.value }, false)}
+            onBlur={() => triggerSave(reportRef.current, true)}
             readOnly={!isAdmin}
             placeholder="Ví dụ: 1. Lắp ráp máy tự động SQ2118&#10;   - Máy hàn tự động.&#10;   - Máy kiểm tra.&#10;   Máy nhỏ keo Epoxy."
             className={`w-full p-3 text-sm rounded-xl font-mono leading-relaxed transition-colors ${
@@ -963,7 +1201,9 @@ export function DailyOvertimeSheetView({
                   const canEditActual = (isAdmin || isSelf) && member.isAttending && !member.isLeave && !isThoai;
 
                   // Actual calculations
+                  const isParticipating = member.isAttending && !member.isLeave && !isThoai;
                   const effectiveHours = getEffectiveMemberHours(member);
+                  const hasHoursError = isParticipating && (!Number.isFinite(effectiveHours) || effectiveHours <= 0 || effectiveHours > 24);
                   const hasActualInput = Boolean(member.actualEndTime && member.actualEndTime.trim().length > 0);
                   const variance = hasActualInput && member.hours > 0 ? (member.actualHours ?? member.hours) - member.hours : 0;
                   const rawActualHours = member.actualEndTime ? calculateRawElapsedHours(member.startTime || '16h10', member.actualEndTime) : 0;
@@ -972,7 +1212,9 @@ export function DailyOvertimeSheetView({
                     <tr
                       key={member.memberId}
                       className={`transition-colors ${
-                        isSelf
+                        hasHoursError
+                          ? 'bg-rose-50/70 ring-2 ring-inset ring-rose-400'
+                          : isSelf
                           ? 'bg-blue-50/60 ring-2 ring-inset ring-blue-500 font-medium'
                           : member.isLeave
                           ? 'bg-red-50/30'
@@ -1104,9 +1346,22 @@ export function DailyOvertimeSheetView({
                         ) : isThoai ? (
                           <span className="text-indigo-700 font-bold text-xs">Full time</span>
                         ) : member.isAttending ? (
-                          <span className="font-mono text-xs text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
-                            {formatElapsedHours(member.hours)}
-                          </span>
+                          <div className="flex flex-col items-center justify-center">
+                            <span
+                              className={`font-mono text-xs px-1.5 py-0.5 rounded border ${
+                                hasHoursError
+                                  ? 'text-red-700 bg-red-100 border-red-300 font-bold'
+                                  : 'text-slate-700 bg-slate-100 border-slate-200'
+                              }`}
+                            >
+                              {formatElapsedHours(member.hours)}
+                            </span>
+                            {hasHoursError && (
+                              <p className="text-[10px] text-red-600 font-bold mt-1 max-w-[130px] leading-tight text-center">
+                                Số giờ tăng ca phải lớn hơn 0 và không quá 24 giờ
+                              </p>
+                            )}
+                          </div>
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
@@ -1140,7 +1395,11 @@ export function DailyOvertimeSheetView({
                                 handleUpdateActualEndTime(member.memberId, normalizeTimeString(e.target.value))
                               }
                               placeholder={member.endTime || '18h10'}
-                              className="w-20 text-center py-1 px-1 border border-emerald-300 bg-white rounded font-mono text-xs focus:ring-2 focus:ring-emerald-500 font-bold text-slate-900 shadow-2xs"
+                              className={`w-20 text-center py-1 px-1 border bg-white rounded font-mono text-xs font-bold text-slate-900 shadow-2xs ${
+                                hasHoursError
+                                  ? 'border-red-500 focus:ring-2 focus:ring-red-500'
+                                  : 'border-emerald-300 focus:ring-2 focus:ring-emerald-500'
+                              }`}
                               title="Nhập giờ kết thúc thực tế"
                             />
                             {/* Preset Buttons for easy mobile/desktop entry */}
@@ -1182,16 +1441,27 @@ export function DailyOvertimeSheetView({
                           <span className="text-indigo-700 font-bold text-xs">Full time</span>
                         ) : member.isAttending ? (
                           <div className="flex flex-col items-center justify-center">
-                            <span className="font-mono text-xs font-bold text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded border border-emerald-300 shadow-2xs">
+                            <span
+                              className={`font-mono text-xs font-bold px-2 py-0.5 rounded border shadow-2xs ${
+                                hasHoursError
+                                  ? 'text-red-700 bg-red-100 border-red-300'
+                                  : 'text-emerald-800 bg-emerald-100/80 border-emerald-300'
+                              }`}
+                            >
                               {formatElapsedHours(effectiveHours)}
                             </span>
-                            {rawActualHours >= 3.5 && (
+                            {rawActualHours >= 3.5 && !hasHoursError && (
                               <span
                                 title={`Thời gian thô: ${rawActualHours}h, tự động trừ 0.5h ăn tối`}
                                 className="text-[9px] text-amber-700 font-medium mt-0.5 whitespace-nowrap"
                               >
                                 (-0.5h ăn tối)
                               </span>
+                            )}
+                            {hasHoursError && (
+                              <p className="text-[10px] text-red-600 font-bold mt-1 max-w-[130px] leading-tight text-center">
+                                Số giờ tăng ca phải lớn hơn 0 và không quá 24 giờ
+                              </p>
                             )}
                           </div>
                         ) : (
@@ -1233,6 +1503,7 @@ export function DailyOvertimeSheetView({
                             type="text"
                             value={member.actualVarianceReason ?? ''}
                             onChange={(e) => handleUpdateActualVarianceReason(member.memberId, e.target.value)}
+                            onBlur={() => triggerSave(reportRef.current, true)}
                             placeholder="VD: Về sớm việc gia đình / hỗ trợ FAT..."
                             className="w-full py-1 px-2 border border-emerald-300 bg-white rounded text-xs focus:ring-1 focus:ring-emerald-600 shadow-2xs"
                           />
@@ -1247,6 +1518,7 @@ export function DailyOvertimeSheetView({
                           onChange={(e) =>
                             handleUpdateField(member.memberId, 'planCompletion', e.target.value)
                           }
+                          onBlur={() => triggerSave(reportRef.current, true)}
                           disabled={(!isAdmin && !isSelf) || (!member.isAttending && !member.isLeave)}
                           placeholder="Kế hoạch hoàn thành..."
                           className="w-full py-1 px-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100 disabled:opacity-50"
@@ -1261,6 +1533,7 @@ export function DailyOvertimeSheetView({
                           onChange={(e) =>
                             handleUpdateField(member.memberId, 'notes', e.target.value)
                           }
+                          onBlur={() => triggerSave(reportRef.current, true)}
                           disabled={!isAdmin && !isSelf}
                           placeholder="Ghi chú thêm..."
                           className="w-full py-1 px-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100 disabled:opacity-50"

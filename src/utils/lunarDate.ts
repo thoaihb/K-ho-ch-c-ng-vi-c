@@ -408,12 +408,15 @@ export function calculateRawElapsedHours(start: string, end: string): number {
   if (startMins === null || endMins === null) return 0;
 
   let diffMins = endMins - startMins;
-  // Support overnight shift if ending past midnight (e.g., 20:00 to 02:00)
-  if (diffMins < 0 && startMins >= 12 * 60 && endMins < 12 * 60) {
+  // Hỗ trợ tăng ca qua đêm (ví dụ: 22:00 đến 02:00 sáng hôm sau)
+  // Nếu giờ kết thúc nhỏ hơn giờ bắt đầu, tự động cộng thêm 24 giờ (1440 phút)
+  if (diffMins < 0) {
     diffMins += 24 * 60;
   }
   if (diffMins <= 0) return 0;
-  return Math.round((diffMins / 60) * 100) / 100;
+  if (diffMins > 24 * 60) diffMins = 24 * 60;
+  const hours = diffMins / 60;
+  return Number(hours.toFixed(2));
 }
 
 /**
@@ -427,7 +430,7 @@ export function isDinnerDeductionApplied(rawHours: number): boolean {
  * Calculate net overtime hours with dinner break deduction:
  * 1. Compute raw duration (end - start).
  * 2. If raw duration >= 3.5h: automatically deduct 0.5h for dinner break.
- *    (e.g. 16:10 -> 19:40 = 3.5h raw -> 3.0h net; 16:10 -> 20:10 = 4.0h raw -> 3.5h net)
+ *    (e.g. 16:10 -> 19:40 = 3.5h raw -> 3.0h net; 16:10 -> 20:10 = 4.0h raw -> 3.5h net; 22:00 -> 02:00 = 4.0h raw -> 3.5h net)
  * 3. If raw duration < 3.5h: keep actual hours without deduction.
  *    (e.g. 16:10 -> 18:10 = 2.0h net)
  */
@@ -435,10 +438,10 @@ export function calculateElapsedHours(start: string, end: string): number {
   const rawHours = calculateRawElapsedHours(start, end);
   if (rawHours <= 0) return 0;
   if (rawHours >= 3.5) {
-    const net = rawHours - 0.5;
-    return Math.round(net * 100) / 100;
+    const net = Math.max(0, rawHours - 0.5);
+    return Number(net.toFixed(2));
   }
-  return rawHours;
+  return Number(rawHours.toFixed(2));
 }
 
 /**

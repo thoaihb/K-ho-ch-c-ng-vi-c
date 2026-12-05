@@ -30,6 +30,7 @@ import {
 import {
   DailyOvertimeReport,
   createEmptyDailyReport,
+  encodeOvertimeNotes,
   getEffectiveMemberHours,
   isBuiVanThoai,
 } from '../types/overtimeReport';
@@ -66,6 +67,7 @@ interface OvertimeViewProps {
     data: Omit<OvertimeEntry, 'id' | 'createdAt'>
   ) => void;
   onDeleteEntry: (id: string) => void;
+  onSaveBatch?: (entries: OvertimeEntry[]) => Promise<void>;
   onAuditLog?: (
     action: AuditAction,
     targetType: AuditTargetType,
@@ -84,6 +86,7 @@ export function OvertimeView({
   onAddEntry,
   onUpdateEntry,
   onDeleteEntry,
+  onSaveBatch,
   onAuditLog,
 }: OvertimeViewProps) {
   // Active Tab
@@ -116,62 +119,92 @@ export function OvertimeView({
   }, [entries, members]);
 
   // Handler for saving a daily report
-  const handleSaveDailyReport = (report: DailyOvertimeReport) => {
-    // 1. Cập nhật state giao diện
+  const handleSaveDailyReport = async (report: DailyOvertimeReport): Promise<void> => {
+    // 1. Cập nhật state giao diện tức thời
     const nextReports = {
       ...dailyReports,
       [report.date]: report,
     };
     setDailyReports(nextReports);
 
-    // 2. Đồng bộ trực tiếp lên Supabase thông qua onAddEntry / onUpdateEntry / onDeleteEntry
-    const attendingMemberIds = new Set<string>();
+    // 2. Kiểm tra validation: Nếu có nhân sự được chọn tăng ca nhưng giờ công <= 0 hoặc > 24, chặn lại
+    const attendingMembers = report.members.filter(
+      (m) => m.isAttending && !m.isLeave && !isBuiVanThoai(m.memberName)
+    );
+    const invalidMember = attendingMembers.find((m) => {
+      const h = getEffectiveMemberHours(m);
+      return !Number.isFinite(h) || h <= 0 || h > 24;
+    });
 
-    report.members.forEach((mItem) => {
-      if (mItem.isAttending && !mItem.isLeave && !mItem.isFullTime) {
-        const computedHours = getEffectiveMemberHours(mItem);
+    if (invalidMember) {
+      throw new Error(`Số giờ tăng ca của ${invalidMember.memberName} phải lớn hơn 0 và không quá 24 giờ`);
+    }
 
-        if (computedHours > 0) {
-          attendingMemberIds.add(mItem.memberId);
-          const existingEntry = entries.find(
-            (e) => e.date === report.date && e.memberId === mItem.memberId
-          );
-          const varianceNote = mItem.actualVarianceReason
-            ? ` (Thực tế: ${mItem.actualVarianceReason})`
-            : '';
-          const payload = {
-            date: report.date,
-            memberId: mItem.memberId,
-            hours: computedHours,
-            dayType: report.dayType,
-            content: report.reason || 'Báo cáo tăng ca ngày',
-            notes: (mItem.notes || mItem.planCompletion || '') + varianceNote,
-          };
+    // 3. Chuẩn bị danh sách bản ghi OvertimeEntry:
+    // Đính kèm report.members làm allDayMembers để mã hoá snapshot trạng thái toàn bộ nhân viên (kể cả nghỉ, hành chính)
+    const entriesToSave: OvertimeEntry[] = report.members.map((mItem) => {
+      const existingEntry = entries.find(
+        (e) => e.date === report.date && e.memberId === mItem.memberId
+      );
+      const effectiveHours = getEffectiveMemberHours(mItem);
+      const encodedNotes = encodeOvertimeNotes(mItem, report.members);
 
+      return {
+        id: existingEntry?.id || `ot-${report.date}-${mItem.memberId}`,
+        date: report.date,
+        memberId: mItem.memberId,
+        hours: Number(effectiveHours.toFixed(2)),
+        dayType: report.dayType,
+        content: report.reason || (mItem.isLeave ? 'Báo nghỉ' : 'Báo cáo tăng ca ngày'),
+        notes: encodedNotes,
+        createdAt: existingEntry?.createdAt || getTodayIsoDate(),
+      };
+    });
+
+    // 4. Lọc chỉ lấy các bản ghi hợp lệ có hours > 0 và <= 24 gửi lên Supabase
+    // Tuân thủ triệt để ràng buộc CHECK (hours > 0) trên Supabase
+    const validEntriesToSave = entriesToSave.filter(
+      (e) => Boolean(e.memberId?.trim()) && Number.isFinite(e.hours) && e.hours > 0 && e.hours <= 24
+    );
+
+    // Xóa các bản ghi cũ của ngày này nếu thành viên đó hiện tại không còn tăng ca hoặc đã chuyển sang nghỉ
+    const validIds = new Set(validEntriesToSave.map((e) => e.id));
+    const entriesToDelete = entries.filter(
+      (e) => e.date === report.date && !validIds.has(e.id)
+    );
+    for (const oldEntry of entriesToDelete) {
+      try {
+        await onDeleteEntry(oldEntry.id);
+      } catch {
+        // bỏ qua lỗi nếu bản ghi chưa tồn tại trên remote
+      }
+    }
+
+    // 5. Đồng bộ lên Supabase bằng Batch Upsert
+    if (validEntriesToSave.length > 0) {
+      if (onSaveBatch) {
+        await onSaveBatch(validEntriesToSave);
+      } else {
+        for (const entry of validEntriesToSave) {
+          const existingEntry = entries.find((e) => e.id === entry.id);
           if (existingEntry) {
-            onUpdateEntry(existingEntry.id, payload);
+            onUpdateEntry(entry.id, entry);
           } else {
-            onAddEntry(payload);
+            onAddEntry(entry);
           }
         }
       }
-    });
+    }
 
-    // Tự động xóa các bản ghi tăng ca cũ của ngày này nếu thành viên bị bỏ chọn
-    entries
-      .filter((e) => e.date === report.date && !attendingMemberIds.has(e.memberId))
-      .forEach((e) => {
-        onDeleteEntry(e.id);
-      });
-
-    // 3. Audit log entry
-    const activeCount = report.members.filter((m) => m.isAttending).length;
+    // 6. Audit log entry
+    const activeCount = report.members.filter((m) => m.isAttending && !m.isLeave).length;
+    const leaveCount = report.members.filter((m) => m.isLeave).length;
     onAuditLog?.(
       'update',
       'overtime',
       report.date,
       `Báo cáo tăng ca ngày ${report.date}`,
-      `Lưu chấm công tăng ca cho ${activeCount} thành viên (Người cập nhật: ${currentUser?.name || 'Admin'})`
+      `Lưu chấm công tăng ca ngày ${report.date} (${activeCount} tăng ca, ${leaveCount} nghỉ) - Người cập nhật: ${currentUser?.name || 'Admin'}`
     );
   };
 
@@ -258,7 +291,7 @@ export function OvertimeView({
       nextErrors.memberId = 'Vui lòng chọn người thực hiện.';
     }
     if (!Number.isFinite(h) || h <= 0 || h > 24) {
-      nextErrors.hours = 'Số giờ hợp lệ phải từ 0.5 đến 24 giờ.';
+      nextErrors.hours = 'Số giờ tăng ca phải lớn hơn 0 và không quá 24 giờ';
     }
     if (!manualContent.trim()) {
       nextErrors.content = 'Vui lòng nhập nội dung công việc tăng ca.';
