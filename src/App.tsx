@@ -2698,6 +2698,7 @@ export default function App() {
               overtimeEntries={overtimeEntries}
               materials={materials}
               incidents={incidents}
+              currentUser={currentUser}
               driveAuth={driveAuth}
               onOpenDriveTab={() => setActiveSection('drive')}
               onPullSupabase={handlePullSupabase}

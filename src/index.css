@@ -10,3 +10,51 @@
     font-family: var(--font-sans);
   }
 }
+
+@page {
+  size: landscape;
+  margin: 6mm;
+}
+
+@media print {
+  body.printing-auto1-report {
+    background: #ffffff !important;
+  }
+
+  body.printing-auto1-report aside,
+  body.printing-auto1-report header,
+  body.printing-auto1-report .no-print-chrome {
+    display: none !important;
+  }
+
+  body.printing-auto1-report main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+
+  body.printing-auto1-report #monthly-report-print-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body.printing-auto1-report .report-slide-sheet {
+    width: 100% !important;
+    max-width: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    page-break-after: always;
+    break-after: page;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body.printing-auto1-report .report-slide-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}
