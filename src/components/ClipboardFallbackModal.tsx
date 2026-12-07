@@ -1,4 +1,5 @@
-import { Download, ExternalLink, Info, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, Copy, Download, Image as ImageIcon, X } from 'lucide-react';
 
 interface ClipboardFallbackModalProps {
   isOpen: boolean;
@@ -11,132 +12,153 @@ export function ClipboardFallbackModal({
   isOpen,
   onClose,
   imageUrl,
-  filename = 'Bao_cao_tang_ca.png',
+  filename = 'bao-cao-tang-ca.png',
 }: ClipboardFallbackModalProps) {
-  if (!isOpen || !imageUrl) return null;
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'blocked'>(
+    'idle'
+  );
 
-  const handleDownload = () => {
-    const a = document.createElement('a');
-    a.href = imageUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => {
-      if (document.body.contains(a)) {
-        document.body.removeChild(a);
+  useEffect(() => {
+    if (!isOpen) return;
+    setCopyStatus('idle');
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
       }
-    }, 100);
-  };
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
-  const handleOpenNewTab = () => {
-    window.open(window.location.href, '_blank');
+  if (!isOpen) return null;
+
+  const handleCopyAgain = async () => {
+    if (!imageUrl) return;
+    try {
+      const response = await fetch(imageUrl);
+      const blob = await response.blob();
+      if (
+        typeof ClipboardItem !== 'undefined' &&
+        navigator?.clipboard?.write
+      ) {
+        await navigator.clipboard.write([
+          new ClipboardItem({ [blob.type || 'image/png']: blob }),
+        ]);
+        setCopyStatus('copied');
+        return;
+      }
+      setCopyStatus('blocked');
+    } catch {
+      setCopyStatus('blocked');
+    }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="clipboard-fallback-title"
+      aria-labelledby="clipboard-fallback-modal-title"
+      onClick={onClose}
     >
-      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-4xl overflow-hidden shadow-2xl my-6 flex flex-col max-h-[92vh]">
+      <div
+        className="w-full max-w-4xl bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden flex flex-col max-h-[90vh]"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
-              <Info className="w-4 h-4" />
-            </div>
-            <div>
-              <h2
-                id="clipboard-fallback-title"
-                className="text-sm sm:text-base font-bold text-slate-900"
-              >
-                Sao chép &amp; Xem trước ảnh báo cáo tăng ca
-              </h2>
-              <p className="text-xs text-slate-500">
-                Ảnh đã được chụp chuẩn Times New Roman với bố cục đầy đủ 100% các cột
-              </p>
-            </div>
+        <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-slate-200 bg-slate-50/70">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ImageIcon className="w-4 h-4 text-blue-600 shrink-0" />
+            <h3
+              id="clipboard-fallback-modal-title"
+              className="text-sm sm:text-base font-semibold text-slate-900 truncate"
+            >
+              Xem trước & Gửi ảnh bảng chấm công Zalo
+            </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200 rounded-lg cursor-pointer transition-colors"
-            title="Đóng"
+            className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 rounded-lg transition-colors cursor-pointer shrink-0"
+            aria-label="Đóng cửa sổ"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Content */}
-        <div className="p-4 sm:p-5 overflow-y-auto space-y-3.5 text-xs sm:text-sm text-slate-700">
-          {/* AI Studio Iframe Notice */}
-          <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
-            <p className="font-semibold text-amber-800 flex items-center gap-1.5">
-              <span>Trình duyệt / Khung xem trước đang hạn chế quyền Clipboard tự động</span>
-            </p>
-            <p className="text-amber-700 leading-relaxed">
-              Bạn có thể dễ dàng sao chép ảnh nhanh chóng bằng cách làm theo hướng dẫn dưới đây hoặc tải trực tiếp file ảnh PNG về máy.
-            </p>
-          </div>
+        {/* Instructions */}
+        <div className="px-5 py-3 bg-blue-50/60 border-b border-blue-100 text-xs text-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <p className="leading-relaxed">
+            Nhấn <strong>Copy vào Clipboard</strong> hoặc{' '}
+            <strong>chuột phải vào ảnh → Sao chép hình ảnh</strong> rồi dán (
+            <kbd className="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-mono text-[11px]">
+              Ctrl+V
+            </kbd>
+            ) trực tiếp vào nhóm Zalo.
+          </p>
+          {copyStatus === 'copied' && (
+            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold whitespace-nowrap shrink-0">
+              <Check className="w-3.5 h-3.5" />
+              Đã sao chép ảnh
+            </span>
+          )}
+          {copyStatus === 'blocked' && (
+            <span className="text-amber-700 font-medium whitespace-nowrap shrink-0">
+              Trình duyệt hạn chế copy tự động — hãy chuột phải vào ảnh để sao chép
+            </span>
+          )}
+        </div>
 
-          {/* Image Display (Centered, Crisp) */}
-          <div className="border border-slate-300 rounded-xl bg-slate-100 p-2 sm:p-3 overflow-auto max-h-[50vh] flex justify-center">
+        {/* Image Preview */}
+        <div className="p-5 overflow-auto bg-slate-100 flex-1 flex items-start justify-center">
+          {imageUrl ? (
             <img
               src={imageUrl}
-              alt="Báo cáo tăng ca"
-              className="max-w-none shadow-md border border-slate-300 rounded bg-white"
+              alt="Ảnh bảng chấm công tăng ca Zalo"
+              className="max-w-full h-auto bg-white border border-slate-200 rounded-lg shadow-xs block"
             />
-          </div>
-
-          {/* Prominent Instruction Banner */}
-          <div className="p-3.5 bg-emerald-50 border-2 border-emerald-300 rounded-xl text-emerald-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-            <div className="flex items-start sm:items-center gap-2.5">
-              <span className="text-base sm:text-lg shrink-0">📋</span>
-              <p className="text-xs sm:text-sm font-semibold leading-relaxed">
-                Chuột phải vào ảnh phía trên &rarr; Chọn <strong className="text-emerald-800 underline decoration-emerald-500">&quot;Sao chép hình ảnh&quot; (Copy image)</strong>, sau đó sang Zalo bấm <strong className="text-emerald-800 font-mono">Ctrl+V</strong> để dán.
-              </p>
+          ) : (
+            <div className="py-12 text-center text-sm text-slate-500">
+              Chưa có dữ liệu hình ảnh để hiển thị.
             </div>
-            <button
-              type="button"
-              onClick={handleDownload}
-              className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-2xs transition-colors shrink-0 inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Tải ảnh PNG</span>
-            </button>
-          </div>
+          )}
         </div>
 
-        {/* Footer */}
-        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        {/* Footer Actions */}
+        <div className="flex flex-wrap items-center justify-end gap-2.5 px-5 py-3.5 border-t border-slate-200 bg-white">
           <button
             type="button"
-            onClick={handleOpenNewTab}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-xl transition-colors cursor-pointer"
-            title="Mở ứng dụng ở tab trình duyệt riêng"
+            onClick={() => void handleCopyAgain()}
+            disabled={!imageUrl}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
           >
-            <ExternalLink className="w-3.5 h-3.5" />
-            <span>Mở tab riêng để Copy 1 chạm</span>
+            {copyStatus === 'copied' ? (
+              <Check className="w-3.5 h-3.5 text-emerald-600" />
+            ) : (
+              <Copy className="w-3.5 h-3.5 text-blue-600" />
+            )}
+            <span>Copy vào Clipboard</span>
           </button>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleDownload}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors cursor-pointer"
+          {imageUrl && (
+            <a
+              href={imageUrl}
+              download={filename}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors shadow-2xs whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Tải ảnh PNG</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-xl transition-colors cursor-pointer"
-            >
-              Đóng
-            </button>
-          </div>
+            </a>
+          )}
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Đóng
+          </button>
         </div>
       </div>
     </div>
