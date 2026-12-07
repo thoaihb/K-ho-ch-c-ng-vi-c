@@ -60,6 +60,7 @@ import {
   ParsedSparePartExcelResult,
   SPARE_PART_CATEGORIES,
   SparePartCategory,
+  SparePartDuplicateMode,
   SparePartFilter,
   SparePartStatusFilter,
   SparePartViewItem,
@@ -99,7 +100,8 @@ interface SparePartsViewProps {
   onUpdateItemImage: (item: MaterialItem, nextImageUrl: string) => Promise<void>;
   onImportExcelBatch: (items: MaterialItem[]) => Promise<void>;
   onBatchAddMaterialsToSpareParts?: (
-    selections: SparePartMaterialSelection[]
+    selections: SparePartMaterialSelection[],
+    options?: { duplicateMode?: SparePartDuplicateMode }
   ) => Promise<void>;
   onPushToPurchase: (
     item: SparePartViewItem,
@@ -1035,6 +1037,16 @@ export function SparePartsView({
               </button>
             ) : (
               <>
+                {purchaseMaterials.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setIsMaterialPickerOpen(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-sky-950 bg-sky-100 border border-sky-300 rounded-lg hover:bg-sky-200 cursor-pointer"
+                  >
+                    <PackagePlus className="w-4 h-4 text-sky-700" aria-hidden="true" />
+                    <span>+ Chọn từ Vật tư &amp; Linh kiện chung</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => excelInputRef.current?.click()}
@@ -1624,9 +1636,9 @@ export function SparePartsView({
         existingSpareParts={rawItems}
         machines={machines}
         onClose={() => setIsMaterialPickerOpen(false)}
-        onConfirm={async (selections) => {
+        onConfirm={async (selections, options) => {
           if (onBatchAddMaterialsToSpareParts) {
-            await onBatchAddMaterialsToSpareParts(selections);
+            await onBatchAddMaterialsToSpareParts(selections, options);
           }
           setIsMaterialPickerOpen(false);
         }}

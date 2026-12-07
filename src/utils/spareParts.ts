@@ -380,8 +380,23 @@ export function buildSparePartMaterialPayload(
 export function generateNextSparePartCode(
   existing: Pick<SparePartViewItem, 'partCode'>[]
 ): string {
-  const used = new Set(existing.map((item) => item.partCode.trim().toUpperCase()));
-  let idx = existing.length + 1;
+  const used = new Set<string>();
+  let maxNumber = 0;
+
+  for (const item of existing) {
+    const code = item.partCode.trim().toUpperCase();
+    if (!code) continue;
+    used.add(code);
+    const match = code.match(/^LK-(\d+)$/i);
+    if (match) {
+      const num = Number(match[1]);
+      if (Number.isFinite(num) && num > maxNumber) {
+        maxNumber = num;
+      }
+    }
+  }
+
+  let idx = Math.max(existing.length, maxNumber) + 1;
   while (used.has(`LK-${String(idx).padStart(3, '0')}`)) {
     idx += 1;
   }
@@ -505,6 +520,15 @@ function normMatchKey(val?: string): string {
     .replace(/\s+/g, ' ');
 }
 
+export type SparePartDuplicateMode = 'add' | 'overwrite' | 'skip';
+
+export interface BatchSparePartSelectionInput {
+  material: MaterialItem;
+  quantity: number;
+  minStock: number;
+  location: string;
+}
+
 export function createOrMergeSparePartFromMaterial(
   purchasedItem: MaterialItem,
   input: {
@@ -514,6 +538,7 @@ export function createOrMergeSparePartFromMaterial(
     minStock: number;
     addQuantity: number;
     userNote?: string;
+    duplicateMode?: SparePartDuplicateMode;
   },
   existingSpareMaterials: MaterialItem[],
   options: {
@@ -523,14 +548,22 @@ export function createOrMergeSparePartFromMaterial(
 ): {
   itemToSave: MaterialItem;
   isMerged: boolean;
+  isOverwritten: boolean;
+  isSkipped: boolean;
   previousQuantity: number;
 } {
+  const mode: SparePartDuplicateMode = input.duplicateMode ?? 'add';
+  const hasValidNonNegative =
+    Number.isFinite(input.addQuantity) && input.addQuantity >= 0;
   const addQty =
     Number.isFinite(input.addQuantity) && input.addQuantity > 0
       ? Math.round(input.addQuantity * 100) / 100
       : purchasedItem.quantity > 0
       ? purchasedItem.quantity
       : 1;
+  const overwriteQty = hasValidNonNegative
+    ? Math.round(input.addQuantity * 100) / 100
+    : addQty;
 
   const existingViews = existingSpareMaterials.map((m, idx) =>
     toSparePartViewItem(m, idx)
@@ -551,7 +584,21 @@ export function createOrMergeSparePartFromMaterial(
     );
 
   if (matched) {
-    const nextQty = Math.round((matched.quantity + addQty) * 100) / 100;
+    if (mode === 'skip') {
+      return {
+        itemToSave: matched.raw,
+        isMerged: false,
+        isOverwritten: false,
+        isSkipped: true,
+        previousQuantity: matched.quantity,
+      };
+    }
+
+    const nextQty =
+      mode === 'overwrite'
+        ? overwriteQty
+        : Math.round((matched.quantity + addQty) * 100) / 100;
+
     const mergedPayload = buildSparePartMaterialPayload({
       partCode: input.partCode.trim() || matched.partCode,
       name: matched.name,
@@ -560,9 +607,10 @@ export function createOrMergeSparePartFromMaterial(
       location: input.location.trim() || matched.location,
       category: input.category || matched.category,
       quantity: nextQty,
-      minStock: Number.isFinite(input.minStock)
-        ? input.minStock
-        : matched.minStock,
+      minStock:
+        Number.isFinite(input.minStock) && input.minStock >= 0
+          ? input.minStock
+          : matched.minStock,
       unit: matched.unit || purchasedItem.unit,
       supplierLink: matched.supplierLink || purchasedItem.supplierLink,
       imageUrl: matched.imageUrl || purchasedItem.imageUrl,
@@ -576,11 +624,14 @@ export function createOrMergeSparePartFromMaterial(
         id: matched.id,
         updatedAt: options.todayIso,
       },
-      isMerged: true,
+      isMerged: mode === 'add',
+      isOverwritten: mode === 'overwrite',
+      isSkipped: false,
       previousQuantity: matched.quantity,
     };
   }
 
+  const createdQty = mode === 'overwrite' ? overwriteQty : addQty;
   const createdPayload = buildSparePartMaterialPayload({
     partCode:
       input.partCode.trim() || generateNextSparePartCode(existingViews),
@@ -589,7 +640,7 @@ export function createOrMergeSparePartFromMaterial(
     specCode: purchasedItem.specCode,
     location: input.location.trim(),
     category: input.category,
-    quantity: addQty,
+    quantity: createdQty,
     minStock: input.minStock,
     unit: purchasedItem.unit,
     supplierLink: purchasedItem.supplierLink,
@@ -608,7 +659,102 @@ export function createOrMergeSparePartFromMaterial(
       updatedAt: options.todayIso,
     },
     isMerged: false,
+    isOverwritten: false,
+    isSkipped: false,
     previousQuantity: 0,
+  };
+}
+
+export function batchAddMaterialsToSpareParts(
+  selections: BatchSparePartSelectionInput[],
+  existingSpareMaterials: MaterialItem[],
+  options: {
+    duplicateMode?: SparePartDuplicateMode;
+    createId: (index: number) => string;
+    todayIso: string;
+  }
+): {
+  itemsToSync: MaterialItem[];
+  createdCount: number;
+  mergedCount: number;
+  overwrittenCount: number;
+  skippedCount: number;
+  auditDetails: string[];
+} {
+  const mode: SparePartDuplicateMode = options.duplicateMode ?? 'add';
+  let currentSpareList = [...existingSpareMaterials];
+  const itemsToSyncMap = new Map<string, MaterialItem>();
+  const auditDetails: string[] = [];
+  let createdCount = 0;
+  let mergedCount = 0;
+  let overwrittenCount = 0;
+  let skippedCount = 0;
+
+  selections.forEach((sel, idx) => {
+    const res = createOrMergeSparePartFromMaterial(
+      sel.material,
+      {
+        partCode: '',
+        location: sel.location,
+        category: normalizeSparePartCategory(
+          `${sel.material.name} ${sel.material.specCode || ''}`
+        ),
+        minStock: sel.minStock,
+        addQuantity: sel.quantity,
+        userNote: sel.material.projectName
+          ? `Nhập từ vật tư chung: ${sel.material.projectName}`
+          : '',
+        duplicateMode: mode,
+      },
+      currentSpareList,
+      {
+        newId: options.createId(idx),
+        todayIso: options.todayIso,
+      }
+    );
+
+    if (res.isSkipped) {
+      skippedCount += 1;
+      return;
+    }
+
+    const { itemToSave, isMerged, isOverwritten, previousQuantity } = res;
+    const meta = parseSparePartNotes(itemToSave.notes);
+
+    if (isMerged) {
+      mergedCount += 1;
+      currentSpareList = currentSpareList.map((m) =>
+        m.id === itemToSave.id ? itemToSave : m
+      );
+      auditDetails.push(
+        `Cộng ${sel.quantity} ${itemToSave.unit} vào mã [${meta.partCode}] "${itemToSave.name}" (Tồn: ${previousQuantity} -> ${itemToSave.quantity} ${itemToSave.unit})`
+      );
+    } else if (isOverwritten) {
+      overwrittenCount += 1;
+      currentSpareList = currentSpareList.map((m) =>
+        m.id === itemToSave.id ? itemToSave : m
+      );
+      auditDetails.push(
+        `Cập nhật tồn [${meta.partCode}] "${itemToSave.name}": ${previousQuantity} -> ${itemToSave.quantity} ${itemToSave.unit}`
+      );
+    } else {
+      createdCount += 1;
+      currentSpareList = [itemToSave, ...currentSpareList];
+      auditDetails.push(
+        `Thêm mới [${meta.partCode}] "${itemToSave.name}" (Tồn: ${itemToSave.quantity} ${itemToSave.unit}, Vị trí: ${meta.location || 'Chưa ghi'})`
+      );
+    }
+
+    itemsToSyncMap.set(itemToSave.id, itemToSave);
+  });
+
+  return {
+    itemsToSync: Array.from(itemsToSyncMap.values()),
+    createdCount,
+    mergedCount,
+    overwrittenCount,
+    skippedCount,
+    auditDetails,
   };
 }
 

@@ -10,6 +10,7 @@ import {
 import {
   Boxes,
   Check,
+  ChevronDown,
   ExternalLink,
   Image as ImageIcon,
   ImagePlus,
@@ -97,8 +98,12 @@ export function SparePartFormModal({
   const [quickSearchText, setQuickSearchText] = useState('');
   const [isQuickSearchOpen, setIsQuickSearchOpen] = useState(false);
   const [selectedMaterialHint, setSelectedMaterialHint] = useState<string | null>(null);
+  const [matchedExistingItem, setMatchedExistingItem] =
+    useState<SparePartViewItem | null>(null);
+  const [mergeWithExisting, setMergeWithExisting] = useState(true);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const locationInputRef = useRef<HTMLInputElement | null>(null);
   const quickSearchContainerRef = useRef<HTMLDivElement | null>(null);
   const existingRef = useRef(existingItems);
   existingRef.current = existingItems;
@@ -148,15 +153,32 @@ export function SparePartFormModal({
     setQuickSearchText('');
     setIsQuickSearchOpen(false);
     setSelectedMaterialHint(null);
+    setMatchedExistingItem(null);
+    setMergeWithExisting(true);
     setErrors({});
   }, [isOpen, editingItem]);
 
+  useEffect(() => {
+    if (!isQuickSearchOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        quickSearchContainerRef.current &&
+        !quickSearchContainerRef.current.contains(e.target as Node)
+      ) {
+        setIsQuickSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isQuickSearchOpen]);
+
   const matchingMaterials = useMemo(() => {
     const q = quickSearchText.trim().toLowerCase();
-    if (!q) return [];
+    if (!q) return purchaseMaterials.slice(0, 30);
     return purchaseMaterials
       .filter((mat) => {
         const hay = [
+          mat.id,
           mat.name,
           mat.nameCn || '',
           mat.specCode || '',
@@ -166,7 +188,7 @@ export function SparePartFormModal({
           .toLowerCase();
         return hay.includes(q);
       })
-      .slice(0, 10);
+      .slice(0, 30);
   }, [purchaseMaterials, quickSearchText]);
 
   const handleSelectMaterial = (mat: MaterialItem) => {
@@ -177,6 +199,15 @@ export function SparePartFormModal({
     setSupplierLink(mat.supplierLink || '');
     setImageUrl(mat.imageUrl || '');
     setCategory(normalizeSparePartCategory(`${mat.name} ${mat.specCode || ''}`));
+    setQuantity(String(mat.quantity > 0 ? mat.quantity : 1));
+
+    if (mat.imageUrl && isGoogleDriveImageUrl(mat.imageUrl)) {
+      setImageNotice(
+        '✓ Đã đồng bộ nguyên link ảnh Google Drive từ Vật tư chung (không tải lại).'
+      );
+    } else {
+      setImageNotice('');
+    }
 
     const normName = mat.name.trim().toLowerCase();
     const normSpec = (mat.specCode || '').trim().toLowerCase();
@@ -187,19 +218,27 @@ export function SparePartFormModal({
     );
 
     if (existing) {
+      setMatchedExistingItem(existing);
+      setMergeWithExisting(true);
       setPartCode(existing.partCode);
       if (existing.location) setLocation(existing.location);
-      if (existing.minStock) setMinStock(String(existing.minStock));
+      if (Number.isFinite(existing.minStock)) {
+        setMinStock(String(existing.minStock));
+      }
       if (existing.category) setCategory(existing.category);
+    } else {
+      setMatchedExistingItem(null);
+      setMergeWithExisting(true);
+      setPartCode(generateNextSparePartCode(existingItems));
     }
 
-    if (mat.quantity > 0) {
-      setQuantity(String(mat.quantity));
-    }
-
+    setErrors({});
     setSelectedMaterialHint(mat.name);
     setQuickSearchText(mat.name);
     setIsQuickSearchOpen(false);
+    window.setTimeout(() => {
+      locationInputRef.current?.focus();
+    }, 30);
   };
 
   useEffect(() => {
@@ -332,6 +371,14 @@ export function SparePartFormModal({
     setIsSaving(true);
     try {
       const cleanImage = resolveDisplayImageUrl(imageUrl);
+      const isMergingExisting = Boolean(
+        !editingItem && matchedExistingItem && mergeWithExisting
+      );
+      const effectiveQty = isMergingExisting && matchedExistingItem
+        ? Math.round((matchedExistingItem.quantity + parsedQty) * 100) / 100
+        : parsedQty;
+      const targetExistingId = editingItem?.id ?? (isMergingExisting ? matchedExistingItem?.id : undefined);
+
       const payload = buildSparePartMaterialPayload({
         partCode: partCode.trim(),
         category,
@@ -339,15 +386,17 @@ export function SparePartFormModal({
         nameCn: nameCn.trim(),
         specCode: specCode.trim(),
         location: location.trim(),
-        quantity: parsedQty,
+        quantity: effectiveQty,
         minStock: parsedMin,
         unit: normalizeMaterialUnit(unit),
         supplierLink: normalizedSupplierLink,
         imageUrl: cleanImage,
         userNote: userNote.trim(),
-        projectName: editingItem?.raw.projectName,
+        projectName:
+          editingItem?.raw.projectName ??
+          (isMergingExisting ? matchedExistingItem?.raw.projectName : undefined),
       });
-      await onSave(payload, editingItem?.id);
+      await onSave(payload, targetExistingId);
     } finally {
       setIsSaving(false);
     }
@@ -406,7 +455,7 @@ export function SparePartFormModal({
 
         <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4">
           {/* Điền nhanh từ danh sách Vật tư chung */}
-          {!editingItem && purchaseMaterials && purchaseMaterials.length > 0 && (
+          {!editingItem && (
             <div
               ref={quickSearchContainerRef}
               className="relative bg-sky-50/80 border border-sky-200 rounded-xl p-3.5 transition-all"
@@ -420,55 +469,89 @@ export function SparePartFormModal({
                   <span>Điền nhanh từ danh sách Vật tư chung...</span>
                 </label>
                 {selectedMaterialHint && (
-                  <span className="text-[11px] font-semibold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-full flex items-center gap-1">
+                  <span className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
                     <Check className="w-3 h-3 text-emerald-600" />
                     <span>Đã điền tự động</span>
                   </span>
                 )}
               </div>
 
-              <div className="relative">
+              <div className="relative flex items-center">
                 <input
                   id="sp-quick-material-search"
-                  type="search"
+                  type="text"
+                  role="combobox"
+                  aria-expanded={isQuickSearchOpen}
+                  aria-autocomplete="list"
                   value={quickSearchText}
                   onChange={(e) => {
                     setQuickSearchText(e.target.value);
                     setIsQuickSearchOpen(true);
                   }}
-                  onFocus={() => {
-                    if (quickSearchText.trim()) {
-                      setIsQuickSearchOpen(true);
-                    }
-                  }}
-                  placeholder="Gõ tên tiếng Việt, tiếng Trung, quy cách / model để tìm kiếm..."
-                  className="w-full h-9 pl-3 pr-8 text-xs bg-white border border-sky-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  onFocus={() => setIsQuickSearchOpen(true)}
+                  onClick={() => setIsQuickSearchOpen(true)}
+                  placeholder={
+                    purchaseMaterials.length > 0
+                      ? 'Chọn hoặc gõ tên Việt, tiếng Trung, quy cách / model...'
+                      : 'Chưa có vật tư nào trong mục Vật tư & Linh kiện chung'
+                  }
+                  className="w-full h-9 pl-3 pr-14 text-xs bg-white border border-sky-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                 />
-                {quickSearchText && (
+                <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                  {quickSearchText && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickSearchText('');
+                        setSelectedMaterialHint(null);
+                        setMatchedExistingItem(null);
+                        setPartCode(generateNextSparePartCode(existingItems));
+                        setIsQuickSearchOpen(true);
+                      }}
+                      aria-label="Xóa tìm kiếm nhanh"
+                      className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      setQuickSearchText('');
-                      setIsQuickSearchOpen(false);
-                      setSelectedMaterialHint(null);
-                    }}
-                    aria-label="Xóa tìm kiếm nhanh"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                    onClick={() => setIsQuickSearchOpen((prev) => !prev)}
+                    aria-label="Mở danh sách chọn nhanh vật tư chung"
+                    className="text-slate-500 hover:text-blue-700 p-1 cursor-pointer"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <ChevronDown
+                      className={`w-4 h-4 transition-transform ${
+                        isQuickSearchOpen ? 'rotate-180' : ''
+                      }`}
+                    />
                   </button>
-                )}
+                </div>
 
                 {/* Dropdown Results */}
-                {isQuickSearchOpen && quickSearchText.trim() && (
+                {isQuickSearchOpen && (
                   <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-2xl max-h-64 overflow-y-auto z-40 divide-y divide-slate-100">
-                    {matchingMaterials.length === 0 ? (
+                    {purchaseMaterials.length === 0 ? (
+                      <div className="px-3.5 py-4 text-xs text-slate-500 text-center">
+                        Chưa có vật tư nào trong mục Vật tư &amp; Linh kiện chung.
+                      </div>
+                    ) : matchingMaterials.length === 0 ? (
                       <div className="px-3.5 py-3 text-xs text-slate-500 text-center">
                         Không tìm thấy vật tư nào khớp với &quot;{quickSearchText}&quot;
                       </div>
                     ) : (
                       matchingMaterials.map((mat) => {
                         const thumb = resolveDisplayImageUrl(mat.imageUrl || '');
+                        const matDriveId = extractGoogleDriveFileId(
+                          mat.imageUrl || ''
+                        );
+                        const alreadyInSpare = existingItems.find(
+                          (sp) =>
+                            sp.name.trim().toLowerCase() ===
+                              mat.name.trim().toLowerCase() &&
+                            (sp.specCode || '').trim().toLowerCase() ===
+                              (mat.specCode || '').trim().toLowerCase()
+                        );
                         return (
                           <div
                             key={mat.id}
@@ -484,6 +567,16 @@ export function SparePartFormModal({
                                   src={thumb}
                                   alt={mat.name}
                                   referrerPolicy="no-referrer"
+                                  onError={(e) => {
+                                    const el = e.currentTarget;
+                                    if (matDriveId && !el.dataset.fallbackTried) {
+                                      el.dataset.fallbackTried = '1';
+                                      el.src =
+                                        getGoogleDriveDirectImageUrl(matDriveId);
+                                    } else {
+                                      el.style.display = 'none';
+                                    }
+                                  }}
                                   className="w-8 h-8 rounded object-cover border border-slate-200 bg-white shrink-0"
                                 />
                               ) : (
@@ -501,8 +594,11 @@ export function SparePartFormModal({
                                   </div>
                                 )}
                                 <div className="text-[11px] font-mono text-slate-600 truncate">
-                                  {mat.specCode || '—'}{' '}
-                                  {mat.projectName ? `· ${mat.projectName}` : ''}
+                                  {mat.specCode || '—'}
+                                  {mat.projectName ? ` · ${mat.projectName}` : ''}
+                                  {alreadyInSpare
+                                    ? ` · Đã có [${alreadyInSpare.partCode}: ${alreadyInSpare.quantity} ${alreadyInSpare.unit}]`
+                                    : ''}
                                 </div>
                               </div>
                             </div>
@@ -516,8 +612,57 @@ export function SparePartFormModal({
                   </div>
                 )}
               </div>
+
+              {matchedExistingItem && (
+                <div className="mt-2.5 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950 space-y-1.5">
+                  <div className="font-semibold">
+                    Linh kiện này đã có trong Tồn kho dự phòng ([{matchedExistingItem.partCode}] · Tồn hiện tại:{' '}
+                    <span className="font-mono">
+                      {matchedExistingItem.quantity} {matchedExistingItem.unit}
+                    </span>
+                    ).
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMergeWithExisting(true);
+                        setPartCode(matchedExistingItem.partCode);
+                      }}
+                      className={`px-2 py-1 rounded border text-[11px] font-medium cursor-pointer ${
+                        mergeWithExisting
+                          ? 'bg-emerald-600 border-emerald-700 text-white font-semibold'
+                          : 'bg-white border-amber-300 text-amber-900 hover:bg-amber-100'
+                      }`}
+                    >
+                      Cộng dồn vào [{matchedExistingItem.partCode}] (Sau lưu:{' '}
+                      {Math.round(
+                        (matchedExistingItem.quantity +
+                          (Number(quantity) || 0)) *
+                          100
+                      ) / 100}{' '}
+                      {normalizeMaterialUnit(unit)})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMergeWithExisting(false);
+                        setPartCode(generateNextSparePartCode(existingItems));
+                      }}
+                      className={`px-2 py-1 rounded border text-[11px] font-medium cursor-pointer ${
+                        !mergeWithExisting
+                          ? 'bg-slate-800 border-slate-900 text-white font-semibold'
+                          : 'bg-white border-amber-300 text-amber-900 hover:bg-amber-100'
+                      }`}
+                    >
+                      Tạo mã mới ({generateNextSparePartCode(existingItems)})
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <p className="text-[11px] text-sky-800/80 mt-1.5">
-                💡 Chọn vật tư để tự động điền: Tên tiếng Việt, Tên tiếng Trung, Quy cách, Đơn vị tính, Link nhà cung cấp và Ảnh Google Drive.
+                Chọn vật tư để tự động điền Tên Việt/Trung, Quy cách, Đơn vị, Link mua và Ảnh Google Drive; sau đó nhập Vị trí lưu kho rồi bấm Lưu.
               </p>
             </div>
           )}
@@ -633,6 +778,7 @@ export function SparePartFormModal({
                 Vị trí lưu kho (Tủ / Kệ / Ngăn)
               </label>
               <input
+                ref={locationInputRef}
                 id="sp-location"
                 type="text"
                 placeholder="Ví dụ: Tủ A - Ngăn 2, Kệ điện 01..."

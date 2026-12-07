@@ -6,12 +6,14 @@ import { MachineProject, MaterialItem } from '../types/workplan';
 import { buildBomMaterialsForMachine } from './machines';
 import {
   DEFAULT_SPARE_PART_PROJECT_NAME,
+  batchAddMaterialsToSpareParts,
   buildSparePartMaterialPayload,
   computeSparePartStats,
   createOrMergeSparePartFromMaterial,
   createPurchaseRequestFromSparePart,
   encodeSparePartNotes,
   filterSpareParts,
+  generateNextSparePartCode,
   getSparePartStockStatus,
   parseSparePartNotes,
   parseSparePartsExcelBufferWithImages,
@@ -385,3 +387,129 @@ test('buildBomMaterialsForMachine deducts spare-part stock and cleans [SP_META] 
   assert.equal(res.spareDeductions[0].deductedQuantity, 3);
   assert.equal(res.spareDeductions[0].nextQuantity, 7);
 });
+
+test('generateNextSparePartCode continues sequentially after highest LK code', () => {
+  assert.equal(generateNextSparePartCode([]), 'LK-001');
+  assert.equal(
+    generateNextSparePartCode([{ partCode: 'LK-002' }, { partCode: 'LK-005' }]),
+    'LK-006'
+  );
+});
+
+test('batchAddMaterialsToSpareParts syncs Drive imageUrl, supplierLink, sequential LK codes, and duplicate modes', () => {
+  const existingSpare: MaterialItem = {
+    ...buildSparePartMaterialPayload({
+      partCode: 'LK-005',
+      name: 'Cảm biến tiệm cận M12',
+      nameCn: '接近开关',
+      specCode: 'E2E-X3D1-N',
+      location: 'Tủ A1',
+      category: 'Điện - Cảm biến',
+      quantity: 4,
+      minStock: 2,
+      unit: 'PCS',
+    }),
+    id: 'sp-existing-5',
+    updatedAt: '2026-12-05',
+  };
+
+  const matExistingMatch: MaterialItem = {
+    id: 'mat-1',
+    name: 'Cảm biến tiệm cận M12',
+    nameCn: '接近开关',
+    specCode: 'E2E-X3D1-N',
+    quantity: 3,
+    unit: 'cái',
+    supplierLink: 'https://item.taobao.com/item.htm?id=111222',
+    imageUrl: 'https://lh3.googleusercontent.com/d/DriveFileId123',
+    projectName: 'Máy A',
+    status: 'Đã về kho',
+    notes: '',
+    updatedAt: '2026-12-06',
+  };
+
+  const matNew: MaterialItem = {
+    id: 'mat-2',
+    name: 'Xy lanh kẹp SMC',
+    nameCn: '气缸',
+    specCode: 'MHZ2-16D',
+    quantity: 2,
+    unit: 'PCS',
+    supplierLink: 'https://item.taobao.com/item.htm?id=333444',
+    imageUrl: 'https://lh3.googleusercontent.com/d/DriveFileId456',
+    projectName: 'Máy B',
+    status: 'Đã về kho',
+    notes: '',
+    updatedAt: '2026-12-06',
+  };
+
+  // Mode 1: add (cộng dồn)
+  const addRes = batchAddMaterialsToSpareParts(
+    [
+      { material: matExistingMatch, quantity: 3, minStock: 2, location: '' },
+      { material: matNew, quantity: 2, minStock: 3, location: 'Kệ B1' },
+    ],
+    [existingSpare],
+    {
+      duplicateMode: 'add',
+      createId: (idx) => `new-${idx}`,
+      todayIso: '2026-12-06',
+    }
+  );
+  assert.equal(addRes.mergedCount, 1);
+  assert.equal(addRes.createdCount, 1);
+  assert.equal(addRes.itemsToSync.length, 2);
+  assert.equal(addRes.itemsToSync[0].quantity, 7); // 4 + 3
+  assert.equal(
+    addRes.itemsToSync[0].imageUrl,
+    'https://lh3.googleusercontent.com/d/DriveFileId123'
+  );
+  assert.equal(
+    addRes.itemsToSync[0].supplierLink,
+    'https://item.taobao.com/item.htm?id=111222'
+  );
+
+  const createdView = toSparePartViewItem(addRes.itemsToSync[1]);
+  assert.equal(createdView.partCode, 'LK-006');
+  assert.equal(createdView.location, 'Kệ B1');
+  assert.equal(createdView.minStock, 3);
+  assert.equal(
+    createdView.imageUrl,
+    'https://lh3.googleusercontent.com/d/DriveFileId456'
+  );
+
+  // Mode 2: skip duplicates
+  const skipRes = batchAddMaterialsToSpareParts(
+    [
+      { material: matExistingMatch, quantity: 3, minStock: 2, location: '' },
+      { material: matNew, quantity: 2, minStock: 2, location: 'Kệ B2' },
+    ],
+    [existingSpare],
+    {
+      duplicateMode: 'skip',
+      createId: (idx) => `skip-new-${idx}`,
+      todayIso: '2026-12-06',
+    }
+  );
+  assert.equal(skipRes.skippedCount, 1);
+  assert.equal(skipRes.createdCount, 1);
+  assert.equal(skipRes.itemsToSync.length, 1);
+  assert.equal(toSparePartViewItem(skipRes.itemsToSync[0]).partCode, 'LK-006');
+
+  // Mode 3: overwrite existing
+  const overwriteRes = batchAddMaterialsToSpareParts(
+    [{ material: matExistingMatch, quantity: 10, minStock: 4, location: 'Tủ Z9' }],
+    [existingSpare],
+    {
+      duplicateMode: 'overwrite',
+      createId: (idx) => `ow-${idx}`,
+      todayIso: '2026-12-06',
+    }
+  );
+  assert.equal(overwriteRes.overwrittenCount, 1);
+  assert.equal(overwriteRes.itemsToSync[0].quantity, 10);
+  const owView = toSparePartViewItem(overwriteRes.itemsToSync[0]);
+  assert.equal(owView.location, 'Tủ Z9');
+  assert.equal(owView.minStock, 4);
+});
+

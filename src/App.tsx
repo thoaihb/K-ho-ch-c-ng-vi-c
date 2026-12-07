@@ -113,11 +113,12 @@ import {
   sanitizeSafeHttpUrl,
 } from './utils/materialExcel';
 import {
+  SparePartDuplicateMode,
   SparePartViewItem,
+  batchAddMaterialsToSpareParts,
   buildSparePartMaterialPayload,
   createOrMergeSparePartFromMaterial,
   createPurchaseRequestFromSparePart,
-  normalizeSparePartCategory,
   parseSparePartNotes,
   reconcileSparePartImportBatch,
   splitMaterialsAndSpareParts,
@@ -2126,58 +2127,30 @@ export default function App() {
   };
 
   const handleBatchAddMaterialsToSpareParts = async (
-    selections: SparePartMaterialSelection[]
+    selections: SparePartMaterialSelection[],
+    options?: { duplicateMode?: SparePartDuplicateMode }
   ) => {
     if (selections.length === 0) return;
     const today = getTodayIsoDate();
-    let currentSpareList = [...sparePartMaterials];
-    const itemsToSync: MaterialItem[] = [];
-    const auditDetails: string[] = [];
-    let mergedCount = 0;
-    let createdCount = 0;
+    const {
+      itemsToSync,
+      createdCount,
+      mergedCount,
+      overwrittenCount,
+      skippedCount,
+      auditDetails,
+    } = batchAddMaterialsToSpareParts(selections, sparePartMaterials, {
+      duplicateMode: options?.duplicateMode ?? 'add',
+      createId: (idx) => `${createMaterialId()}-${idx}`,
+      todayIso: today,
+    });
 
-    for (const sel of selections) {
-      const { itemToSave, isMerged, previousQuantity } =
-        createOrMergeSparePartFromMaterial(
-          sel.material,
-          {
-            partCode: '',
-            location: sel.location,
-            category: normalizeSparePartCategory(
-              `${sel.material.name} ${sel.material.specCode || ''}`
-            ),
-            minStock: sel.minStock,
-            addQuantity: sel.quantity,
-            userNote: sel.material.projectName
-              ? `Nhập từ vật tư chung: ${sel.material.projectName}`
-              : '',
-          },
-          currentSpareList,
-          {
-            newId: createMaterialId(),
-            todayIso: today,
-          }
-        );
-
-      const meta = parseSparePartNotes(itemToSave.notes);
-
-      if (isMerged) {
-        mergedCount += 1;
-        currentSpareList = currentSpareList.map((m) =>
-          m.id === itemToSave.id ? itemToSave : m
-        );
-        auditDetails.push(
-          `Cộng ${sel.quantity} ${itemToSave.unit} vào mã [${meta.partCode}] "${itemToSave.name}" (Tồn: ${previousQuantity} -> ${itemToSave.quantity} ${itemToSave.unit})`
-        );
-      } else {
-        createdCount += 1;
-        currentSpareList = [itemToSave, ...currentSpareList];
-        auditDetails.push(
-          `Thêm mới [${meta.partCode}] "${itemToSave.name}" (Tồn: ${itemToSave.quantity} ${itemToSave.unit}, Vị trí: ${meta.location || 'Chưa ghi'})`
-        );
-      }
-
-      itemsToSync.push(itemToSave);
+    if (itemsToSync.length === 0) {
+      setPushToast({
+        isError: false,
+        message: `Đã bỏ qua ${skippedCount} linh kiện đã có sẵn trong Tồn kho dự phòng (không có mục mới nào được thêm).`,
+      });
+      return;
     }
 
     try {
@@ -2197,17 +2170,24 @@ export default function App() {
       setSpareError(null);
       setSupabaseError(null);
 
+      const summaryParts = [
+        createdCount > 0 ? `${createdCount} mới` : '',
+        mergedCount > 0 ? `${mergedCount} cộng dồn tồn` : '',
+        overwrittenCount > 0 ? `${overwrittenCount} cập nhật tồn` : '',
+        skippedCount > 0 ? `${skippedCount} bỏ qua` : '',
+      ].filter(Boolean);
+
       logAudit(
-        'create',
+        createdCount > 0 ? 'create' : 'update',
         'material',
         itemsToSync[0]?.id || 'spare-batch',
         `Tồn kho dự phòng (${itemsToSync.length} linh kiện)`,
-        `Thêm từ danh mục vật tư chung vào Tồn kho: ${createdCount} mới, ${mergedCount} cộng dồn tồn. Chi tiết: ${auditDetails.slice(0, 5).join('; ')}${auditDetails.length > 5 ? ` và ${auditDetails.length - 5} mục khác...` : ''}`
+        `Thêm từ danh mục vật tư chung vào Tồn kho (${summaryParts.join(', ')}). Chi tiết: ${auditDetails.slice(0, 5).join('; ')}${auditDetails.length > 5 ? ` và ${auditDetails.length - 5} mục khác...` : ''}`
       );
 
       setPushToast({
         isError: false,
-        message: `Đã đưa thành công ${itemsToSync.length} linh kiện vào Tồn kho dự phòng (${createdCount} mới, ${mergedCount} cộng dồn tồn)!`,
+        message: `Đã cập nhật thành công ${itemsToSync.length} linh kiện vào Tồn kho dự phòng (${summaryParts.join(', ')})!`,
       });
     } catch (err) {
       setSpareError(
