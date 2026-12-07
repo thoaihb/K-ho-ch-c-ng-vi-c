@@ -21,6 +21,7 @@ import {
   MachineProject,
   MachineStatus,
   MaterialItem,
+  TeamMember,
   WorkTask,
 } from '../types/workplan';
 import {
@@ -29,12 +30,14 @@ import {
   filterMachines,
 } from '../utils/machines';
 import { formatDateVi } from '../utils/workplan';
+import { hasPermission } from '../utils/rbac';
 
 interface MachinesViewProps {
   machines: MachineProject[];
   tasks: WorkTask[];
   materials: MaterialItem[];
   incidents: IncidentEntry[];
+  currentUser?: TeamMember | null;
   onOpenAddModal: () => void;
   onEditMachine: (machine: MachineProject) => void;
   onStatusChange: (id: string, status: MachineStatus) => void;
@@ -66,12 +69,17 @@ export function MachinesView({
   tasks,
   materials,
   incidents,
+  currentUser,
   onOpenAddModal,
   onEditMachine,
   onStatusChange,
   onDeleteMachine,
   onOpenMachineDetail,
 }: MachinesViewProps) {
+  const canCreate = hasPermission(currentUser, 'machines', 'create');
+  const canUpdate = hasPermission(currentUser, 'machines', 'update');
+  const canDelete = hasPermission(currentUser, 'machines', 'delete');
+
   const [filter, setFilter] = useState<MachineFilter>({
     status: 'all',
     search: '',
@@ -256,7 +264,7 @@ export function MachinesView({
               >
                 Xóa bộ lọc
               </button>
-            ) : (
+            ) : canCreate ? (
               <button
                 type="button"
                 onClick={onOpenAddModal}
@@ -265,7 +273,7 @@ export function MachinesView({
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 <span>Thêm máy / dự án đầu tiên</span>
               </button>
-            )}
+            ) : null}
           </div>
         </div>
       ) : (
@@ -400,22 +408,26 @@ export function MachinesView({
                           >
                             <Eye className="w-4 h-4" aria-hidden="true" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onEditMachine(machine)}
-                            aria-label={`Sửa máy "${machine.name}"`}
-                            className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
-                          >
-                            <Pencil className="w-4 h-4" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeletingMachine(machine)}
-                            aria-label={`Xóa máy "${machine.name}"`}
-                            className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" aria-hidden="true" />
-                          </button>
+                          {canUpdate && (
+                            <button
+                              type="button"
+                              onClick={() => onEditMachine(machine)}
+                              aria-label={`Sửa máy "${machine.name}"`}
+                              className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingMachine(machine)}
+                              aria-label={`Xóa máy "${machine.name}"`}
+                              className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -449,22 +461,26 @@ export function MachinesView({
                       </button>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onEditMachine(machine)}
-                        aria-label={`Sửa máy "${machine.name}"`}
-                        className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md"
-                      >
-                        <Pencil className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeletingMachine(machine)}
-                        aria-label={`Xóa máy "${machine.name}"`}
-                        className="p-2 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md"
-                      >
-                        <Trash2 className="w-4 h-4" aria-hidden="true" />
-                      </button>
+                      {canUpdate && (
+                        <button
+                          type="button"
+                          onClick={() => onEditMachine(machine)}
+                          aria-label={`Sửa máy "${machine.name}"`}
+                          className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md"
+                        >
+                          <Pencil className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      )}
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => setDeletingMachine(machine)}
+                          aria-label={`Xóa máy "${machine.name}"`}
+                          className="p-2 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      )}
                     </div>
                   </div>
 

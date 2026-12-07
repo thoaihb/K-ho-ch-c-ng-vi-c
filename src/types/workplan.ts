@@ -24,7 +24,27 @@ export interface AttachmentItem {
   addedAt: string;
 }
 
-export type PermissionAction = 'view' | 'add' | 'edit' | 'delete';
+export type EmployeeStatus =
+  | 'Đang làm việc'
+  | 'Nghỉ phép'
+  | 'Tạm nghỉ'
+  | 'Đã nghỉ việc';
+
+export const EMPLOYEE_STATUSES: readonly EmployeeStatus[] = [
+  'Đang làm việc',
+  'Nghỉ phép',
+  'Tạm nghỉ',
+  'Đã nghỉ việc',
+] as const;
+
+export type PermissionAction =
+  | 'view'
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'export'
+  | 'add'
+  | 'edit';
 
 export type ModuleKey =
   | 'machines'
@@ -35,28 +55,39 @@ export type ModuleKey =
   | 'incidents'
   | 'audit'
   | 'drive'
-  | 'summary';
+  | 'summary'
+  | 'settings';
 
 export interface ModulePermissionRule {
   view: boolean;
-  add: boolean;
-  edit: boolean;
+  create: boolean;
+  update: boolean;
   delete: boolean;
+  export: boolean;
+  add?: boolean;
+  edit?: boolean;
 }
 
 export type UserPermissions = Record<ModuleKey, ModulePermissionRule>;
 
 export interface TeamMember {
   id: string;
+  employeeCode?: string;
   name: string;
   role: string;
   username: string;
   password?: string;
   email?: string;
+  phone?: string;
+  address?: string;
+  avatarUrl?: string;
+  status?: EmployeeStatus;
   isAdmin: boolean;
   isLocked?: boolean;
   avatarColor?: string;
   permissions?: Partial<UserPermissions>;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface WorkTask {
@@ -99,7 +130,8 @@ export type AppSection =
   | 'incidents'
   | 'audit'
   | 'drive'
-  | 'summary';
+  | 'summary'
+  | 'settings';
 
 export type MachineStatus =
   | 'Đang triển khai'

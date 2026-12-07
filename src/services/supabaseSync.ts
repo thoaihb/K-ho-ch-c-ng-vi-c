@@ -74,6 +74,20 @@ export interface TeamMemberRow {
   id: string;
   name: string;
   role: string;
+  employee_code?: string;
+  username?: string;
+  password?: string;
+  email?: string;
+  phone?: string;
+  address?: string;
+  avatar_url?: string;
+  avatar_color?: string;
+  status?: string;
+  is_admin?: boolean;
+  is_locked?: boolean;
+  permissions?: unknown;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface MachineRow {
@@ -195,6 +209,19 @@ export function mapMemberToRow(member: TeamMember): TeamMemberRow {
     id: member.id,
     name: member.name.trim(),
     role: member.role.trim() || 'Kỹ sư Tự động hóa',
+    employee_code: member.employeeCode || undefined,
+    username: member.username || undefined,
+    password: member.password || '123',
+    email: member.email || undefined,
+    phone: member.phone || '',
+    address: member.address || '',
+    avatar_url: member.avatarUrl || undefined,
+    avatar_color: member.avatarColor || '#2563EB',
+    status: member.status || 'Đang làm việc',
+    is_admin: Boolean(member.isAdmin),
+    is_locked: Boolean(member.isLocked),
+    permissions: member.permissions || {},
+    updated_at: new Date().toISOString(),
   };
 }
 
@@ -563,7 +590,7 @@ export async function fetchWorkspaceFromSupabase(): Promise<SupabaseFetchResult 
     incidentsRes,
     attachmentsRes,
   ] = await Promise.all([
-    client.from('team_members').select('id, name, role').order('created_at', { ascending: true }),
+    client.from('team_members').select('*'),
     client
       .from('machines')
       .select('id, code, name, description, start_date, status, updated_at')
@@ -1128,11 +1155,26 @@ export async function syncSaveAllMembers(
   if (!client) return;
 
   if (nextMembers.length > 0) {
+    const fullRows = nextMembers.map(mapMemberToRow);
     const { error } = await client
       .from('team_members')
-      .upsert(nextMembers.map(mapMemberToRow), { onConflict: 'id' });
+      .upsert(fullRows, { onConflict: 'id' });
     if (error) {
-      throw new Error(formatSupabaseError(error, 'Lỗi lưu thành viên lên Supabase'));
+      console.warn(
+        '[Supabase Sync] Upsert full member rows failed, attempting fallback to base columns:',
+        error.message
+      );
+      const baseRows = nextMembers.map((m) => ({
+        id: m.id,
+        name: m.name.trim(),
+        role: m.role.trim() || 'Kỹ sư Tự động hóa',
+      }));
+      const { error: fallbackErr } = await client
+        .from('team_members')
+        .upsert(baseRows, { onConflict: 'id' });
+      if (fallbackErr) {
+        throw new Error(formatSupabaseError(fallbackErr, 'Lỗi lưu thành viên lên Supabase'));
+      }
     }
   }
 
@@ -1148,6 +1190,33 @@ export async function syncSaveAllMembers(
       .in('id', removedIds);
     if (error) {
       throw new Error(formatSupabaseError(error, 'Lỗi xóa thành viên trên Supabase'));
+    }
+  }
+}
+
+export async function syncSaveSingleMember(member: TeamMember): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  const row = mapMemberToRow(member);
+  const { error } = await client
+    .from('team_members')
+    .upsert(row, { onConflict: 'id' });
+
+  if (error) {
+    console.warn('[Supabase Sync] Upsert full member row failed, fallback to base:', error.message);
+    const { error: fallbackErr } = await client
+      .from('team_members')
+      .upsert(
+        {
+          id: member.id,
+          name: member.name.trim(),
+          role: member.role.trim() || 'Kỹ sư Tự động hóa',
+        },
+        { onConflict: 'id' }
+      );
+    if (fallbackErr) {
+      throw new Error(formatSupabaseError(fallbackErr, 'Lỗi cập nhật thành viên lên Supabase'));
     }
   }
 }

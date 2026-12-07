@@ -1,4 +1,5 @@
 import {
+  EmployeeStatus,
   ModuleKey,
   PermissionAction,
   TeamMember,
@@ -18,6 +19,7 @@ export const MODULE_KEYS: readonly ModuleKey[] = [
   'audit',
   'drive',
   'summary',
+  'settings',
 ] as const;
 
 export const MODULE_NAMES: Record<ModuleKey, string> = {
@@ -30,14 +32,26 @@ export const MODULE_NAMES: Record<ModuleKey, string> = {
   audit: 'Lịch sử thay đổi (Audit Log)',
   drive: 'Google Drive',
   summary: 'Tổng hợp & Xuất dữ liệu',
+  settings: 'Cài đặt hệ thống',
 };
 
 export const ACTION_NAMES: Record<PermissionAction, string> = {
-  view: 'Xem',
-  add: 'Thêm mới',
-  edit: 'Chỉnh sửa',
-  delete: 'Xóa',
+  view: 'Xem (View)',
+  create: 'Thêm mới (Create)',
+  update: 'Chỉnh sửa (Update)',
+  delete: 'Xóa (Delete)',
+  export: 'Xuất dữ liệu (Export)',
+  add: 'Thêm mới (Create)',
+  edit: 'Chỉnh sửa (Update)',
 };
+
+export const RBAC_ACTIONS: readonly (Extract<PermissionAction, 'view' | 'create' | 'update' | 'delete' | 'export'>)[] = [
+  'view',
+  'create',
+  'update',
+  'delete',
+  'export',
+] as const;
 
 const AVATAR_PALETTE = [
   '#2563EB',
@@ -53,31 +67,76 @@ const AVATAR_PALETTE = [
 ];
 
 export function getDefaultAdminPermissions(): UserPermissions {
-  return {
-    machines: { view: true, add: true, edit: true, delete: true },
-    workplan: { view: true, add: true, edit: true, delete: true },
-    overtime: { view: true, add: true, edit: true, delete: true },
-    materials: { view: true, add: true, edit: true, delete: true },
-    'spare-parts': { view: true, add: true, edit: true, delete: true },
-    incidents: { view: true, add: true, edit: true, delete: true },
-    audit: { view: true, add: true, edit: true, delete: true },
-    drive: { view: true, add: true, edit: true, delete: true },
-    summary: { view: true, add: true, edit: true, delete: true },
-  };
+  const result = {} as UserPermissions;
+  for (const mod of MODULE_KEYS) {
+    result[mod] = {
+      view: true,
+      create: true,
+      update: true,
+      delete: true,
+      export: true,
+      add: true,
+      edit: true,
+    };
+  }
+  return result;
 }
 
 export function getDefaultMemberPermissions(): UserPermissions {
   return {
-    machines: { view: true, add: true, edit: true, delete: false },
-    workplan: { view: true, add: true, edit: true, delete: false },
-    overtime: { view: true, add: true, edit: true, delete: false },
-    materials: { view: true, add: true, edit: true, delete: false },
-    'spare-parts': { view: true, add: true, edit: true, delete: false },
-    incidents: { view: true, add: true, edit: true, delete: false },
-    audit: { view: true, add: false, edit: false, delete: false },
-    drive: { view: true, add: true, edit: false, delete: false },
-    summary: { view: true, add: false, edit: false, delete: false },
+    machines: { view: true, create: true, update: true, delete: false, export: true, add: true, edit: true },
+    workplan: { view: true, create: true, update: true, delete: false, export: true, add: true, edit: true },
+    overtime: { view: true, create: true, update: true, delete: false, export: true, add: true, edit: true },
+    materials: { view: true, create: true, update: true, delete: false, export: true, add: true, edit: true },
+    'spare-parts': { view: true, create: true, update: true, delete: false, export: true, add: true, edit: true },
+    incidents: { view: true, create: true, update: true, delete: false, export: true, add: true, edit: true },
+    audit: { view: true, create: false, update: false, delete: false, export: false, add: false, edit: false },
+    drive: { view: true, create: true, update: false, delete: false, export: true, add: true, edit: false },
+    summary: { view: true, create: false, update: false, delete: false, export: true, add: false, edit: false },
+    settings: { view: false, create: false, update: false, delete: false, export: false, add: false, edit: false },
   };
+}
+
+export type PermissionPreset = 'admin' | 'standard' | 'supervisor' | 'readonly';
+
+export function getPermissionsPreset(preset: PermissionPreset): UserPermissions {
+  if (preset === 'admin') {
+    return getDefaultAdminPermissions();
+  }
+  if (preset === 'standard') {
+    return getDefaultMemberPermissions();
+  }
+  if (preset === 'supervisor') {
+    const p = getDefaultMemberPermissions();
+    for (const k of MODULE_KEYS) {
+      p[k] = {
+        view: true,
+        create: false,
+        update: false,
+        delete: false,
+        export: true,
+        add: false,
+        edit: false,
+      };
+    }
+    p.settings = { view: false, create: false, update: false, delete: false, export: false, add: false, edit: false };
+    return p;
+  }
+  // 'readonly'
+  const p = getDefaultMemberPermissions();
+  for (const k of MODULE_KEYS) {
+    p[k] = {
+      view: true,
+      create: false,
+      update: false,
+      delete: false,
+      export: false,
+      add: false,
+      edit: false,
+    };
+  }
+  p.settings = { view: false, create: false, update: false, delete: false, export: false, add: false, edit: false };
+  return p;
 }
 
 function stripVietnameseAccents(input: string): string {
@@ -119,7 +178,7 @@ export function getInitials(name: string): string {
   return `${first}${last}`.toUpperCase();
 }
 
-function mergePermissions(
+export function mergePermissions(
   rawPerms: unknown,
   isAdmin: boolean
 ): UserPermissions {
@@ -137,11 +196,32 @@ function mergePermissions(
   for (const key of MODULE_KEYS) {
     const mod = source[key];
     if (mod && typeof mod === 'object') {
+      const canCreate =
+        typeof mod.create === 'boolean'
+          ? mod.create
+          : typeof mod.add === 'boolean'
+          ? mod.add
+          : base[key].create;
+
+      const canUpdate =
+        typeof mod.update === 'boolean'
+          ? mod.update
+          : typeof mod.edit === 'boolean'
+          ? mod.edit
+          : base[key].update;
+
+      const canView = typeof mod.view === 'boolean' ? mod.view : base[key].view;
+      const canDelete = typeof mod.delete === 'boolean' ? mod.delete : base[key].delete;
+      const canExport = typeof mod.export === 'boolean' ? mod.export : base[key].export;
+
       merged[key] = {
-        view: typeof mod.view === 'boolean' ? mod.view : base[key].view,
-        add: typeof mod.add === 'boolean' ? mod.add : base[key].add,
-        edit: typeof mod.edit === 'boolean' ? mod.edit : base[key].edit,
-        delete: typeof mod.delete === 'boolean' ? mod.delete : base[key].delete,
+        view: canView,
+        create: canCreate,
+        update: canUpdate,
+        delete: canDelete,
+        export: canExport,
+        add: canCreate,
+        edit: canUpdate,
       };
     }
   }
@@ -178,7 +258,11 @@ export function normalizeTeamMember(
       candidate.username.trim().toLowerCase() === 'admin');
 
   const isAdmin =
-    typeof candidate.isAdmin === 'boolean' ? candidate.isAdmin : isThoaiAdmin;
+    typeof candidate.isAdmin === 'boolean'
+      ? candidate.isAdmin
+      : typeof candidate.is_admin === 'boolean'
+      ? candidate.is_admin
+      : isThoaiAdmin;
 
   const username =
     typeof candidate.username === 'string' && candidate.username.trim()
@@ -199,22 +283,87 @@ export function normalizeTeamMember(
       ? 'thoaihb@gmail.com'
       : `${username}@automation.vn`;
 
+  const phone =
+    typeof candidate.phone === 'string'
+      ? candidate.phone.trim()
+      : typeof candidate.phone_number === 'string'
+      ? candidate.phone_number.trim()
+      : '';
+
+  const address =
+    typeof candidate.address === 'string' ? candidate.address.trim() : '';
+
+  const avatarUrl =
+    typeof candidate.avatarUrl === 'string' && candidate.avatarUrl.trim()
+      ? candidate.avatarUrl.trim()
+      : typeof candidate.avatar_url === 'string' && candidate.avatar_url.trim()
+      ? candidate.avatar_url.trim()
+      : undefined;
+
+  const statusRaw =
+    typeof candidate.status === 'string' ? candidate.status.trim() : '';
+  const status: EmployeeStatus =
+    statusRaw === 'Nghỉ phép' ||
+    statusRaw === 'Tạm nghỉ' ||
+    statusRaw === 'Đã nghỉ việc'
+      ? statusRaw
+      : 'Đang làm việc';
+
+  const employeeCode =
+    typeof candidate.employeeCode === 'string' && candidate.employeeCode.trim()
+      ? candidate.employeeCode.trim()
+      : typeof candidate.employee_code === 'string' && candidate.employee_code.trim()
+      ? candidate.employee_code.trim()
+      : `AT-${String(index + 1).padStart(3, '0')}`;
+
   const avatarColor =
     typeof candidate.avatarColor === 'string' && candidate.avatarColor.trim()
       ? candidate.avatarColor.trim()
+      : typeof candidate.avatar_color === 'string' && candidate.avatar_color.trim()
+      ? candidate.avatar_color.trim()
       : AVATAR_PALETTE[index % AVATAR_PALETTE.length];
+
+  const isLocked =
+    typeof candidate.isLocked === 'boolean'
+      ? candidate.isLocked
+      : typeof candidate.is_locked === 'boolean'
+      ? candidate.is_locked
+      : false;
+
+  const createdAt =
+    typeof candidate.createdAt === 'string'
+      ? candidate.createdAt
+      : typeof candidate.created_at === 'string'
+      ? candidate.created_at
+      : undefined;
+
+  const updatedAt =
+    typeof candidate.updatedAt === 'string'
+      ? candidate.updatedAt
+      : typeof candidate.updated_at === 'string'
+      ? candidate.updated_at
+      : undefined;
+
+  const perms = candidate.permissions || candidate.user_permissions;
 
   return {
     id,
+    employeeCode,
     name,
     role,
     username,
     password,
     email,
+    phone,
+    address,
+    avatarUrl,
+    status,
     isAdmin,
-    isLocked: Boolean(candidate.isLocked),
+    isLocked: Boolean(isLocked),
     avatarColor,
-    permissions: mergePermissions(candidate.permissions, isAdmin),
+    permissions: mergePermissions(perms, isAdmin),
+    createdAt,
+    updatedAt,
   };
 }
 
@@ -225,12 +374,35 @@ export function hasPermission(
 ): boolean {
   if (!user || user.isLocked) return false;
   if (user.isAdmin) return true;
+  if (module === 'settings') return false; // Settings is strictly Admin-only
+
   const defaults = getDefaultMemberPermissions();
   const modPerm = user.permissions?.[module];
-  if (modPerm && typeof modPerm[action] === 'boolean') {
-    return modPerm[action];
+
+  // Resolve action alias
+  let effectiveAction: 'view' | 'create' | 'update' | 'delete' | 'export';
+  if (action === 'add' || action === 'create') {
+    effectiveAction = 'create';
+  } else if (action === 'edit' || action === 'update') {
+    effectiveAction = 'update';
+  } else {
+    effectiveAction = action as 'view' | 'delete' | 'export';
   }
-  return defaults[module][action];
+
+  if (modPerm) {
+    if (typeof modPerm[effectiveAction] === 'boolean') {
+      return modPerm[effectiveAction];
+    }
+    // Check legacy aliases
+    if (effectiveAction === 'create' && typeof modPerm.add === 'boolean') {
+      return modPerm.add;
+    }
+    if (effectiveAction === 'update' && typeof modPerm.edit === 'boolean') {
+      return modPerm.edit;
+    }
+  }
+
+  return defaults[module]?.[effectiveAction] ?? false;
 }
 
 export function getTaskAssignees(
@@ -269,7 +441,7 @@ export function canEditTask(
 ): boolean {
   if (!user || user.isLocked) return false;
   if (user.isAdmin) return true;
-  if (!hasPermission(user, 'workplan', 'edit')) return false;
+  if (!hasPermission(user, 'workplan', 'update')) return false;
   return isUserAssignedToTask(user, task);
 }
 

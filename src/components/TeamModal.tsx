@@ -28,6 +28,7 @@ import {
   MODULE_NAMES,
   getDefaultAdminPermissions,
   getDefaultMemberPermissions,
+  getPermissionsPreset,
   getInitials,
 } from '../utils/rbac';
 import { addTeamMember } from '../utils/workplan';
@@ -308,29 +309,12 @@ export function TeamModal({
 
     if (preset === 'readonly') {
       presetLabel = 'Chỉ xem (Read-only)';
-      nextPerms = {
-        machines: { view: true, add: false, edit: false, delete: false },
-        workplan: { view: true, add: false, edit: false, delete: false },
-        overtime: { view: true, add: false, edit: false, delete: false },
-        materials: { view: true, add: false, edit: false, delete: false },
-        'spare-parts': { view: true, add: false, edit: false, delete: false },
-        incidents: { view: true, add: false, edit: false, delete: false },
-        audit: { view: true, add: false, edit: false, delete: false },
-        drive: { view: true, add: false, edit: false, delete: false },
-        summary: { view: true, add: false, edit: false, delete: false },
-      };
+      nextPerms = getPermissionsPreset('readonly');
     } else if (preset === 'lead') {
       presetLabel = 'Trưởng module (Toàn quyền tác nghiệp)';
       nextPerms = {
-        machines: { view: true, add: true, edit: true, delete: false },
-        workplan: { view: true, add: true, edit: true, delete: true },
-        overtime: { view: true, add: true, edit: true, delete: true },
-        materials: { view: true, add: true, edit: true, delete: true },
-        'spare-parts': { view: true, add: true, edit: true, delete: true },
-        incidents: { view: true, add: true, edit: true, delete: true },
-        audit: { view: true, add: false, edit: false, delete: false },
-        drive: { view: true, add: true, edit: true, delete: false },
-        summary: { view: true, add: true, edit: true, delete: false },
+        ...getDefaultAdminPermissions(),
+        settings: { view: false, create: false, update: false, delete: false, export: false, add: false, edit: false },
       };
     } else {
       presetLabel = 'Kỹ sư tiêu chuẩn';

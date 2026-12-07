@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import {
   Archive,
   BarChart3,
@@ -11,12 +11,13 @@ import {
   History,
   LogOut,
   Package,
+  ShieldCheck,
   Users,
   Wrench,
   X,
 } from 'lucide-react';
-import { AppSection, TeamMember } from '../types/workplan';
-import { getInitials } from '../utils/rbac';
+import { AppSection, ModuleKey, TeamMember } from '../types/workplan';
+import { getInitials, hasPermission } from '../utils/rbac';
 
 interface SidebarProps {
   activeSection: AppSection;
@@ -36,6 +37,7 @@ const NAV_ITEMS: Array<{
   id: AppSection;
   label: string;
   icon: typeof ClipboardList;
+  adminOnly?: boolean;
 }> = [
   { id: 'machines', label: 'Danh mục Máy / Dự án', icon: Boxes },
   { id: 'workplan', label: 'Kế hoạch công việc', icon: ClipboardList },
@@ -45,6 +47,7 @@ const NAV_ITEMS: Array<{
   { id: 'incidents', label: 'Nhật ký sự cố & Xử lý', icon: Wrench },
   { id: 'audit', label: 'Lịch sử thay đổi', icon: History },
   { id: 'summary', label: 'Tổng hợp & Xuất dữ liệu', icon: BarChart3 },
+  { id: 'settings', label: 'Cài đặt hệ thống', icon: ShieldCheck, adminOnly: true },
 ];
 
 export function Sidebar({
@@ -75,6 +78,13 @@ export function Sidebar({
     onSelectSection(section);
     onCloseMobile();
   };
+
+  const visibleNavItems = useMemo(() => {
+    return NAV_ITEMS.filter((item) => {
+      if (item.adminOnly && !currentUser?.isAdmin) return false;
+      return hasPermission(currentUser, item.id as ModuleKey, 'view');
+    });
+  }, [currentUser]);
 
   return (
     <>
@@ -133,7 +143,7 @@ export function Sidebar({
           aria-label="Danh mục chức năng"
           className="flex-1 p-3 space-y-1.5 overflow-y-auto"
         >
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeSection === item.id;
             return (
@@ -283,7 +293,7 @@ export function Sidebar({
               aria-label="Danh mục chức năng di động"
               className="flex-1 p-3 space-y-1.5 overflow-y-auto"
             >
-              {NAV_ITEMS.map((item) => {
+              {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeSection === item.id;
                 return (

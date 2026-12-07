@@ -1,4 +1,5 @@
 import {
+  EmployeeStatus,
   MAX_TEAM_MEMBERS,
   MachineProject,
   SummaryStats,
@@ -23,11 +24,15 @@ export const MEMBERS_STORAGE_KEY = 'automation_team_workplan_members_v1';
 export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
   {
     id: 'mem-1',
+    employeeCode: 'AT-001',
     name: 'Bùi Văn Thoại',
     role: 'Trưởng nhóm Tự động hoá',
     username: 'admin',
     password: '123',
     email: 'thoaihb@gmail.com',
+    phone: '0981234567',
+    address: 'Hà Nội',
+    status: 'Đang làm việc',
     isAdmin: true,
     isLocked: false,
     avatarColor: '#2563EB',
@@ -35,11 +40,15 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
   },
   {
     id: 'mem-2',
+    employeeCode: 'AT-002',
     name: 'Nguyễn Văn Bằng',
     role: 'Kỹ sư Lắp ráp & Cơ khí',
     username: 'bang.nguyen',
     password: '123',
     email: 'bang.nguyen@automation.vn',
+    phone: '0972345678',
+    address: 'Bắc Ninh',
+    status: 'Đang làm việc',
     isAdmin: false,
     isLocked: false,
     avatarColor: '#0D9488',
@@ -47,11 +56,15 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
   },
   {
     id: 'mem-3',
+    employeeCode: 'AT-003',
     name: 'Lê Mạnh Chiến',
     role: 'Kỹ sư Hàn tự động',
     username: 'chien.le',
     password: '123',
     email: 'chien.le@automation.vn',
+    phone: '0963456789',
+    address: 'Vĩnh Phúc',
+    status: 'Đang làm việc',
     isAdmin: false,
     isLocked: false,
     avatarColor: '#D97706',
@@ -59,11 +72,15 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
   },
   {
     id: 'mem-4',
+    employeeCode: 'AT-004',
     name: 'Nguyễn Văn Hoàng',
     role: 'Kỹ sư Kiểm tra EOL',
     username: 'hoang.nguyen',
     password: '123',
     email: 'hoang.nguyen@automation.vn',
+    phone: '0914567890',
+    address: 'Thái Nguyên',
+    status: 'Đang làm việc',
     isAdmin: false,
     isLocked: false,
     avatarColor: '#7C3AED',
@@ -71,11 +88,15 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
   },
   {
     id: 'mem-5',
+    employeeCode: 'AT-005',
     name: 'Dư Trường Nam',
     role: 'Kỹ sư Nhỏ keo Epoxy',
     username: 'nam.du',
     password: '123',
     email: 'nam.du@automation.vn',
+    phone: '0935678901',
+    address: 'Hà Nam',
+    status: 'Đang làm việc',
     isAdmin: false,
     isLocked: false,
     avatarColor: '#059669',
@@ -83,11 +104,15 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
   },
   {
     id: 'mem-6',
+    employeeCode: 'AT-006',
     name: 'Võ Ngọc Linh',
     role: 'Kỹ sư Kiểm thử FAT / SAT',
     username: 'linh.vo',
     password: '123',
     email: 'linh.vo@automation.vn',
+    phone: '0906789012',
+    address: 'Hà Nội',
+    status: 'Đang làm việc',
     isAdmin: false,
     isLocked: false,
     avatarColor: '#DB2777',
@@ -95,11 +120,15 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
   },
   {
     id: 'mem-7',
+    employeeCode: 'AT-007',
     name: 'Đặng Hữu Phước',
     role: 'Kỹ sư Tích hợp IIoT',
     username: 'phuoc.dang',
     password: '123',
     email: 'phuoc.dang@automation.vn',
+    phone: '0987890123',
+    address: 'Hải Dương',
+    status: 'Đang làm việc',
     isAdmin: false,
     isLocked: false,
     avatarColor: '#4F46E5',
@@ -382,9 +411,14 @@ export function addTeamMember(
   role: string,
   idGenerator: () => string = () => `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
   extraProps?: {
+    employeeCode?: string;
     username?: string;
     password?: string;
     email?: string;
+    phone?: string;
+    address?: string;
+    avatarUrl?: string;
+    status?: EmployeeStatus;
     isAdmin?: boolean;
     permissions?: Partial<UserPermissions>;
   }
@@ -431,14 +465,31 @@ export function addTeamMember(
     };
   }
 
+  const employeeCode = extraProps?.employeeCode?.trim() || `AT-${String(members.length + 1).padStart(3, '0')}`;
+  const existsCode = members.some(
+    (m) => m.employeeCode && m.employeeCode.trim().toLowerCase() === employeeCode.toLowerCase()
+  );
+  if (existsCode) {
+    return {
+      ok: false,
+      members,
+      error: `Mã nhân viên "${employeeCode}" đã được sử dụng bởi thành viên khác.`,
+    };
+  }
+
   const nextMember = normalizeTeamMember(
     {
       id,
+      employeeCode,
       name: trimmedName,
       role: trimmedRole,
       username,
       password: extraProps?.password || '123',
       email: extraProps?.email || `${username}@automation.vn`,
+      phone: extraProps?.phone || '',
+      address: extraProps?.address || '',
+      avatarUrl: extraProps?.avatarUrl || '',
+      status: extraProps?.status || 'Đang làm việc',
       isAdmin: Boolean(extraProps?.isAdmin),
       isLocked: false,
       permissions:

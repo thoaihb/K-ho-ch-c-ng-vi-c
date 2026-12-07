@@ -8,7 +8,7 @@ import {
   RefreshCw,
   Users,
 } from 'lucide-react';
-import { AppSection, TeamMember } from '../types/workplan';
+import { AppSection, ModuleKey, TeamMember } from '../types/workplan';
 import { getInitials, hasPermission } from '../utils/rbac';
 
 interface HeaderProps {
@@ -40,6 +40,7 @@ const SECTION_TITLES: Record<AppSection, string> = {
   audit: 'Lịch sử thay đổi (Audit Log)',
   drive: 'Google Drive',
   summary: 'Tổng hợp & Xuất dữ liệu',
+  settings: 'Cài đặt hệ thống & Quản lý phân quyền (RBAC)',
 };
 
 export function Header({
@@ -61,12 +62,13 @@ export function Header({
   onLogout,
 }: HeaderProps) {
   const canAddCurrentModule = currentUser
-    ? hasPermission(currentUser, activeSection, 'add')
+    ? hasPermission(currentUser, activeSection as ModuleKey, 'create')
     : true;
 
   const showQuickAdd =
     activeSection !== 'summary' &&
     activeSection !== 'audit' &&
+    activeSection !== 'settings' &&
     (activeSection !== 'drive' || isDriveConnected) &&
     canAddCurrentModule;
 
