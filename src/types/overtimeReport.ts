@@ -65,6 +65,7 @@ export interface DecodedOvertimeNotesV2 {
 }
 
 export function isBuiVanThoai(name: string): boolean {
+  if (!name) return false;
   const normalized = name
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -72,7 +73,11 @@ export function isBuiVanThoai(name: string): boolean {
     .replace(/Đ/g, 'D')
     .toLowerCase()
     .trim();
-  return normalized.includes('bui van thoai');
+  return (
+    normalized.includes('bui van thoai') ||
+    normalized === 'thoai' ||
+    normalized.startsWith('thoai ')
+  );
 }
 
 export function getEffectiveMemberHours(

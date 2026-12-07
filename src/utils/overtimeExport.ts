@@ -13,6 +13,8 @@ export async function renderOvertimeElementToCanvas(
     const canvas = await toCanvas(element, {
       backgroundColor: '#ffffff',
       pixelRatio: Math.min(2, window.devicePixelRatio || 1.5),
+      skipFonts: true,
+      fontEmbedCSS: '',
       cacheBust: true,
     });
     if (canvas && canvas.width > 0 && canvas.height > 0) {

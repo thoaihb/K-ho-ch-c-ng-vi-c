@@ -50,6 +50,7 @@ import {
 } from '../utils/overtime';
 import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
 import { calculateElapsedHours, computeDayReportMeta } from '../utils/lunarDate';
+import { canManageOvertime, isUserAdmin } from '../utils/rbac';
 import { DailyOvertimeSheetView } from './DailyOvertimeSheetView';
 import { OvertimeCalendarMatrix } from './OvertimeCalendarMatrix';
 import { OvertimeStatsDashboard } from './OvertimeStatsDashboard';
@@ -237,9 +238,19 @@ export function OvertimeView({
     );
   };
 
+  const isAdmin = isUserAdmin(currentUser);
+  const canManage = canManageOvertime(currentUser);
+
   // State for manual Entry Form & Table tab
   const [manualDate, setManualDate] = useState(getTodayIsoDate());
-  const [manualMemberId, setManualMemberId] = useState(members[0]?.id ?? '');
+  const [manualMemberId, setManualMemberId] = useState(() => {
+    const matched = members.find(
+      (m) =>
+        m.id === currentUser?.id ||
+        (currentUser?.username && m.username.toLowerCase() === currentUser.username.toLowerCase())
+    );
+    return matched?.id || currentUser?.id || members[0]?.id || '';
+  });
   const [manualHoursInput, setManualHoursInput] = useState('2');
   const [manualDayType, setManualDayType] = useState<OvertimeDayType>('Ngày thường');
   const [manualContent, setManualContent] = useState('');
@@ -288,7 +299,12 @@ export function OvertimeView({
 
   const resetManualForm = () => {
     setManualDate(getTodayIsoDate());
-    setManualMemberId(members[0]?.id ?? '');
+    const matched = members.find(
+      (m) =>
+        m.id === currentUser?.id ||
+        (currentUser?.username && m.username.toLowerCase() === currentUser.username.toLowerCase())
+    );
+    setManualMemberId(matched?.id || currentUser?.id || members[0]?.id || '');
     setManualHoursInput('2');
     setManualDayType('Ngày thường');
     setManualContent('');
@@ -590,17 +606,28 @@ export function OvertimeView({
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="ot-member"
-                    className="block text-xs font-semibold text-slate-700 mb-1"
-                  >
-                    Người thực hiện <span className="text-red-600">*</span>
-                  </label>
+                  <div className="flex flex-wrap items-center justify-between mb-1 gap-1">
+                    <label
+                      htmlFor="ot-member"
+                      className="block text-xs font-semibold text-slate-700 whitespace-nowrap"
+                    >
+                      Người thực hiện <span className="text-red-600">*</span>
+                    </label>
+                    {!canManage && (
+                      <span className="text-[11px] text-slate-500 font-normal">
+                        🔒 Chỉ Admin / Quản lý OT mới có quyền phân công hoặc thay đổi người đảm nhận/xử lý
+                      </span>
+                    )}
+                  </div>
                   <select
                     id="ot-member"
+                    disabled={!canManage}
                     value={manualMemberId}
-                    onChange={(e) => setManualMemberId(e.target.value)}
-                    className="w-full h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                    onChange={(e) => {
+                      if (!canManage) return;
+                      setManualMemberId(e.target.value);
+                    }}
+                    className="w-full h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
                   >
                     <option value="">-- Chọn thành viên --</option>
                     {members.map((m) => (

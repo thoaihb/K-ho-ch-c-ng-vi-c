@@ -41,11 +41,13 @@ export interface KpiMetrics {
   totalTasks: number;
   prevTotalTasks: number;
   totalTasksDeltaPct: number | null;
+  deltaPercent?: number | null;
 
   completedTasks: number;
   prevCompletedTasks: number;
   completedDeltaPct: number | null;
   completionRatePct: number;
+  onTimeRate?: number;
 
   inProgressTasks: number;
   pausedTasks: number;
@@ -56,11 +58,13 @@ export interface KpiMetrics {
   progressDeltaPct: number | null;
 
   overtimeHours: number;
+  totalOvertimeHours?: number;
   prevOvertimeHours: number;
   overtimeWeightedHours: number;
   overtimeDeltaPct: number | null;
 
   incidentsCount: number;
+  totalIncidents?: number;
   openIncidentsCount: number;
   resolvedIncidentsCount: number;
 }
@@ -69,6 +73,7 @@ export interface TimeSeriesPoint {
   key: string;
   label: string;
   createdCount: number;
+  plannedCount?: number;
   completedCount: number;
   overtimeHours: number;
 }
@@ -114,12 +119,27 @@ function addDays(date: Date, days: number): Date {
   return next;
 }
 
-function getIsoWeekNumber(date: Date): number {
+export function getIsoWeekNumber(date: Date): { year: number; week: number } {
   const temp = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
   const dayNum = temp.getUTCDay() || 7;
   temp.setUTCDate(temp.getUTCDate() + 4 - dayNum);
   const yearStart = new Date(Date.UTC(temp.getUTCFullYear(), 0, 1));
-  return Math.ceil(((temp.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  const week = Math.ceil(((temp.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return { year: temp.getUTCFullYear(), week };
+}
+
+export function getIsoWeekRange(year: number, week: number): { start: string; end: string } {
+  const jan4 = new Date(year, 0, 4);
+  const dayNum = jan4.getDay() || 7;
+  const mondayWeek1 = addDays(jan4, 1 - dayNum);
+  const start = addDays(mondayWeek1, (week - 1) * 7);
+  const end = addDays(start, 6);
+  return { start: toIsoDate(start), end: toIsoDate(end) };
+}
+
+export function getIsoWeeksInYear(year: number): number {
+  const dec28 = new Date(year, 11, 28);
+  return getIsoWeekNumber(dec28).week;
 }
 
 export function getPeriodFromDates(
@@ -133,8 +153,8 @@ export function getPeriodFromDates(
     const end = addDays(start, 6);
     const prevStart = addDays(start, -7);
     const prevEnd = addDays(end, -7);
-    const weekNum = getIsoWeekNumber(start);
-    const prevWeekNum = getIsoWeekNumber(prevStart);
+    const weekNum = getIsoWeekNumber(start).week;
+    const prevWeekNum = getIsoWeekNumber(prevStart).week;
 
     return {
       type: 'week',
@@ -259,6 +279,23 @@ export function buildCustomPeriod(startIso: string, endIso: string): PeriodRange
   };
 }
 
+export function getWeekPeriod(year: number, week: number): PeriodRange {
+  const range = getIsoWeekRange(year, week);
+  return getPeriodFromDates('week', parseIsoDateLocal(range.start));
+}
+
+export function getMonthPeriod(year: number, month: number): PeriodRange {
+  return getPeriodFromDates('month', new Date(year, month - 1, 1));
+}
+
+export function getYearPeriod(year: number): PeriodRange {
+  return getPeriodFromDates('year', new Date(year, 0, 1));
+}
+
+export function getCustomPeriod(startIso: string, endIso: string): PeriodRange {
+  return buildCustomPeriod(startIso, endIso);
+}
+
 function isDateInRange(dateIso: string, startIso: string, endIso: string): boolean {
   if (!dateIso) return false;
   return dateIso >= startIso && dateIso <= endIso;
@@ -268,9 +305,9 @@ export function filterTasksInPeriod(
   tasks: WorkTask[],
   startIso: string,
   endIso: string,
-  dateBasis: DateFilterBasis,
-  machineId: string,
-  assigneeId: string
+  dateBasis: DateFilterBasis = 'target',
+  machineId: string = 'all',
+  assigneeId: string = 'all'
 ): WorkTask[] {
   return tasks.filter((task) => {
     if (machineId !== 'all' && task.machineId !== machineId) {
@@ -309,8 +346,8 @@ export function computeKpiMetrics(
   overtimeEntries: OvertimeEntry[],
   incidents: IncidentEntry[],
   period: PeriodRange,
-  machineId: string,
-  assigneeId: string
+  machineId: string = 'all',
+  assigneeId: string = 'all'
 ): KpiMetrics {
   const today = getTodayIsoDate();
   const totalTasks = tasksInPeriod.length;
@@ -365,15 +402,20 @@ export function computeKpiMetrics(
   ).length;
   const openIncidentsCount = filteredIncidents.length - resolvedIncidentsCount;
 
+  const totalTasksDeltaPct = calcDeltaPct(totalTasks, prevTotalTasks);
+  const completionRatePct =
+    totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+
   return {
     totalTasks,
     prevTotalTasks,
-    totalTasksDeltaPct: calcDeltaPct(totalTasks, prevTotalTasks),
+    totalTasksDeltaPct,
+    deltaPercent: totalTasksDeltaPct,
     completedTasks,
     prevCompletedTasks,
     completedDeltaPct: calcDeltaPct(completedTasks, prevCompletedTasks),
-    completionRatePct:
-      totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0,
+    completionRatePct,
+    onTimeRate: completionRatePct,
     inProgressTasks,
     pausedTasks,
     overdueTasks,
@@ -381,10 +423,12 @@ export function computeKpiMetrics(
     prevAverageProgress,
     progressDeltaPct: averageProgress - prevAverageProgress,
     overtimeHours,
+    totalOvertimeHours: overtimeHours,
     prevOvertimeHours,
     overtimeWeightedHours,
     overtimeDeltaPct: calcDeltaPct(overtimeHours, prevOvertimeHours),
     incidentsCount: filteredIncidents.length,
+    totalIncidents: filteredIncidents.length,
     openIncidentsCount,
     resolvedIncidentsCount,
   };
@@ -394,9 +438,9 @@ export function buildTimeSeriesData(
   tasks: WorkTask[],
   overtimeEntries: OvertimeEntry[],
   period: PeriodRange,
-  dateBasis: DateFilterBasis,
-  machineId: string,
-  assigneeId: string
+  dateBasis: DateFilterBasis = 'target',
+  machineId: string = 'all',
+  assigneeId: string = 'all'
 ): TimeSeriesPoint[] {
   const filteredTasks = tasks.filter((task) => {
     if (machineId !== 'all' && task.machineId !== machineId) return false;
@@ -435,13 +479,14 @@ export function buildTimeSeriesData(
       ).length;
       const otHours = roundHours(
         filteredOt
-          .filter((e) => e.date.startsWith(monthKey))
-          .reduce((acc, e) => acc + e.hours, 0)
+            .filter((e) => e.date.startsWith(monthKey))
+            .reduce((acc, e) => acc + e.hours, 0)
       );
       points.push({
         key: monthKey,
         label: `T${m}`,
         createdCount,
+        plannedCount: createdCount,
         completedCount,
         overtimeHours: otHours,
       });
@@ -483,6 +528,7 @@ export function buildTimeSeriesData(
           d.getMonth() + 1
         ).padStart(2, '0')}`,
         createdCount,
+        plannedCount: createdCount,
         completedCount,
         overtimeHours: otHours,
       });
@@ -522,6 +568,7 @@ export function buildTimeSeriesData(
       key: `${sIso}_${eIso}`,
       label: `Đợt ${idx}`,
       createdCount,
+      plannedCount: createdCount,
       completedCount,
       overtimeHours: otHours,
     });

@@ -26,11 +26,13 @@ import {
 import { findMachineForRecord, normalizeMachineName } from '../utils/machines';
 import { computeIncidentStats, filterIncidents } from '../utils/operations';
 import { formatDateVi, formatFileSize } from '../utils/workplan';
+import { hasPermission } from '../utils/rbac';
 
 interface IncidentsViewProps {
   entries: IncidentEntry[];
   members: TeamMember[];
   machines: MachineProject[];
+  currentUser?: TeamMember | null;
   onOpenAddModal: () => void;
   onEditEntry: (entry: IncidentEntry) => void;
   onStatusChange: (id: string, status: IncidentStatus) => void;
@@ -59,6 +61,7 @@ export function IncidentsView({
   entries,
   members,
   machines,
+  currentUser,
   onOpenAddModal,
   onEditEntry,
   onStatusChange,
@@ -66,6 +69,10 @@ export function IncidentsView({
   onPreviewAttachment,
   onOpenMachineDetail,
 }: IncidentsViewProps) {
+  const canCreate = hasPermission(currentUser, 'incidents', 'create');
+  const canUpdate = hasPermission(currentUser, 'incidents', 'update');
+  const canDelete = hasPermission(currentUser, 'incidents', 'delete');
+
   const [filter, setFilter] = useState<IncidentFilter>({
     status: 'all',
     assigneeId: 'all',
@@ -301,6 +308,17 @@ export function IncidentsView({
               <span>Xóa bộ lọc</span>
             </button>
           )}
+
+          {canCreate && (
+            <button
+              type="button"
+              onClick={onOpenAddModal}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer shadow-2xs ml-auto"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>+ Báo sự cố</span>
+            </button>
+          )}
         </div>
       </section>
 
@@ -333,7 +351,7 @@ export function IncidentsView({
               >
                 Xóa bộ lọc
               </button>
-            ) : (
+            ) : canCreate ? (
               <button
                 type="button"
                 onClick={onOpenAddModal}
@@ -342,7 +360,7 @@ export function IncidentsView({
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 <span>Ghi nhận sự cố đầu tiên</span>
               </button>
-            )}
+            ) : null}
           </div>
         </div>
       ) : (
@@ -451,35 +469,46 @@ export function IncidentsView({
                         )}
                       </td>
                       <td className="py-2.5 px-2.5">
-                        <div
-                          role="radiogroup"
-                          aria-label={`Trạng thái sự cố ${entry.machineName}`}
-                          className="flex flex-col gap-1"
-                        >
-                          {INCIDENT_STATUSES.map((st) => {
-                            const selected = entry.status === st;
-                            return (
-                              <button
-                                key={st}
-                                type="button"
-                                role="radio"
-                                aria-checked={selected}
-                                onClick={() => onStatusChange(entry.id, st)}
-                                className={`w-full flex items-center gap-1.5 px-2 py-1 text-[11px] rounded border text-left transition-colors cursor-pointer whitespace-nowrap ${getIncidentStatusStyle(
-                                  st,
-                                  selected
-                                )}`}
-                              >
-                                {selected ? (
-                                  <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
-                                ) : (
-                                  <Circle className="w-3 h-3 shrink-0 text-slate-300" aria-hidden="true" />
-                                )}
-                                <span>{st}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
+                        {!canUpdate ? (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded border font-medium ${getIncidentStatusStyle(
+                              entry.status,
+                              true
+                            )}`}
+                          >
+                            {entry.status}
+                          </span>
+                        ) : (
+                          <div
+                            role="radiogroup"
+                            aria-label={`Trạng thái sự cố ${entry.machineName}`}
+                            className="flex flex-col gap-1"
+                          >
+                            {INCIDENT_STATUSES.map((st) => {
+                              const selected = entry.status === st;
+                              return (
+                                <button
+                                  key={st}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={selected}
+                                  onClick={() => onStatusChange(entry.id, st)}
+                                  className={`w-full flex items-center gap-1.5 px-2 py-1 text-[11px] rounded border text-left transition-colors cursor-pointer whitespace-nowrap ${getIncidentStatusStyle(
+                                    st,
+                                    selected
+                                  )}`}
+                                >
+                                  {selected ? (
+                                    <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                  ) : (
+                                    <Circle className="w-3 h-3 shrink-0 text-slate-300" aria-hidden="true" />
+                                  )}
+                                  <span>{st}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-2.5">
                         {attachments.length === 0 ? (
@@ -515,24 +544,30 @@ export function IncidentsView({
                         )}
                       </td>
                       <td className="py-3 px-2.5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center justify-end gap-0.5">
-                          <button
-                            type="button"
-                            onClick={() => onEditEntry(entry)}
-                            aria-label={`Sửa sự cố "${entry.machineName}"`}
-                            className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
-                          >
-                            <Pencil className="w-4 h-4" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeletingEntry(entry)}
-                            aria-label={`Xóa sự cố "${entry.machineName}"`}
-                            className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" aria-hidden="true" />
-                          </button>
-                        </div>
+                        {(canUpdate || canDelete) && (
+                          <div className="inline-flex items-center justify-end gap-0.5">
+                            {canUpdate && (
+                              <button
+                                type="button"
+                                onClick={() => onEditEntry(entry)}
+                                aria-label={`Sửa sự cố "${entry.machineName}"`}
+                                className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
+                              >
+                                <Pencil className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            )}
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => setDeletingEntry(entry)}
+                                aria-label={`Xóa sự cố "${entry.machineName}"`}
+                                className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -571,24 +606,30 @@ export function IncidentsView({
                         )}
                       </h3>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onEditEntry(entry)}
-                        aria-label={`Sửa sự cố "${entry.machineName}"`}
-                        className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md"
-                      >
-                        <Pencil className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeletingEntry(entry)}
-                        aria-label={`Xóa sự cố "${entry.machineName}"`}
-                        className="p-2 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md"
-                      >
-                        <Trash2 className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                    </div>
+                    {(canUpdate || canDelete) && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        {canUpdate && (
+                          <button
+                            type="button"
+                            onClick={() => onEditEntry(entry)}
+                            aria-label={`Sửa sự cố "${entry.machineName}"`}
+                            className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md"
+                          >
+                            <Pencil className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingEntry(entry)}
+                            aria-label={`Xóa sự cố "${entry.machineName}"`}
+                            className="p-2 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md"
+                          >
+                            <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <p className="text-xs text-slate-700 leading-relaxed">
@@ -645,35 +686,48 @@ export function IncidentsView({
                     </div>
                   )}
 
-                  <div
-                    role="radiogroup"
-                    aria-label={`Trạng thái sự cố ${entry.machineName}`}
-                    className="flex flex-wrap gap-1.5"
-                  >
-                    {INCIDENT_STATUSES.map((st) => {
-                      const selected = entry.status === st;
-                      return (
-                        <button
-                          key={st}
-                          type="button"
-                          role="radio"
-                          aria-checked={selected}
-                          onClick={() => onStatusChange(entry.id, st)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border transition-colors ${getIncidentStatusStyle(
-                            st,
-                            selected
-                          )}`}
-                        >
-                          {selected ? (
-                            <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          ) : (
-                            <Circle className="w-3.5 h-3.5 shrink-0 text-slate-300" aria-hidden="true" />
-                          )}
-                          <span>{st}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {!canUpdate ? (
+                    <div>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded border font-medium ${getIncidentStatusStyle(
+                          entry.status,
+                          true
+                        )}`}
+                      >
+                        {entry.status}
+                      </span>
+                    </div>
+                  ) : (
+                    <div
+                      role="radiogroup"
+                      aria-label={`Trạng thái sự cố ${entry.machineName}`}
+                      className="flex flex-wrap gap-1.5"
+                    >
+                      {INCIDENT_STATUSES.map((st) => {
+                        const selected = entry.status === st;
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() => onStatusChange(entry.id, st)}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border transition-colors ${getIncidentStatusStyle(
+                              st,
+                              selected
+                            )}`}
+                          >
+                            {selected ? (
+                              <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <Circle className="w-3.5 h-3.5 shrink-0 text-slate-300" aria-hidden="true" />
+                            )}
+                            <span>{st}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </article>
               );
             })}

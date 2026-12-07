@@ -6,7 +6,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Eye,
   Loader2,
+  Lock,
   Save,
   Sparkles,
   Users,
@@ -29,8 +31,11 @@ import {
   isBuiVanThoai,
 } from '../types/overtimeReport';
 import { calculateElapsedHours, computeDayReportMeta } from '../utils/lunarDate';
-import { copyElementImageToClipboardOrDownload } from '../utils/overtimeExport';
+import { renderOvertimeElementToCanvas } from '../utils/overtimeExport';
 import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
+import { canManageOvertime } from '../utils/rbac';
+import { ZaloOvertimeTable } from './ZaloOvertimeTable';
+import { ClipboardFallbackModal } from './ClipboardFallbackModal';
 
 interface DailyOvertimeSheetViewProps {
   currentDate: string;
@@ -78,12 +83,41 @@ export function DailyOvertimeSheetView({
   });
   const [isSaving, setIsSaving] = useState(false);
   const [isCapturing, setIsCapturing] = useState(false);
+  const [savingMemberId, setSavingMemberId] = useState<string | null>(null);
+  const [showZaloPreview, setShowZaloPreview] = useState(false);
+  const [fallbackModalOpen, setFallbackModalOpen] = useState(false);
+  const [capturedImageUrl, setCapturedImageUrl] = useState('');
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
 
   const sheetRef = useRef<HTMLDivElement>(null);
+  const zaloTableRef = useRef<HTMLDivElement>(null);
+
+  const canManageDailyReport = canManageOvertime(currentUser);
+
+  const isCurrentUserRow = (m: DailyOvertimeMemberEntry): boolean => {
+    if (!currentUser) return false;
+    if (currentUser.id && m.memberId === currentUser.id) return true;
+    if (currentUser.username) {
+      const memObj = members.find((x) => x.id === m.memberId);
+      if (
+        memObj &&
+        memObj.username &&
+        memObj.username.toLowerCase() === currentUser.username.toLowerCase()
+      ) {
+        return true;
+      }
+    }
+    if (
+      currentUser.name &&
+      m.memberName.toLowerCase().trim() === currentUser.name.toLowerCase().trim()
+    ) {
+      return true;
+    }
+    return false;
+  };
 
   useEffect(() => {
     const existing = reports[currentDate];
@@ -137,6 +171,7 @@ export function DailyOvertimeSheetView({
     memberId: string,
     mode: 'none' | 'overtime' | 'leave'
   ) => {
+    if (!canManageDailyReport) return;
     updateMemberRow(memberId, (m) => {
       if (m.isFullTime) {
         if (mode === 'leave') {
@@ -192,15 +227,26 @@ export function DailyOvertimeSheetView({
   ) => {
     updateMemberRow(memberId, (m) => {
       const next = { ...m, [field]: value };
-      if (!next.isLeave && !next.isFullTime && next.isAttending) {
-        next.hours = calculateElapsedHours(next.startTime, next.endTime);
-        next.actualHours =
-          next.actualEndTime && next.actualEndTime.trim()
-            ? calculateElapsedHours(next.startTime, next.actualEndTime)
-            : undefined;
-        if (field === 'actualEndTime') {
-          next.actualUpdatedAt = new Date().toISOString();
-          next.actualUpdatedBy = currentUser?.name || '';
+      if (!next.isLeave && !next.isFullTime) {
+        if (next.isAttending || field === 'actualEndTime') {
+          if (field === 'actualEndTime' && value.trim()) {
+            next.isAttending = true;
+          }
+          next.hours = calculateElapsedHours(
+            next.startTime || '16h10',
+            next.endTime || '18h10'
+          );
+          next.actualHours =
+            next.actualEndTime && next.actualEndTime.trim()
+              ? calculateElapsedHours(
+                  next.startTime || '16h10',
+                  next.actualEndTime
+                )
+              : undefined;
+          if (field === 'actualEndTime') {
+            next.actualUpdatedAt = new Date().toISOString();
+            next.actualUpdatedBy = currentUser?.name || '';
+          }
         }
       }
       return next;
@@ -208,6 +254,7 @@ export function DailyOvertimeSheetView({
   };
 
   const handleApplyShiftAll = (startTime: string, endTime: string) => {
+    if (!canManageDailyReport) return;
     const hrs = calculateElapsedHours(startTime, endTime);
     setDraft((prev) => ({
       ...prev,
@@ -228,6 +275,7 @@ export function DailyOvertimeSheetView({
   };
 
   const handleSave = async () => {
+    if (!canManageDailyReport) return;
     setIsSaving(true);
     setFeedback(null);
     try {
@@ -238,7 +286,9 @@ export function DailyOvertimeSheetView({
       });
       setFeedback({
         type: 'success',
-        message: `Đã lưu bảng chấm công tăng ca ngày ${formatDateVi(currentDate)} (${summary.attendingCount} người tăng ca, tổng ${summary.totalHours}h).`,
+        message: `Đã lưu bảng chấm công tăng ca ngày ${formatDateVi(
+          currentDate
+        )} (${summary.attendingCount} người tăng ca, tổng ${summary.totalHours}h).`,
       });
     } catch (err) {
       setFeedback({
@@ -253,21 +303,94 @@ export function DailyOvertimeSheetView({
     }
   };
 
+  const handleSaveMemberActual = async (
+    memberEntry: DailyOvertimeMemberEntry
+  ) => {
+    setSavingMemberId(memberEntry.memberId);
+    setFeedback(null);
+    try {
+      const nowIso = new Date().toISOString();
+      const updatedMembers = draft.members.map((m) => {
+        if (m.memberId === memberEntry.memberId) {
+          const effHours = getEffectiveMemberHours(m);
+          return {
+            ...m,
+            isAttending: m.actualEndTime?.trim() ? true : m.isAttending,
+            actualUpdatedAt: nowIso,
+            actualUpdatedBy: currentUser?.name || m.memberName,
+            actualHours: effHours,
+          };
+        }
+        return m;
+      });
+
+      const updatedReport: DailyOvertimeReport = {
+        ...draft,
+        members: updatedMembers,
+        updatedAt: nowIso,
+        updatedBy: currentUser?.name || memberEntry.memberName,
+      };
+
+      setDraft(updatedReport);
+      await onSaveReport(updatedReport);
+
+      const target = updatedMembers.find(
+        (m) => m.memberId === memberEntry.memberId
+      );
+      const timeStr = target?.actualEndTime || target?.endTime || '';
+      const hoursStr = target ? `${getEffectiveMemberHours(target)}h` : '';
+
+      setFeedback({
+        type: 'success',
+        message: `✓ Đã cập nhật giờ về thực tế (${timeStr}${
+          hoursStr ? ` — ${hoursStr}` : ''
+        }) cho ${memberEntry.memberName} lên hệ thống Supabase.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message:
+          err instanceof Error ? err.message : 'Không thể lưu giờ về thực tế.',
+      });
+    } finally {
+      setSavingMemberId(null);
+    }
+  };
+
   const handleCaptureImage = async () => {
-    if (!sheetRef.current) return;
+    if (!zaloTableRef.current) return;
     setIsCapturing(true);
     setFeedback(null);
     try {
-      const mode = await copyElementImageToClipboardOrDownload(
-        sheetRef.current,
-        `Tang-ca-${currentDate}`
+      const canvas = await renderOvertimeElementToCanvas(zaloTableRef.current);
+      const dataUrl = canvas.toDataURL('image/png');
+      setCapturedImageUrl(dataUrl);
+
+      let copiedToClipboard = false;
+      const blob: Blob | null = await new Promise((resolve) =>
+        canvas.toBlob((b) => resolve(b), 'image/png')
       );
+      if (
+        blob &&
+        typeof ClipboardItem !== 'undefined' &&
+        navigator?.clipboard?.write
+      ) {
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({ 'image/png': blob }),
+          ]);
+          copiedToClipboard = true;
+        } catch {
+          // Iframe or permission restriction
+        }
+      }
+
+      setFallbackModalOpen(true);
       setFeedback({
         type: 'success',
-        message:
-          mode === 'copied'
-            ? '✓ Đã sao chép ảnh bảng chấm công vào clipboard để gửi Zalo!'
-            : 'Đã tải xuống ảnh PNG bảng chấm công tăng ca.',
+        message: copiedToClipboard
+          ? '✓ Đã sao chép ảnh bảng chấm công vào clipboard để gửi Zalo! Bạn có thể xem trước bên dưới.'
+          : 'Đã tạo ảnh bảng chấm công chuẩn Times New Roman. Bạn có thể xem trước, chuột phải copy ảnh hoặc tải PNG bên dưới.',
       });
     } catch (err) {
       setFeedback({
@@ -342,6 +465,7 @@ export function DailyOvertimeSheetView({
             disabled={isCapturing}
             onClick={() => void handleCaptureImage()}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer disabled:opacity-50"
+            title="Chụp ảnh bảng chuẩn Excel font Times New Roman gửi Zalo"
           >
             {isCapturing ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -351,21 +475,45 @@ export function DailyOvertimeSheetView({
             <span>Copy ảnh Zalo</span>
           </button>
 
-          <button
-            type="button"
-            disabled={isSaving}
-            onClick={() => void handleSave()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg cursor-pointer shadow-xs disabled:opacity-50"
-          >
-            {isSaving ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Save className="w-3.5 h-3.5" />
-            )}
-            <span>{isSaving ? 'Đang lưu...' : 'Lưu chấm công ngày'}</span>
-          </button>
+          {canManageDailyReport ? (
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => void handleSave()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg cursor-pointer shadow-xs disabled:opacity-50"
+            >
+              {isSaving ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Save className="w-3.5 h-3.5" />
+              )}
+              <span>{isSaving ? 'Đang lưu...' : 'Lưu chấm công ngày'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled
+              title="Chỉ Admin / Quản lý OT mới có quyền lưu chấm công cả ngày"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-400 bg-slate-100 border border-slate-200 rounded-lg cursor-not-allowed opacity-75"
+            >
+              <Lock className="w-3.5 h-3.5 text-slate-400" />
+              <span>Lưu chấm công ngày (Chỉ Admin)</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Non-Admin Notice Banner */}
+      {!canManageDailyReport && (
+        <div className="bg-sky-50 border border-sky-200 rounded-xl px-4 py-3 text-xs text-sky-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
+          <div className="flex items-center gap-2">
+            <Lock className="w-4 h-4 text-sky-600 shrink-0" />
+            <span>
+              <strong>Phân quyền Thành viên thường:</strong> Chỉ Admin/Quản lý OT mới có quyền đổi trạng thái và chỉnh sửa lịch tăng ca chung. Bạn có quyền tự cập nhật <strong>Thực tế về</strong> tại dòng của mình bên dưới.
+            </span>
+          </div>
+        </div>
+      )}
 
       {feedback && (
         <div
@@ -383,7 +531,7 @@ export function DailyOvertimeSheetView({
         </div>
       )}
 
-      {/* Capturable Daily Overtime Sheet */}
+      {/* Interactive Sheet Container */}
       <div
         ref={sheetRef}
         className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4"
@@ -398,7 +546,7 @@ export function DailyOvertimeSheetView({
               </h3>
             </div>
             <p className="text-xs text-slate-500">
-              {dayMeta.weekdayVi} · {dayMeta.lunarDateStr} · Quy tắc: Ca &ge; 3.5h tự động trừ 0.5h ăn tối
+              {dayMeta.weekdayVi} · {dayMeta.lunarDateStr} · Tuần {dayMeta.weeknum} · Lương {dayMeta.paydayCountdown} · {dayMeta.tetTitle} {dayMeta.tetCountdown}
             </p>
           </div>
 
@@ -441,6 +589,7 @@ export function DailyOvertimeSheetView({
             </label>
             <select
               id="daily-ot-daytype"
+              disabled={!canManageDailyReport}
               value={draft.dayType}
               onChange={(e) =>
                 setDraft((prev) => ({
@@ -448,7 +597,7 @@ export function DailyOvertimeSheetView({
                   dayType: e.target.value as OvertimeDayType,
                 }))
               }
-              className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-900"
+              className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
             >
               {OVERTIME_DAY_TYPES.map((type) => (
                 <option key={type} value={type}>
@@ -468,12 +617,17 @@ export function DailyOvertimeSheetView({
             <input
               id="daily-ot-reason"
               type="text"
+              disabled={!canManageDailyReport}
               value={draft.reason}
               onChange={(e) =>
                 setDraft((prev) => ({ ...prev, reason: e.target.value }))
               }
-              placeholder="Ví dụ: Lắp ráp & chạy thử FAT máy theo tiến độ bàn giao..."
-              className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-900"
+              placeholder={
+                canManageDailyReport
+                  ? 'Ví dụ: Lắp ráp & chạy thử FAT máy theo tiến độ bàn giao...'
+                  : '🔒 Chỉ Admin / Quản lý OT mới có quyền nhập lý do tăng ca chung'
+              }
+              className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
             />
           </div>
 
@@ -486,6 +640,7 @@ export function DailyOvertimeSheetView({
             </label>
             <select
               id="daily-ot-machine"
+              disabled={!canManageDailyReport}
               value=""
               onChange={(e) => {
                 if (!e.target.value) return;
@@ -496,7 +651,7 @@ export function DailyOvertimeSheetView({
                     : `Triển khai máy ${e.target.value}`,
                 }));
               }}
-              className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-700"
+              className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-700 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
             >
               <option value="">-- Chèn máy/dự án --</option>
               {machines.map((m) => (
@@ -517,22 +672,25 @@ export function DailyOvertimeSheetView({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              disabled={!canManageDailyReport}
               onClick={() => handleApplyShiftAll('16h10', '18h10')}
-              className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer"
+              className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               16h10 – 18h10 (2h)
             </button>
             <button
               type="button"
+              disabled={!canManageDailyReport}
               onClick={() => handleApplyShiftAll('16h10', '20h10')}
-              className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer"
+              className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               16h10 – 20h10 (3.5h)
             </button>
             <button
               type="button"
+              disabled={!canManageDailyReport}
               onClick={() => handleApplyShiftAll('08h00', '17h00')}
-              className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer"
+              className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               08h00 – 17h00 (8.5h)
             </button>
@@ -560,6 +718,7 @@ export function DailyOvertimeSheetView({
                 <th className="py-2.5 px-2.5 min-w-[160px]">
                   Ghi chú / Lý do chênh lệch
                 </th>
+                <th className="py-2.5 px-2.5 w-28 text-center">Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -571,11 +730,19 @@ export function DailyOvertimeSheetView({
                   ? 'overtime'
                   : 'none';
 
+                const isMyRow = isCurrentUserRow(m);
+                const canEditStatus = canManageDailyReport;
+                const canEditPlannedTimes = canManageDailyReport;
+                const canEditActual = canManageDailyReport || isMyRow;
+                const canEditNotes = canManageDailyReport || isMyRow;
+
                 return (
                   <tr
                     key={m.memberId}
                     className={
-                      m.isLeave
+                      isMyRow
+                        ? 'bg-blue-50/40 ring-1 ring-blue-300 ring-inset'
+                        : m.isLeave
                         ? 'bg-amber-50/40'
                         : m.isAttending
                         ? 'bg-blue-50/20'
@@ -586,8 +753,15 @@ export function DailyOvertimeSheetView({
                       {idx + 1}
                     </td>
                     <td className="py-2.5 px-2.5">
-                      <div className="font-semibold text-slate-900">
-                        {m.memberName}
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-slate-900">
+                          {m.memberName}
+                        </span>
+                        {isMyRow && (
+                          <span className="text-[10px] px-1.5 py-0.5 bg-blue-100 text-blue-700 font-bold rounded">
+                            Bạn
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-500">
                         {m.memberRole}
@@ -602,8 +776,13 @@ export function DailyOvertimeSheetView({
                       <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden bg-white">
                         <button
                           type="button"
+                          disabled={!canEditStatus}
                           onClick={() => handleStatusToggle(m.memberId, 'none')}
-                          className={`px-2 py-1 text-[11px] cursor-pointer ${
+                          className={`px-2 py-1 text-[11px] ${
+                            !canEditStatus
+                              ? 'cursor-not-allowed opacity-60'
+                              : 'cursor-pointer'
+                          } ${
                             statusMode === 'none'
                               ? 'bg-slate-700 text-white font-semibold'
                               : 'text-slate-600 hover:bg-slate-50'
@@ -613,10 +792,15 @@ export function DailyOvertimeSheetView({
                         </button>
                         <button
                           type="button"
+                          disabled={!canEditStatus}
                           onClick={() =>
                             handleStatusToggle(m.memberId, 'overtime')
                           }
-                          className={`px-2 py-1 text-[11px] border-l border-slate-200 cursor-pointer ${
+                          className={`px-2 py-1 text-[11px] border-l border-slate-200 ${
+                            !canEditStatus
+                              ? 'cursor-not-allowed opacity-60'
+                              : 'cursor-pointer'
+                          } ${
                             statusMode === 'overtime'
                               ? 'bg-blue-600 text-white font-semibold'
                               : 'text-slate-600 hover:bg-blue-50'
@@ -626,10 +810,15 @@ export function DailyOvertimeSheetView({
                         </button>
                         <button
                           type="button"
+                          disabled={!canEditStatus}
                           onClick={() =>
                             handleStatusToggle(m.memberId, 'leave')
                           }
-                          className={`px-2 py-1 text-[11px] border-l border-slate-200 cursor-pointer ${
+                          className={`px-2 py-1 text-[11px] border-l border-slate-200 ${
+                            !canEditStatus
+                              ? 'cursor-not-allowed opacity-60'
+                              : 'cursor-pointer'
+                          } ${
                             statusMode === 'leave'
                               ? 'bg-amber-600 text-white font-semibold'
                               : 'text-slate-600 hover:bg-amber-50'
@@ -642,7 +831,12 @@ export function DailyOvertimeSheetView({
                     <td className="py-2.5 px-2.5">
                       <input
                         type="text"
-                        disabled={!m.isAttending || m.isLeave || m.isFullTime}
+                        disabled={
+                          !canEditPlannedTimes ||
+                          !m.isAttending ||
+                          m.isLeave ||
+                          m.isFullTime
+                        }
                         value={m.startTime}
                         onChange={(e) =>
                           handleTimeChange(
@@ -652,13 +846,18 @@ export function DailyOvertimeSheetView({
                           )
                         }
                         placeholder="16h10"
-                        className="w-20 h-7 px-2 font-mono text-xs bg-white border border-slate-300 rounded disabled:bg-slate-100 disabled:text-slate-400"
+                        className="w-20 h-7 px-2 font-mono text-xs bg-white border border-slate-300 rounded disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                       />
                     </td>
                     <td className="py-2.5 px-2.5">
                       <input
                         type="text"
-                        disabled={!m.isAttending || m.isLeave || m.isFullTime}
+                        disabled={
+                          !canEditPlannedTimes ||
+                          !m.isAttending ||
+                          m.isLeave ||
+                          m.isFullTime
+                        }
                         value={m.endTime}
                         onChange={(e) =>
                           handleTimeChange(
@@ -668,7 +867,7 @@ export function DailyOvertimeSheetView({
                           )
                         }
                         placeholder="18h10"
-                        className="w-20 h-7 px-2 font-mono text-xs bg-white border border-slate-300 rounded disabled:bg-slate-100 disabled:text-slate-400"
+                        className="w-20 h-7 px-2 font-mono text-xs bg-white border border-slate-300 rounded disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                       />
                     </td>
                     <td className="py-2.5 px-2.5 text-right font-mono text-slate-600">
@@ -677,7 +876,7 @@ export function DailyOvertimeSheetView({
                     <td className="py-2.5 px-2.5">
                       <input
                         type="text"
-                        disabled={!m.isAttending || m.isLeave || m.isFullTime}
+                        disabled={!canEditActual || m.isLeave || m.isFullTime}
                         value={m.actualEndTime || ''}
                         onChange={(e) =>
                           handleTimeChange(
@@ -687,7 +886,7 @@ export function DailyOvertimeSheetView({
                           )
                         }
                         placeholder="Giờ thực"
-                        className="w-20 h-7 px-2 font-mono text-xs bg-white border border-slate-300 rounded disabled:bg-slate-100 disabled:text-slate-400"
+                        className="w-20 h-7 px-2 font-mono text-xs bg-white border border-slate-300 rounded disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                       />
                     </td>
                     <td className="py-2.5 px-2.5 text-right font-mono font-bold text-blue-700">
@@ -696,6 +895,7 @@ export function DailyOvertimeSheetView({
                     <td className="py-2.5 px-2.5">
                       <input
                         type="text"
+                        disabled={!canEditNotes}
                         value={m.notes}
                         onChange={(e) =>
                           updateMemberRow(m.memberId, (prev) => ({
@@ -704,10 +904,55 @@ export function DailyOvertimeSheetView({
                           }))
                         }
                         placeholder={
-                          m.isLeave ? 'Lý do nghỉ phép...' : 'Công việc chi tiết...'
+                          m.isLeave
+                            ? 'Lý do nghỉ phép...'
+                            : isMyRow
+                            ? 'Ghi chú / lý do về sớm/muộn...'
+                            : 'Công việc chi tiết...'
                         }
-                        className="w-full h-7 px-2 text-xs bg-white border border-slate-300 rounded"
+                        className="w-full h-7 px-2 text-xs bg-white border border-slate-300 rounded disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                       />
+                    </td>
+                    <td className="py-2.5 px-2.5 text-center">
+                      {isMyRow && !canManageDailyReport ? (
+                        <button
+                          type="button"
+                          disabled={
+                            savingMemberId === m.memberId ||
+                            m.isLeave ||
+                            m.isFullTime
+                          }
+                          onClick={() => void handleSaveMemberActual(m)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                          title="Lưu giờ về thực tế của bạn lên Supabase"
+                        >
+                          {savingMemberId === m.memberId ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Save className="w-3 h-3" />
+                          )}
+                          <span>Cập nhật</span>
+                        </button>
+                      ) : canManageDailyReport ? (
+                        <button
+                          type="button"
+                          disabled={savingMemberId === m.memberId}
+                          onClick={() => void handleSaveMemberActual(m)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium text-slate-700 hover:text-blue-700 hover:bg-blue-50 border border-slate-300 rounded transition-colors cursor-pointer"
+                          title="Lưu dòng nhân sự này"
+                        >
+                          {savingMemberId === m.memberId ? (
+                            <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                          ) : (
+                            <Save className="w-2.5 h-2.5" />
+                          )}
+                          <span>Lưu dòng</span>
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-400 italic">
+                          🔒 Khóa
+                        </span>
+                      )}
                     </td>
                   </tr>
                 );
@@ -716,6 +961,58 @@ export function DailyOvertimeSheetView({
           </table>
         </div>
       </div>
+
+      {/* Inline Preview of Zalo Excel Table */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Eye className="w-4 h-4 text-blue-600" />
+            <h4 className="text-xs sm:text-sm font-bold text-slate-800">
+              Khung xem trước bảng ảnh Zalo (Chuẩn Excel · Times New Roman · Nền xanh #C6D9F1)
+            </h4>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowZaloPreview((prev) => !prev)}
+            className="text-xs font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
+          >
+            {showZaloPreview ? 'Thu gọn xem trước' : 'Mở rộng xem trước'}
+          </button>
+        </div>
+
+        {showZaloPreview && (
+          <div className="overflow-x-auto border border-slate-300 rounded-xl bg-slate-100 p-3 flex justify-center">
+            <div className="shadow-md rounded bg-white">
+              <ZaloOvertimeTable report={draft} dayMeta={dayMeta} />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Hidden Capturable Element for Zalo Image (Export Target) */}
+      <div
+        style={{
+          position: 'fixed',
+          left: '-9999px',
+          top: 0,
+          width: '1100px',
+          pointerEvents: 'none',
+          zIndex: -50,
+        }}
+        aria-hidden="true"
+      >
+        <div ref={zaloTableRef} style={{ width: '1100px', backgroundColor: '#ffffff' }}>
+          <ZaloOvertimeTable report={draft} dayMeta={dayMeta} />
+        </div>
+      </div>
+
+      {/* Clipboard Fallback & Preview Modal */}
+      <ClipboardFallbackModal
+        isOpen={fallbackModalOpen}
+        onClose={() => setFallbackModalOpen(false)}
+        imageUrl={capturedImageUrl}
+        filename={`Bao_cao_tang_ca_${currentDate}.png`}
+      />
     </div>
   );
 }

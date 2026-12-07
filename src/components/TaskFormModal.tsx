@@ -36,7 +36,7 @@ import {
   MachineSelectWithQuickAdd,
   QuickAddMachineInput,
 } from './MachineSelectWithQuickAdd';
-import { getInitials } from '../utils/rbac';
+import { getInitials, isUserAdmin } from '../utils/rbac';
 import {
   isCadFile,
   isExcelFile,
@@ -59,6 +59,7 @@ interface TaskFormModalProps {
   defaultMachineId?: string;
   members: TeamMember[];
   machines: MachineProject[];
+  currentUser?: TeamMember | null;
   driveAuth?: DriveAuthProps;
   onClose: () => void;
   onQuickCreateMachine: (data: QuickAddMachineInput) => MachineProject;
@@ -74,6 +75,7 @@ export function TaskFormModal({
   defaultMachineId,
   members,
   machines,
+  currentUser,
   driveAuth,
   onClose,
   onQuickCreateMachine,
@@ -102,6 +104,8 @@ export function TaskFormModal({
   machinesRef.current = machines;
   const membersRef = useRef(members);
   membersRef.current = members;
+
+  const isAdmin = isUserAdmin(currentUser);
 
   useEffect(() => {
     setDriveWebhookUrl(getGoogleDriveWebhookUrl());
@@ -143,7 +147,14 @@ export function TaskFormModal({
       const preselected = defaultMachineId
         ? currentMachines.find((m) => m.id === defaultMachineId)
         : undefined;
-      const initialMemberId = currentMembers[0]?.id ?? '';
+      // Tự động tìm tài khoản đang đăng nhập trong danh sách thành viên
+      const matchedCurrentUser = currentMembers.find(
+        (m) =>
+          m.id === currentUser?.id ||
+          (currentUser?.username && m.username.toLowerCase() === currentUser.username.toLowerCase())
+      );
+      const initialMemberId =
+        matchedCurrentUser?.id || currentUser?.id || currentMembers[0]?.id || '';
       const initialAssignees = initialMemberId ? [initialMemberId] : [];
       setCreatedAt(getTodayIsoDate());
       setMachineId(preselected?.id ?? '');
@@ -161,7 +172,7 @@ export function TaskFormModal({
     setFileNotice('');
     setIsDrivePickerOpen(false);
     setErrors({});
-  }, [isOpen, editingTask, defaultMachineId]);
+  }, [isOpen, editingTask, defaultMachineId, currentUser]);
 
   if (!isOpen) return null;
 
@@ -390,62 +401,77 @@ export function TaskFormModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
             <div className="sm:col-span-6">
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="block text-xs font-semibold text-slate-700">
-                  Người đảm nhận ({assigneeIds.length}) <span className="text-red-600">*</span>
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const allIds = members.map((m) => m.id);
-                      setAssigneeIds(allIds);
-                      setAssigneeId(allIds[0] ?? '');
-                      if (errors.assigneeId) {
-                        setErrors((prev) => {
-                          const next = { ...prev };
-                          delete next.assigneeId;
-                          return next;
-                        });
-                      }
-                    }}
-                    className="text-[11px] text-blue-700 hover:underline cursor-pointer"
-                  >
-                    Tất cả
-                  </button>
-                  <span className="text-slate-300">|</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAssigneeIds([]);
-                      setAssigneeId('');
-                    }}
-                    className="text-[11px] text-slate-500 hover:text-slate-700 hover:underline cursor-pointer"
-                  >
-                    Bỏ chọn
-                  </button>
+              <div className="flex flex-wrap items-center justify-between mb-1.5 gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="block text-xs font-semibold text-slate-700 whitespace-nowrap">
+                    Người đảm nhận ({assigneeIds.length}) <span className="text-red-600">*</span>
+                  </span>
+                  {!isAdmin && (
+                    <span className="text-[11px] text-slate-500 font-normal">
+                      🔒 Chỉ Admin mới có quyền phân công hoặc thay đổi người đảm nhận/xử lý
+                    </span>
+                  )}
                 </div>
+                {isAdmin && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allIds = members.map((m) => m.id);
+                        setAssigneeIds(allIds);
+                        setAssigneeId(allIds[0] ?? '');
+                        if (errors.assigneeId) {
+                          setErrors((prev) => {
+                            const next = { ...prev };
+                            delete next.assigneeId;
+                            return next;
+                          });
+                        }
+                      }}
+                      className="text-[11px] text-blue-700 hover:underline cursor-pointer font-medium"
+                    >
+                      Tất cả
+                    </button>
+                    <span className="text-slate-300">|</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAssigneeIds([]);
+                        setAssigneeId('');
+                      }}
+                      className="text-[11px] text-slate-500 hover:text-slate-700 hover:underline cursor-pointer"
+                    >
+                      Bỏ chọn
+                    </button>
+                  </div>
+                )}
               </div>
               <div
                 tabIndex={0}
                 aria-label="Danh sách thành viên đảm nhận công việc"
-                className="border border-slate-300 rounded-lg p-2 max-h-44 overflow-y-auto bg-slate-50/50 space-y-1 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                className={`border border-slate-300 rounded-lg p-2 max-h-44 overflow-y-auto space-y-1 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700 ${
+                  !isAdmin ? 'bg-slate-100/70 cursor-not-allowed' : 'bg-slate-50/50'
+                }`}
               >
                 {members.map((m) => {
                   const isChecked = assigneeIds.includes(m.id);
                   return (
                     <label
                       key={m.id}
-                      className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-md cursor-pointer transition-colors text-xs select-none ${
+                      className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-md transition-colors text-xs select-none ${
+                        !isAdmin ? 'cursor-not-allowed' : 'cursor-pointer'
+                      } ${
                         isChecked
                           ? 'bg-blue-50 text-blue-900 font-medium'
                           : 'hover:bg-slate-100 text-slate-700'
-                      }`}
+                      } ${!isAdmin && !isChecked ? 'opacity-40' : ''}`}
                     >
                       <input
                         type="checkbox"
+                        disabled={!isAdmin}
                         checked={isChecked}
                         onChange={() => {
+                          if (!isAdmin) return;
                           setAssigneeIds((prev) => {
                             const next = prev.includes(m.id)
                               ? prev.filter((id) => id !== m.id)
@@ -461,7 +487,7 @@ export function TaskFormModal({
                             });
                           }
                         }}
-                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4 cursor-pointer"
+                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4 cursor-pointer disabled:cursor-not-allowed disabled:opacity-75"
                       />
                       <span
                         className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"

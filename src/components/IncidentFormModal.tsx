@@ -26,6 +26,7 @@ import {
 } from '../types/workplan';
 import { findMachineForRecord } from '../utils/machines';
 import { formatFileSize, getTodayIsoDate } from '../utils/workplan';
+import { isUserAdmin } from '../utils/rbac';
 import { DrivePickerModal } from './DrivePickerModal';
 import {
   MachineSelectWithQuickAdd,
@@ -53,6 +54,7 @@ interface IncidentFormModalProps {
   defaultMachineId?: string;
   members: TeamMember[];
   machines: MachineProject[];
+  currentUser?: TeamMember | null;
   driveAuth?: DriveAuthProps;
   onClose: () => void;
   onQuickCreateMachine: (data: QuickAddMachineInput) => MachineProject;
@@ -68,6 +70,7 @@ export function IncidentFormModal({
   defaultMachineId,
   members,
   machines,
+  currentUser,
   driveAuth,
   onClose,
   onQuickCreateMachine,
@@ -94,6 +97,8 @@ export function IncidentFormModal({
   machinesRef.current = machines;
   const membersRef = useRef(members);
   membersRef.current = members;
+
+  const isAdmin = isUserAdmin(currentUser);
 
   useEffect(() => {
     setDriveWebhookUrl(getGoogleDriveWebhookUrl());
@@ -127,13 +132,21 @@ export function IncidentFormModal({
       const preselected = defaultMachineId
         ? currentMachines.find((m) => m.id === defaultMachineId)
         : undefined;
+      // Tự động tìm tài khoản đang đăng nhập trong danh sách thành viên
+      const matchedCurrentUser = currentMembers.find(
+        (m) =>
+          m.id === currentUser?.id ||
+          (currentUser?.username && m.username.toLowerCase() === currentUser.username.toLowerCase())
+      );
+      const defaultAssignee =
+        matchedCurrentUser?.id || currentUser?.id || currentMembers[0]?.id || '';
       setOccurredAt(getTodayIsoDate());
       setRepairTime('');
       setMachineId(preselected?.id ?? '');
       setMachineName(preselected?.name ?? '');
       setDescription('');
       setResolution('');
-      setAssigneeId(currentMembers[0]?.id ?? '');
+      setAssigneeId(defaultAssignee);
       setStatus('Đang xử lý');
       setAttachments([]);
     }
@@ -141,7 +154,7 @@ export function IncidentFormModal({
     setFileNotice('');
     setIsDrivePickerOpen(false);
     setErrors({});
-  }, [isOpen, editingEntry, defaultMachineId]);
+  }, [isOpen, editingEntry, defaultMachineId, currentUser]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -337,17 +350,28 @@ export function IncidentFormModal({
             </div>
 
             <div>
-              <label
-                htmlFor="inc-assignee"
-                className="block text-xs font-semibold text-slate-700 mb-1.5"
-              >
-                Người xử lý <span className="text-red-600">*</span>
-              </label>
+              <div className="flex flex-wrap items-center justify-between mb-1.5 gap-2">
+                <label
+                  htmlFor="inc-assignee"
+                  className="block text-xs font-semibold text-slate-700 whitespace-nowrap"
+                >
+                  Người xử lý <span className="text-red-600">*</span>
+                </label>
+                {!isAdmin && (
+                  <span className="text-[11px] text-slate-500 font-normal">
+                    🔒 Chỉ Admin mới có quyền phân công hoặc thay đổi người đảm nhận/xử lý
+                  </span>
+                )}
+              </div>
               <select
                 id="inc-assignee"
+                disabled={!isAdmin}
                 value={assigneeId}
-                onChange={(e) => setAssigneeId(e.target.value)}
-                className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                onChange={(e) => {
+                  if (!isAdmin) return;
+                  setAssigneeId(e.target.value);
+                }}
+                className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
               >
                 <option value="">-- Chọn thành viên --</option>
                 {members.map((m) => (

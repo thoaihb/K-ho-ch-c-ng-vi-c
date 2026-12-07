@@ -52,6 +52,27 @@ export function calculateElapsedHours(
   return Math.round(Math.max(0, diff) * 100) / 100;
 }
 
+export function formatElapsedHours(hours: number): string {
+  if (hours <= 0) return '0h';
+  const rounded = Math.round(hours * 100) / 100;
+  return `${rounded}h`;
+}
+
+export function normalizeTimeString(raw: string): string {
+  if (!raw) return '';
+  const cleaned = raw.trim();
+  if (/^\d{4}$/.test(cleaned)) {
+    return `${cleaned.slice(0, 2)}h${cleaned.slice(2)}`;
+  }
+  const m = cleaned.match(/^(\d{1,2})\s*[:hH]\s*(\d{0,2})$/);
+  if (m) {
+    const h = m[1];
+    const mins = m[2] ? m[2].padEnd(2, '0') : '00';
+    return `${h}h${mins}`;
+  }
+  return cleaned;
+}
+
 const WEEKDAYS_VI = [
   'Chủ nhật',
   'Thứ hai',
@@ -60,6 +81,16 @@ const WEEKDAYS_VI = [
   'Thứ năm',
   'Thứ sáu',
   'Thứ bảy',
+];
+
+const WEEKDAYS_VI_TITLE = [
+  'Chủ Nhật',
+  'Thứ Hai',
+  'Thứ Ba',
+  'Thứ Tư',
+  'Thứ Năm',
+  'Thứ Sáu',
+  'Thứ Bảy',
 ];
 
 const FIXED_SOLAR_HOLIDAYS: Record<string, string> = {
@@ -198,15 +229,99 @@ export function solarToLunar(
   };
 }
 
+export function formatWeeknum(date: Date | string): string {
+  const d =
+    typeof date === 'string'
+      ? (() => {
+          const m = date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+          return m
+            ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+            : new Date();
+        })()
+      : new Date(date);
+  const temp = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const dayNum = temp.getUTCDay() || 7;
+  temp.setUTCDate(temp.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(temp.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((temp.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `W${weekNo}`;
+}
+
+const KNOWN_TET_LIST: { year: number; title: string; dateIso: string }[] = [
+  { year: 2025, title: 'Tết Ất Tỵ', dateIso: '2025-01-29' },
+  { year: 2026, title: 'Tết Bính Ngọ', dateIso: '2026-02-17' },
+  { year: 2027, title: 'Tết Đinh Mùi', dateIso: '2027-02-06' },
+  { year: 2028, title: 'Tết Mậu Thân', dateIso: '2028-01-26' },
+  { year: 2029, title: 'Tết Kỷ Dậu', dateIso: '2029-02-13' },
+  { year: 2030, title: 'Tết Canh Tuất', dateIso: '2030-02-03' },
+];
+
+export function getPaydayCountdown(dateIso: string): string {
+  const match = dateIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return '0d';
+  const y = Number(match[1]);
+  const m = Number(match[2]) - 1;
+  const d = Number(match[3]);
+  const curr = new Date(y, m, d);
+
+  let payday: Date;
+  if (d <= 15) {
+    payday = new Date(y, m, 15);
+  } else {
+    payday = new Date(y, m + 1, 15);
+  }
+  const diffDays = Math.max(
+    0,
+    Math.round((payday.getTime() - curr.getTime()) / 86400000)
+  );
+  return `${diffDays}d`;
+}
+
+export function getTetCountdown(dateIso: string): {
+  tetTitle: string;
+  tetCountdown: string;
+} {
+  const match = dateIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return { tetTitle: 'Tết Đinh Mùi', tetCountdown: '0d' };
+  const curr = new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3])
+  );
+
+  const nextTet =
+    KNOWN_TET_LIST.find((t) => t.dateIso >= dateIso) ||
+    KNOWN_TET_LIST[KNOWN_TET_LIST.length - 1];
+  const tetDate = new Date(
+    Number(nextTet.dateIso.slice(0, 4)),
+    Number(nextTet.dateIso.slice(5, 7)) - 1,
+    Number(nextTet.dateIso.slice(8, 10))
+  );
+  const diffDays = Math.max(
+    0,
+    Math.round((tetDate.getTime() - curr.getTime()) / 86400000)
+  );
+  return {
+    tetTitle: nextTet.title,
+    tetCountdown: `${diffDays}d`,
+  };
+}
+
 export interface DayReportMeta {
   dateIso: string;
+  solarDateVi: string;
   weekdayVi: string;
+  weeknum: string;
+  paydayCountdown: string;
+  tetTitle: string;
+  tetCountdown: string;
   isWeekend: boolean;
   isSunday: boolean;
   lunarDay: number;
   lunarMonth: number;
   lunarYear: number;
   lunarDateStr: string;
+  lunarDateVi: string;
   isHoliday: boolean;
   holidayName: string;
   suggestedDayType: OvertimeDayType;
@@ -222,11 +337,22 @@ export function computeDayReportMeta(dateIso: string): DayReportMeta {
   const mm = now.getMonth() + 1;
   const dd = now.getDate();
   const dayOfWeek = now.getDay();
-  const weekdayVi = WEEKDAYS_VI[dayOfWeek] ?? '';
+  const weekdayVi = WEEKDAYS_VI_TITLE[dayOfWeek] ?? '';
   const isSunday = dayOfWeek === 0;
   const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
 
+  const solarDateVi = `${String(dd).padStart(2, '0')}/${String(mm).padStart(
+    2,
+    '0'
+  )}/${yy}`;
+  const weeknum = formatWeeknum(now);
+  const paydayCountdown = getPaydayCountdown(dateIso);
+  const { tetTitle, tetCountdown } = getTetCountdown(dateIso);
+
   const lunar = solarToLunar(dd, mm, yy);
+  const lunarDateVi = `${String(lunar.day).padStart(2, '0')}/${String(
+    lunar.month
+  ).padStart(2, '0')}/${lunar.year}`;
   const lunarDateStr = `${String(lunar.day).padStart(2, '0')}/${String(
     lunar.month
   ).padStart(2, '0')}${lunar.isLeap ? ' (Nhuận)' : ''} ÂL`;
@@ -249,13 +375,19 @@ export function computeDayReportMeta(dateIso: string): DayReportMeta {
 
   return {
     dateIso,
+    solarDateVi,
     weekdayVi,
+    weeknum,
+    paydayCountdown,
+    tetTitle,
+    tetCountdown,
     isWeekend,
     isSunday,
     lunarDay: lunar.day,
     lunarMonth: lunar.month,
     lunarYear: lunar.year,
     lunarDateStr,
+    lunarDateVi,
     isHoliday,
     holidayName,
     suggestedDayType,

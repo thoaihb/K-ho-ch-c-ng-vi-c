@@ -29,6 +29,7 @@ import { SparePartsView } from './components/SparePartsView';
 import { SummaryExportView } from './components/SummaryExportView';
 import { SummaryStrip } from './components/SummaryStrip';
 import { SupabaseConfigModal } from './components/SupabaseConfigModal';
+import { SystemSettingsView } from './components/settings/SystemSettingsView';
 import { TaskFormModal } from './components/TaskFormModal';
 import { TeamModal } from './components/TeamModal';
 import { UserSwitchModal } from './components/UserSwitchModal';
@@ -84,6 +85,7 @@ import {
   MachineStatus,
   MaterialItem,
   MaterialStatus,
+  ModuleKey,
   OvertimeEntry,
   TaskFilter,
   TaskStatus,
@@ -136,7 +138,12 @@ import {
   resolveProgressForStatus,
   saveToStorage,
 } from './utils/workplan';
-import { ACTIVE_USER_STORAGE_KEY } from './utils/rbac';
+import {
+  ACTIVE_USER_STORAGE_KEY,
+  canDeleteTask,
+  canEditTask,
+  hasPermission,
+} from './utils/rbac';
 import {
   AUDIT_STORAGE_KEY,
   createAuditEntry,
@@ -287,6 +294,32 @@ export default function App() {
     () => splitMaterialsAndSpareParts(materials),
     [materials]
   );
+
+  // Auto-redirect nếu thành viên không có quyền xem phân mục hiện tại hoặc không phải Admin truy cập settings
+  useEffect(() => {
+    if (!currentUser) return;
+    const isAllowed =
+      activeSection === 'settings'
+        ? !!currentUser.isAdmin
+        : hasPermission(currentUser, activeSection as ModuleKey, 'view');
+    if (!isAllowed) {
+      const candidateModules: ModuleKey[] = [
+        'machines',
+        'workplan',
+        'overtime',
+        'materials',
+        'spare-parts',
+        'incidents',
+        'summary',
+        'audit',
+        'drive',
+      ];
+      const allowedFallback = candidateModules.find((mod) =>
+        hasPermission(currentUser, mod, 'view')
+      );
+      setActiveSection((allowedFallback as AppSection) || 'workplan');
+    }
+  }, [currentUser, activeSection]);
 
   const refreshAuditLogs = async (memberList: TeamMember[] = membersRef.current) => {
     if (!isSupabaseConfigured()) {
@@ -688,6 +721,14 @@ export default function App() {
     data: Omit<MachineProject, 'id' | 'updatedAt'>,
     existingId?: string
   ) => {
+    const requiredAction = existingId ? 'update' : 'create';
+    if (!hasPermission(currentUser, 'machines', requiredAction)) {
+      setPushToast({
+        isError: true,
+        message: `Bạn không có quyền ${existingId ? 'chỉnh sửa' : 'thêm mới'} máy / cụm máy.`,
+      });
+      return;
+    }
     const today = getTodayIsoDate();
     try {
       if (existingId) {
@@ -804,6 +845,13 @@ export default function App() {
     id: string,
     status: MachineStatus
   ) => {
+    if (!hasPermission(currentUser, 'machines', 'update')) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền cập nhật trạng thái máy.',
+      });
+      return;
+    }
     const today = getTodayIsoDate();
     const target = machines.find((m) => m.id === id);
     if (!target) return;
@@ -831,6 +879,13 @@ export default function App() {
   };
 
   const handleDeleteMachine = async (id: string) => {
+    if (!hasPermission(currentUser, 'machines', 'delete')) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền xóa máy / cụm máy.',
+      });
+      return;
+    }
     const target = machines.find((m) => m.id === id);
     try {
       await syncDeleteMachine(id);
@@ -943,6 +998,24 @@ export default function App() {
     taskData: Omit<WorkTask, 'id'>,
     existingId?: string
   ) => {
+    if (existingId) {
+      const previous = tasks.find((t) => t.id === existingId);
+      if (previous && !canEditTask(currentUser, previous)) {
+        setPushToast({
+          isError: true,
+          message: 'Bạn không có quyền chỉnh sửa công việc này.',
+        });
+        return;
+      }
+    } else {
+      if (!hasPermission(currentUser, 'workplan', 'create')) {
+        setPushToast({
+          isError: true,
+          message: 'Bạn không có quyền tạo công việc mới.',
+        });
+        return;
+      }
+    }
     const machine = machines.find(
       (m) => m.id === taskData.machineId || m.name === taskData.mainContent
     );
@@ -1018,6 +1091,13 @@ export default function App() {
   const handleInlineStatusChange = async (taskId: string, status: TaskStatus) => {
     const target = tasks.find((t) => t.id === taskId);
     if (!target) return;
+    if (!canEditTask(currentUser, target)) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền cập nhật trạng thái công việc này.',
+      });
+      return;
+    }
     const updated = {
       ...target,
       status,
@@ -1052,6 +1132,13 @@ export default function App() {
     const clamped = clampProgress(progress);
     const target = tasks.find((t) => t.id === taskId);
     if (!target) return;
+    if (!canEditTask(currentUser, target)) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền cập nhật tiến độ công việc này.',
+      });
+      return;
+    }
     const updated = { ...target, progress: clamped };
     try {
       await syncUpsertTask(updated);
@@ -1080,6 +1167,14 @@ export default function App() {
 
   const handleConfirmDelete = async (taskId: string) => {
     const target = tasks.find((t) => t.id === taskId);
+    if (target && !canDeleteTask(currentUser, target)) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền xóa công việc này.',
+      });
+      setDeletingTask(null);
+      return;
+    }
     try {
       await syncDeleteTask(taskId);
       setTasks((prev) => prev.filter((task) => task.id !== taskId));
@@ -1202,6 +1297,13 @@ export default function App() {
   const handleAddOvertime = async (
     data: Omit<OvertimeEntry, 'id' | 'createdAt'>
   ) => {
+    if (!hasPermission(currentUser, 'overtime', 'create')) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền thêm báo giờ tăng ca.',
+      });
+      return;
+    }
     const created: OvertimeEntry = {
       ...data,
       id: createOvertimeId(),
@@ -1229,6 +1331,13 @@ export default function App() {
     id: string,
     data: Omit<OvertimeEntry, 'id' | 'createdAt'>
   ) => {
+    if (!hasPermission(currentUser, 'overtime', 'update')) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền sửa báo giờ tăng ca.',
+      });
+      return;
+    }
     const existing = overtimeEntries.find((e) => e.id === id);
     if (!existing) return;
     const updated = { ...existing, ...data };
@@ -1253,6 +1362,13 @@ export default function App() {
   };
 
   const handleDeleteOvertime = async (id: string) => {
+    if (!hasPermission(currentUser, 'overtime', 'delete')) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền xóa báo giờ tăng ca.',
+      });
+      return;
+    }
     const target = overtimeEntries.find((e) => e.id === id);
     try {
       await syncDeleteOvertime(id);
@@ -1278,6 +1394,16 @@ export default function App() {
     entriesToUpsert: OvertimeEntry[]
   ): Promise<void> => {
     if (entriesToUpsert.length === 0) return;
+    if (
+      !hasPermission(currentUser, 'overtime', 'create') &&
+      !hasPermission(currentUser, 'overtime', 'update')
+    ) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền lưu danh sách báo giờ tăng ca.',
+      });
+      return;
+    }
     try {
       await syncUpsertOvertimeBatch(entriesToUpsert);
       setOvertimeEntries((prev) => {
@@ -1300,6 +1426,13 @@ export default function App() {
 
   const handleDeleteOvertimeBatch = async (ids: string[]): Promise<void> => {
     if (ids.length === 0) return;
+    if (!hasPermission(currentUser, 'overtime', 'delete')) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền xóa danh sách báo giờ tăng ca.',
+      });
+      return;
+    }
     try {
       await syncDeleteOvertimeBatch(ids);
       const idSet = new Set(ids);
@@ -1331,6 +1464,14 @@ export default function App() {
     data: Omit<MaterialItem, 'id' | 'updatedAt'>,
     existingId?: string
   ) => {
+    const requiredAction = existingId ? 'update' : 'create';
+    if (!hasPermission(currentUser, 'materials', requiredAction)) {
+      setPushToast({
+        isError: true,
+        message: `Bạn không có quyền ${existingId ? 'sửa' : 'thêm mới'} vật tư.`,
+      });
+      return;
+    }
     const today = getTodayIsoDate();
     const machine = machines.find(
       (m) => m.id === data.machineId || m.name === data.projectName
@@ -2085,6 +2226,13 @@ export default function App() {
   };
 
   const handleDeleteMaterial = async (id: string) => {
+    if (!hasPermission(currentUser, 'materials', 'delete')) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền xóa vật tư.',
+      });
+      return;
+    }
     const target = materials.find((item) => item.id === id);
     const machine = target
       ? machines.find(
@@ -2173,6 +2321,14 @@ export default function App() {
     data: Omit<IncidentEntry, 'id'>,
     existingId?: string
   ) => {
+    const requiredAction = existingId ? 'update' : 'create';
+    if (!hasPermission(currentUser, 'incidents', requiredAction)) {
+      setPushToast({
+        isError: true,
+        message: `Bạn không có quyền ${existingId ? 'sửa' : 'báo'} sự cố.`,
+      });
+      return;
+    }
     const machine = machines.find(
       (m) => m.id === data.machineId || m.name === data.machineName
     );
@@ -2223,6 +2379,13 @@ export default function App() {
   };
 
   const handleIncidentStatusChange = async (id: string, status: IncidentStatus) => {
+    if (!hasPermission(currentUser, 'incidents', 'update')) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền thay đổi trạng thái sự cố.',
+      });
+      return;
+    }
     const target = incidents.find((entry) => entry.id === id);
     if (!target) return;
     const machine = machines.find(
@@ -2253,6 +2416,13 @@ export default function App() {
   };
 
   const handleDeleteIncident = async (id: string) => {
+    if (!hasPermission(currentUser, 'incidents', 'delete')) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền xóa sự cố.',
+      });
+      return;
+    }
     const target = incidents.find((entry) => entry.id === id);
     const machine = target
       ? machines.find(
@@ -2507,6 +2677,7 @@ export default function App() {
               tasks={tasks}
               materials={materials}
               incidents={incidents}
+              currentUser={currentUser}
               onOpenAddModal={() => {
                 setEditingMachine(null);
                 setIsMachineModalOpen(true);
@@ -2578,6 +2749,7 @@ export default function App() {
               items={purchaseMaterials}
               existingSpareParts={sparePartMaterials}
               machines={machines}
+              currentUser={currentUser}
               materialError={materialError}
               isNormalizingPcs={isNormalizingPcs}
               onDismissError={() => setMaterialError(null)}
@@ -2638,6 +2810,7 @@ export default function App() {
               entries={incidents}
               members={members}
               machines={machines}
+              currentUser={currentUser}
               onOpenAddModal={() => {
                 setEditingIncident(null);
                 setIncidentDefaultMachineId(undefined);
@@ -2667,8 +2840,6 @@ export default function App() {
               onRefresh={() => void refreshAuditLogs()}
             />
           )}
-
-
 
           {activeSection === 'drive' && (
             <DriveView
@@ -2704,6 +2875,28 @@ export default function App() {
               onPullSupabase={handlePullSupabase}
               onPushSupabase={handlePushSupabase}
               onRestoreBackup={handleRestoreBackup}
+            />
+          )}
+
+          {activeSection === 'settings' && currentUser?.isAdmin && (
+            <SystemSettingsView
+              currentUser={currentUser}
+              members={members}
+              machines={machines}
+              auditLogs={auditLogs}
+              driveAccessToken={driveAccessToken}
+              isSupabaseConnected={isSupabaseConnected}
+              onUpdateMembers={handleUpdateMembers}
+              onRefreshAuditLogs={() => void refreshAuditLogs()}
+              onAuditLog={(action, targetType, targetId, targetName, details) => {
+                logAudit(
+                  action as AuditAction,
+                  targetType as AuditTargetType,
+                  targetId,
+                  targetName,
+                  details
+                );
+              }}
             />
           )}
         </main>
@@ -2755,6 +2948,7 @@ export default function App() {
         members={members}
         machines={machines}
         driveAuth={driveAuth}
+        currentUser={currentUser}
         onClose={() => {
           setIsTaskModalOpen(false);
           setEditingTask(null);
@@ -2787,6 +2981,7 @@ export default function App() {
         members={members}
         machines={machines}
         driveAuth={driveAuth}
+        currentUser={currentUser}
         onClose={() => {
           setIsIncidentModalOpen(false);
           setEditingIncident(null);

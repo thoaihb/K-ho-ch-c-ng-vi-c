@@ -454,3 +454,41 @@ export function canDeleteTask(
   if (!hasPermission(user, 'workplan', 'delete')) return false;
   return isUserAssignedToTask(user, task);
 }
+
+export function isUserAdmin(user?: TeamMember | null): boolean {
+  if (!user || user.isLocked) return false;
+  if (user.isAdmin) return true;
+  const roleLower = (user.role || '').toLowerCase().trim();
+  if (
+    roleLower === 'admin' ||
+    roleLower.includes('admin') ||
+    roleLower.includes('quản trị') ||
+    roleLower.includes('trưởng nhóm')
+  ) {
+    return true;
+  }
+  const usernameLower = (user.username || '').toLowerCase().trim();
+  if (usernameLower === 'admin' || usernameLower === 'thoai.bv') {
+    return true;
+  }
+  return false;
+}
+
+export function canManageOvertime(user?: TeamMember | null): boolean {
+  if (!user || user.isLocked) return false;
+  if (isUserAdmin(user)) return true;
+  const roleLower = (user.role || '').toLowerCase().trim();
+  if (
+    roleLower.includes('quản lý') ||
+    roleLower.includes('chấm ot') ||
+    roleLower.includes('supervisor') ||
+    roleLower.includes('leader')
+  ) {
+    return true;
+  }
+  if (user.permissions?.overtime?.update && user.permissions?.overtime?.delete) {
+    return true;
+  }
+  return false;
+}
+

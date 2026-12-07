@@ -47,7 +47,9 @@ import {
   MaterialFilter,
   MaterialItem,
   MaterialStatus,
+  TeamMember,
 } from '../types/workplan';
+import { hasPermission } from '../utils/rbac';
 import { isImageFile } from '../utils/imageCompressor';
 import { findMachineForRecord, normalizeMachineName } from '../utils/machines';
 import {
@@ -111,6 +113,7 @@ interface MaterialsViewProps {
     totalQuantity: number;
     filename: string;
   }) => void;
+  currentUser?: TeamMember | null;
 }
 
 function getMaterialStatusStyle(
@@ -144,6 +147,7 @@ export function MaterialsView({
   machines,
   materialError = null,
   isNormalizingPcs = false,
+  currentUser,
   onDismissError,
   onNormalizePcsUnits,
   onOpenAddModal,
@@ -158,6 +162,11 @@ export function MaterialsView({
   onPreviewImages,
   onExportPurchaseRequest,
 }: MaterialsViewProps) {
+  const canCreate = hasPermission(currentUser, 'materials', 'create');
+  const canUpdate = hasPermission(currentUser, 'materials', 'update');
+  const canDelete = hasPermission(currentUser, 'materials', 'delete');
+  const canExport = hasPermission(currentUser, 'materials', 'export');
+
   const [filter, setFilter] = useState<MaterialFilter>({
     status: 'all',
     machineId: 'all',
@@ -570,26 +579,28 @@ export function MaterialsView({
             <span>Tải file mẫu Excel</span>
           </button>
 
-          <button
-            type="button"
-            disabled={isParsingExcel}
-            onClick={() => {
-              setPendingImportMode('merge');
-              excelInputRef.current?.click();
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 rounded-lg cursor-pointer disabled:opacity-60"
-          >
-            {isParsingExcel ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" aria-hidden="true" />
-            ) : (
-              <Upload className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
-            )}
-            <span>
-              {isParsingExcel ? 'Đang đọc Excel & ảnh...' : 'Nhập từ Excel (.xlsx)'}
-            </span>
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              disabled={isParsingExcel}
+              onClick={() => {
+                setPendingImportMode('merge');
+                excelInputRef.current?.click();
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 rounded-lg cursor-pointer disabled:opacity-60"
+            >
+              {isParsingExcel ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" aria-hidden="true" />
+              ) : (
+                <Upload className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+              )}
+              <span>
+                {isParsingExcel ? 'Đang đọc Excel & ảnh...' : 'Nhập từ Excel (.xlsx)'}
+              </span>
+            </button>
+          )}
 
-          {items.length > 0 && (
+          {canUpdate && items.length > 0 && (
             <button
               type="button"
               disabled={isParsingExcel}
@@ -605,7 +616,7 @@ export function MaterialsView({
             </button>
           )}
 
-          {onNormalizePcsUnits && (
+          {canUpdate && onNormalizePcsUnits && (
             <button
               type="button"
               disabled={items.length === 0 || isNormalizingPcs}
@@ -624,24 +635,28 @@ export function MaterialsView({
             </button>
           )}
 
-          <button
-            type="button"
-            disabled={items.length === 0}
-            onClick={() => setIsPurchaseRequestOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-indigo-800 bg-indigo-50 border border-indigo-300 hover:bg-indigo-100 rounded-lg cursor-pointer disabled:opacity-50"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-700" aria-hidden="true" />
-            <span>Tạo phiếu đề nghị & Xuất Excel</span>
-          </button>
+          {canExport && (
+            <button
+              type="button"
+              disabled={items.length === 0}
+              onClick={() => setIsPurchaseRequestOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-indigo-800 bg-indigo-50 border border-indigo-300 hover:bg-indigo-100 rounded-lg cursor-pointer disabled:opacity-50"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-700" aria-hidden="true" />
+              <span>Tạo phiếu đề nghị & Xuất Excel</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={onOpenAddModal}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>+ Thêm vật tư</span>
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              onClick={onOpenAddModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>+ Thêm vật tư</span>
+            </button>
+          )}
         </div>
       </section>
 
@@ -962,7 +977,7 @@ export function MaterialsView({
               >
                 Xóa bộ lọc
               </button>
-            ) : (
+            ) : canCreate ? (
               <>
                 <button
                   type="button"
@@ -981,7 +996,7 @@ export function MaterialsView({
                   <span>Thêm vật tư đầu tiên</span>
                 </button>
               </>
-            )}
+            ) : null}
           </div>
         </div>
       ) : (
@@ -1192,51 +1207,62 @@ export function MaterialsView({
                       </td>
 
                       <td className="py-2.5 px-3">
-                        <div
-                          role="radiogroup"
-                          aria-label={`Trạng thái của ${item.name}`}
-                          className="flex flex-col gap-1"
-                        >
-                          {MATERIAL_STATUSES.map((st) => {
-                            const selected = item.status === st;
-                            return (
+                        {!canUpdate ? (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded border font-medium ${getMaterialStatusStyle(
+                              item.status,
+                              true
+                            )}`}
+                          >
+                            {item.status}
+                          </span>
+                        ) : (
+                          <div
+                            role="radiogroup"
+                            aria-label={`Trạng thái của ${item.name}`}
+                            className="flex flex-col gap-1"
+                          >
+                            {MATERIAL_STATUSES.map((st) => {
+                              const selected = item.status === st;
+                              return (
+                                <button
+                                  key={st}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={selected}
+                                  onClick={() => onStatusChange(item.id, st)}
+                                  className={`w-full flex items-center gap-1.5 px-2 py-1 text-[11px] rounded border text-left transition-colors cursor-pointer whitespace-nowrap ${getMaterialStatusStyle(
+                                    st,
+                                    selected
+                                  )}`}
+                                >
+                                  {selected ? (
+                                    <Check
+                                      className="w-3 h-3 shrink-0"
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <Circle
+                                      className="w-3 h-3 shrink-0 text-slate-300"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <span>{st}</span>
+                                </button>
+                              );
+                            })}
+                            {item.status === 'Đã về kho' && onAddToSpareParts && (
                               <button
-                                key={st}
                                 type="button"
-                                role="radio"
-                                aria-checked={selected}
-                                onClick={() => onStatusChange(item.id, st)}
-                                className={`w-full flex items-center gap-1.5 px-2 py-1 text-[11px] rounded border text-left transition-colors cursor-pointer whitespace-nowrap ${getMaterialStatusStyle(
-                                  st,
-                                  selected
-                                )}`}
+                                onClick={() => openTransferToSpareModal(item)}
+                                className="mt-1 w-full inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded transition-colors cursor-pointer whitespace-nowrap"
                               >
-                                {selected ? (
-                                  <Check
-                                    className="w-3 h-3 shrink-0"
-                                    aria-hidden="true"
-                                  />
-                                ) : (
-                                  <Circle
-                                    className="w-3 h-3 shrink-0 text-slate-300"
-                                    aria-hidden="true"
-                                  />
-                                )}
-                                <span>{st}</span>
+                                <Archive className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                <span>Cộng vào Tồn kho dự phòng</span>
                               </button>
-                            );
-                          })}
-                          {item.status === 'Đã về kho' && onAddToSpareParts && (
-                            <button
-                              type="button"
-                              onClick={() => openTransferToSpareModal(item)}
-                              className="mt-1 w-full inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded transition-colors cursor-pointer whitespace-nowrap"
-                            >
-                              <Archive className="w-3 h-3 shrink-0" aria-hidden="true" />
-                              <span>Cộng vào Tồn kho dự phòng</span>
-                            </button>
-                          )}
-                        </div>
+                            )}
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3 px-3">
@@ -1261,24 +1287,30 @@ export function MaterialsView({
                             </p>
                           </div>
 
-                          <div className="inline-flex items-center gap-0.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => onEditItem(item)}
-                              aria-label={`Sửa vật tư "${item.name}"`}
-                              className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
-                            >
-                              <Pencil className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeletingItem(item)}
-                              aria-label={`Xóa vật tư "${item.name}"`}
-                              className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                          </div>
+                          {(canUpdate || canDelete) && (
+                            <div className="inline-flex items-center gap-0.5 shrink-0">
+                              {canUpdate && (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditItem(item)}
+                                  aria-label={`Sửa vật tư "${item.name}"`}
+                                  className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
+                                >
+                                  <Pencil className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                              )}
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletingItem(item)}
+                                  aria-label={`Xóa vật tư "${item.name}"`}
+                                  className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1375,24 +1407,30 @@ export function MaterialsView({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onEditItem(item)}
-                        aria-label={`Sửa vật tư "${item.name}"`}
-                        className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md"
-                      >
-                        <Pencil className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeletingItem(item)}
-                        aria-label={`Xóa vật tư "${item.name}"`}
-                        className="p-2 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md"
-                      >
-                        <Trash2 className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                    </div>
+                    {(canUpdate || canDelete) && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        {canUpdate && (
+                          <button
+                            type="button"
+                            onClick={() => onEditItem(item)}
+                            aria-label={`Sửa vật tư "${item.name}"`}
+                            className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md"
+                          >
+                            <Pencil className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingItem(item)}
+                            aria-label={`Xóa vật tư "${item.name}"`}
+                            className="p-2 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md"
+                          >
+                            <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {safeSupplierLink && (
@@ -1454,51 +1492,64 @@ export function MaterialsView({
                     </div>
                   )}
 
-                  <div
-                    role="radiogroup"
-                    aria-label={`Trạng thái của ${item.name}`}
-                    className="flex flex-wrap gap-1.5"
-                  >
-                    {MATERIAL_STATUSES.map((st) => {
-                      const selected = item.status === st;
-                      return (
-                        <button
-                          key={st}
-                          type="button"
-                          role="radio"
-                          aria-checked={selected}
-                          onClick={() => onStatusChange(item.id, st)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border transition-colors ${getMaterialStatusStyle(
-                            st,
-                            selected
-                          )}`}
-                        >
-                          {selected ? (
-                            <Check
-                              className="w-3.5 h-3.5 shrink-0"
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <Circle
-                              className="w-3.5 h-3.5 shrink-0 text-slate-300"
-                              aria-hidden="true"
-                            />
-                          )}
-                          <span>{st}</span>
-                        </button>
-                      );
-                    })}
-                    {item.status === 'Đã về kho' && onAddToSpareParts && (
-                      <button
-                        type="button"
-                        onClick={() => openTransferToSpareModal(item)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded cursor-pointer"
+                  {!canUpdate ? (
+                    <div>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded border font-medium ${getMaterialStatusStyle(
+                          item.status,
+                          true
+                        )}`}
                       >
-                        <Archive className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>Cộng vào Tồn kho dự phòng</span>
-                      </button>
-                    )}
-                  </div>
+                        {item.status}
+                      </span>
+                    </div>
+                  ) : (
+                    <div
+                      role="radiogroup"
+                      aria-label={`Trạng thái của ${item.name}`}
+                      className="flex flex-wrap gap-1.5"
+                    >
+                      {MATERIAL_STATUSES.map((st) => {
+                        const selected = item.status === st;
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() => onStatusChange(item.id, st)}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border transition-colors ${getMaterialStatusStyle(
+                              st,
+                              selected
+                            )}`}
+                          >
+                            {selected ? (
+                              <Check
+                                className="w-3.5 h-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <Circle
+                                className="w-3.5 h-3.5 shrink-0 text-slate-300"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>{st}</span>
+                          </button>
+                        );
+                      })}
+                      {item.status === 'Đã về kho' && onAddToSpareParts && (
+                        <button
+                          type="button"
+                          onClick={() => openTransferToSpareModal(item)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded cursor-pointer"
+                        >
+                          <Archive className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Cộng vào Tồn kho dự phòng</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   {item.notes && (
                     <p className="text-xs text-slate-600 pt-1.5 border-t border-slate-100 whitespace-pre-line">
