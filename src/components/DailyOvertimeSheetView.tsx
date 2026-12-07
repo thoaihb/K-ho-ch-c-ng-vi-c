@@ -168,6 +168,18 @@ export function DailyOvertimeSheetView({
   }, [currentDate, reports, members]);
 
   const dayMeta = useMemo(() => computeDayReportMeta(currentDate), [currentDate]);
+  const isSundayOrWeekend =
+    dayMeta.isSunday || draft.dayType === 'Cuối tuần';
+  const defaultStartTime = isSundayOrWeekend ? '07h30' : '16h10';
+  const defaultEndTime = isSundayOrWeekend ? '16h10' : '18h10';
+  const elapsedOptions = useMemo(
+    () => ({
+      dayType: draft.dayType,
+      isSunday: dayMeta.isSunday,
+      dateIso: currentDate,
+    }),
+    [draft.dayType, dayMeta.isSunday, currentDate]
+  );
 
   const summary = useMemo(() => {
     const attending = draft.members.filter(
@@ -234,11 +246,11 @@ export function DailyOvertimeSheetView({
           actualHours: undefined,
         };
       }
-      const startTime = m.startTime || '16h10';
-      const endTime = m.endTime || '18h10';
-      const hours = calculateElapsedHours(startTime, endTime);
+      const startTime = m.startTime || defaultStartTime;
+      const endTime = m.endTime || defaultEndTime;
+      const hours = calculateElapsedHours(startTime, endTime, elapsedOptions);
       const actualHours = m.actualEndTime
-        ? calculateElapsedHours(startTime, m.actualEndTime)
+        ? calculateElapsedHours(startTime, m.actualEndTime, elapsedOptions)
         : undefined;
       return {
         ...m,
@@ -265,14 +277,16 @@ export function DailyOvertimeSheetView({
             next.isAttending = true;
           }
           next.hours = calculateElapsedHours(
-            next.startTime || '16h10',
-            next.endTime || '18h10'
+            next.startTime || defaultStartTime,
+            next.endTime || defaultEndTime,
+            elapsedOptions
           );
           next.actualHours =
             next.actualEndTime && next.actualEndTime.trim()
               ? calculateElapsedHours(
-                  next.startTime || '16h10',
-                  next.actualEndTime
+                  next.startTime || defaultStartTime,
+                  next.actualEndTime,
+                  elapsedOptions
                 )
               : undefined;
           if (field === 'actualEndTime') {
@@ -287,7 +301,7 @@ export function DailyOvertimeSheetView({
 
   const handleApplyShiftAll = (startTime: string, endTime: string) => {
     if (!canManageDailyReport) return;
-    const hrs = calculateElapsedHours(startTime, endTime);
+    const hrs = calculateElapsedHours(startTime, endTime, elapsedOptions);
     setDraft((prev) => ({
       ...prev,
       members: prev.members.map((m) => {
@@ -299,7 +313,7 @@ export function DailyOvertimeSheetView({
           endTime,
           hours: hrs,
           actualHours: m.actualEndTime
-            ? calculateElapsedHours(startTime, m.actualEndTime)
+            ? calculateElapsedHours(startTime, m.actualEndTime, elapsedOptions)
             : undefined,
         };
       }),
@@ -623,12 +637,55 @@ export function DailyOvertimeSheetView({
               id="daily-ot-daytype"
               disabled={!canManageDailyReport}
               value={draft.dayType}
-              onChange={(e) =>
+              onChange={(e) => {
+                const nextDayType = e.target.value as OvertimeDayType;
+                const nextOptions = {
+                  dayType: nextDayType,
+                  isSunday: dayMeta.isSunday,
+                  dateIso: currentDate,
+                };
+                const nextIsWeekend =
+                  dayMeta.isSunday || nextDayType === 'Cuối tuần';
+                const nextDefaultStart = nextIsWeekend ? '07h30' : '16h10';
+                const nextDefaultEnd = nextIsWeekend ? '16h10' : '18h10';
                 setDraft((prev) => ({
                   ...prev,
-                  dayType: e.target.value as OvertimeDayType,
-                }))
-              }
+                  dayType: nextDayType,
+                  members: prev.members.map((m) => {
+                    if (m.isLeave || m.isFullTime) return m;
+                    if (!m.isAttending) {
+                      return {
+                        ...m,
+                        startTime:
+                          nextIsWeekend && m.startTime === '16h10'
+                            ? '07h30'
+                            : !nextIsWeekend && m.startTime === '07h30'
+                            ? '16h10'
+                            : m.startTime,
+                        endTime:
+                          nextIsWeekend && m.endTime === '18h10'
+                            ? '16h10'
+                            : !nextIsWeekend && m.endTime === '16h10'
+                            ? '18h10'
+                            : m.endTime,
+                      };
+                    }
+                    const start = m.startTime || nextDefaultStart;
+                    const end = m.endTime || nextDefaultEnd;
+                    return {
+                      ...m,
+                      hours: calculateElapsedHours(start, end, nextOptions),
+                      actualHours: m.actualEndTime?.trim()
+                        ? calculateElapsedHours(
+                            start,
+                            m.actualEndTime,
+                            nextOptions
+                          )
+                        : m.actualHours,
+                    };
+                  }),
+                }));
+              }}
               className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
             >
               {OVERTIME_DAY_TYPES.map((type) => (
@@ -708,30 +765,61 @@ export function DailyOvertimeSheetView({
             <span>Áp dụng nhanh ca tăng ca cho cả nhóm:</span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={!canManageDailyReport}
-              onClick={() => handleApplyShiftAll('16h10', '18h10')}
-              className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              16h10 – 18h10 (2h)
-            </button>
-            <button
-              type="button"
-              disabled={!canManageDailyReport}
-              onClick={() => handleApplyShiftAll('16h10', '20h10')}
-              className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              16h10 – 20h10 (3.5h)
-            </button>
-            <button
-              type="button"
-              disabled={!canManageDailyReport}
-              onClick={() => handleApplyShiftAll('08h00', '17h00')}
-              className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              08h00 – 17h00 (8.5h)
-            </button>
+            {isSundayOrWeekend ? (
+              <>
+                <button
+                  type="button"
+                  disabled={!canManageDailyReport}
+                  onClick={() => handleApplyShiftAll('07h30', '16h10')}
+                  className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  07h30 - 16h10 (8h)
+                </button>
+                <button
+                  type="button"
+                  disabled={!canManageDailyReport}
+                  onClick={() => handleApplyShiftAll('07h30', '17h10')}
+                  className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  07h30 - 17h10 (9h)
+                </button>
+                <button
+                  type="button"
+                  disabled={!canManageDailyReport}
+                  onClick={() => handleApplyShiftAll('07h30', '18h10')}
+                  className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  07h30 - 18h10 (10h)
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={!canManageDailyReport}
+                  onClick={() => handleApplyShiftAll('16h10', '18h10')}
+                  className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  16h10 – 18h10 (2h)
+                </button>
+                <button
+                  type="button"
+                  disabled={!canManageDailyReport}
+                  onClick={() => handleApplyShiftAll('16h10', '20h10')}
+                  className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  16h10 – 20h10 (3.5h)
+                </button>
+                <button
+                  type="button"
+                  disabled={!canManageDailyReport}
+                  onClick={() => handleApplyShiftAll('08h00', '17h00')}
+                  className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-300 rounded font-mono cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  08h00 – 17h00 (8.5h)
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -883,7 +971,7 @@ export function DailyOvertimeSheetView({
                             e.target.value
                           )
                         }
-                        placeholder="16h10"
+                        placeholder={defaultStartTime}
                         className="w-20 h-7 px-2 font-mono text-xs bg-white border border-slate-300 rounded disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                       />
                     </td>
@@ -904,7 +992,7 @@ export function DailyOvertimeSheetView({
                             e.target.value
                           )
                         }
-                        placeholder="18h10"
+                        placeholder={defaultEndTime}
                         className="w-20 h-7 px-2 font-mono text-xs bg-white border border-slate-300 rounded disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                       />
                     </td>

@@ -99,6 +99,9 @@ export function createEmptyDailyReport(
   reason = ''
 ): DailyOvertimeReport {
   const meta = computeDayReportMeta(date);
+  const isWeekendMode = meta.isSunday || meta.suggestedDayType === 'Cuối tuần';
+  const defaultStartTime = isWeekendMode ? '07h30' : '16h10';
+  const defaultEndTime = isWeekendMode ? '16h10' : '18h10';
   const seenIds = new Set<string>();
   const uniqueMembers: TeamMember[] = [];
   for (const m of members) {
@@ -120,8 +123,8 @@ export function createEmptyDailyReport(
         isAttending: false,
         isLeave: false,
         isFullTime: fullTime,
-        startTime: fullTime ? '' : '16h10',
-        endTime: fullTime ? '' : '18h10',
+        startTime: fullTime ? '' : defaultStartTime,
+        endTime: fullTime ? '' : defaultEndTime,
         hours: 0,
         actualEndTime: '',
         actualHours: undefined,

@@ -1,55 +1,110 @@
 import { OvertimeDayType } from '../types/workplan';
 
+export const SUNDAY_LUNCH_BREAK_START_MIN = 12 * 60; // 12:00 (720)
+export const SUNDAY_LUNCH_BREAK_END_MIN = 12 * 60 + 40; // 12:40 (760)
+
+export interface CalculateElapsedHoursOptions {
+  dayType?: OvertimeDayType;
+  isSunday?: boolean;
+  dateIso?: string;
+}
+
 /**
- * Parse Vietnamese/standard time strings like "16h10", "16:10", "16h", "18.5"
- * into decimal hours from 00:00.
+ * Parse Vietnamese/standard time strings like "07h30", "16:10", "16h", "18.5"
+ * into integer minutes from 00:00.
  */
-export function parseTimeToHours(raw: string): number | null {
+export function parseTimeToMinutes(raw: string): number | null {
   const cleaned = raw.trim().toLowerCase();
   if (!cleaned) return null;
 
-  // Match "16h10", "16h", "16:10", "16:30"
   const hmMatch = cleaned.match(/^(\d{1,2})\s*[h:]\s*(\d{0,2})$/);
   if (hmMatch) {
     const h = Number(hmMatch[1]);
     const m = hmMatch[2] ? Number(hmMatch[2]) : 0;
     if (h >= 0 && h <= 24 && m >= 0 && m < 60) {
-      return h + m / 60;
+      return h * 60 + m;
     }
   }
 
-  // Fallback numeric hours e.g. "16.5"
   const num = Number(cleaned);
   if (Number.isFinite(num) && num >= 0 && num <= 24) {
-    return num;
+    return Math.round(num * 60);
   }
 
   return null;
 }
 
 /**
+ * Parse Vietnamese/standard time strings like "16h10", "16:10", "16h", "18.5"
+ * into decimal hours from 00:00.
+ */
+export function parseTimeToHours(raw: string): number | null {
+  const mins = parseTimeToMinutes(raw);
+  return mins === null ? null : mins / 60;
+}
+
+/**
+ * Calculate overlap minutes with the fixed 12:00 - 12:40 (40 min) lunch break.
+ * Supports both same-day shifts and overnight wrapped intervals (endMin > 1440).
+ */
+export function calculateLunchOverlapMinutes(
+  startMin: number,
+  endMin: number
+): number {
+  if (endMin <= startMin) return 0;
+  const overlapDay1 = Math.max(
+    0,
+    Math.min(endMin, SUNDAY_LUNCH_BREAK_END_MIN) -
+      Math.max(startMin, SUNDAY_LUNCH_BREAK_START_MIN)
+  );
+  const overlapDay2 = Math.max(
+    0,
+    Math.min(endMin, SUNDAY_LUNCH_BREAK_END_MIN + 1440) -
+      Math.max(startMin, SUNDAY_LUNCH_BREAK_START_MIN + 1440)
+  );
+  return overlapDay1 + overlapDay2;
+}
+
+/**
  * Calculate overtime hours between startTime and endTime.
- * Applies the team's meal-break deduction rule: shifts >= 3.5h deduct 0.5h dinner break.
+ * - For Sunday / Weekend (Cuối tuần): deducts exact overlap with fixed lunch break [12:00, 12:40] (40 min), no dinner deduction.
+ * - For regular/weekday shifts: applies the team's 0.5h dinner-break deduction for shifts >= 3.5h.
  */
 export function calculateElapsedHours(
   startTime: string,
-  endTime: string
+  endTime: string,
+  options?: CalculateElapsedHoursOptions
 ): number {
-  const start = parseTimeToHours(startTime);
-  const end = parseTimeToHours(endTime);
-  if (start === null || end === null) return 0;
+  const startMin = parseTimeToMinutes(startTime);
+  const endMinRaw = parseTimeToMinutes(endTime);
+  if (startMin === null || endMinRaw === null) return 0;
 
-  let diff = end - start;
-  if (diff < 0) {
-    diff += 24;
+  let endMin = endMinRaw;
+  if (endMin < startMin) {
+    endMin += 24 * 60;
   }
-  if (diff <= 0) return 0;
+  const rawMinutes = endMin - startMin;
+  if (rawMinutes <= 0) return 0;
 
-  if (diff >= 3.5) {
-    diff -= 0.5;
+  const isSundayDate = Boolean(
+    options?.isSunday ||
+      (options?.dateIso && computeDayReportMeta(options.dateIso).isSunday)
+  );
+  const isWeekendOrSunday =
+    options?.dayType === 'Cuối tuần' || isSundayDate;
+
+  if (isWeekendOrSunday) {
+    const lunchOverlap = calculateLunchOverlapMinutes(startMin, endMin);
+    const workingMinutes = Math.max(0, rawMinutes - lunchOverlap);
+    return Math.round((workingMinutes / 60) * 100) / 100;
   }
 
-  return Math.round(Math.max(0, diff) * 100) / 100;
+  let diffHours = rawMinutes / 60;
+  if (diffHours >= 3.5) {
+    diffHours -= 0.5;
+  }
+
+  return Math.round(Math.max(0, diffHours) * 100) / 100;
 }
 
 export function formatElapsedHours(hours: number): string {

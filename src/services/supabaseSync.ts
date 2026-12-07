@@ -54,7 +54,10 @@ import {
   decodeOvertimeNotes,
   isBuiVanThoai,
 } from '../types/overtimeReport';
-import { calculateElapsedHours } from '../utils/lunarDate';
+import {
+  calculateElapsedHours,
+  computeDayReportMeta,
+} from '../utils/lunarDate';
 
 export interface WorkspaceSnapshot {
   members: TeamMember[];
@@ -2268,6 +2271,17 @@ export function buildDailyReportsFromEntries(
       }
     }
 
+    const dateMeta = computeDayReportMeta(date);
+    const isWeekendMode =
+      dateMeta.isSunday || report.dayType === 'Cuối tuần';
+    const calcOptions = {
+      dayType: report.dayType,
+      isSunday: dateMeta.isSunday,
+      dateIso: date,
+    };
+    const defaultStartTime = isWeekendMode ? '07h30' : '16h10';
+    const defaultEndTime = isWeekendMode ? '16h10' : '18h10';
+
     report.members = report.members.map((m) => {
       const entry = entryByMemberId.get(m.memberId);
       if (entry) {
@@ -2281,17 +2295,23 @@ export function buildDailyReportsFromEntries(
               ? decoded.isFullTime
               : isBuiVanThoai(m.memberName);
 
-          const startTime = decoded.startTime || (isLeave ? '' : '16h10');
-          const endTime = decoded.endTime || (isLeave || isFullTime ? '' : '18h10');
+          const startTime =
+            decoded.startTime || (isLeave ? '' : defaultStartTime);
+          const endTime =
+            decoded.endTime || (isLeave || isFullTime ? '' : defaultEndTime);
           const actualEndTime = decoded.actualEndTime || '';
 
           let hours = 0;
           let actualHours: number | undefined = undefined;
 
           if (!isLeave && !isFullTime && isAttending) {
-            hours = calculateElapsedHours(startTime, endTime);
+            hours = calculateElapsedHours(startTime, endTime, calcOptions);
             if (actualEndTime && actualEndTime.trim().length > 0) {
-              actualHours = calculateElapsedHours(startTime, actualEndTime);
+              actualHours = calculateElapsedHours(
+                startTime,
+                actualEndTime,
+                calcOptions
+              );
             } else if (typeof decoded.actualHours === 'number') {
               actualHours = decoded.actualHours;
             }
@@ -2346,17 +2366,23 @@ export function buildDailyReportsFromEntries(
             ? sumItem.isFullTime
             : isBuiVanThoai(m.memberName);
 
-        const startTime = sumItem.startTime || (isLeave ? '' : '16h10');
-        const endTime = sumItem.endTime || (isLeave || isFullTime ? '' : '18h10');
+        const startTime =
+          sumItem.startTime || (isLeave ? '' : defaultStartTime);
+        const endTime =
+          sumItem.endTime || (isLeave || isFullTime ? '' : defaultEndTime);
         const actualEndTime = sumItem.actualEndTime || '';
 
         let hours = 0;
         let actualHours: number | undefined = undefined;
 
         if (!isLeave && !isFullTime && isAttending) {
-          hours = calculateElapsedHours(startTime, endTime);
+          hours = calculateElapsedHours(startTime, endTime, calcOptions);
           if (actualEndTime && actualEndTime.trim().length > 0) {
-            actualHours = calculateElapsedHours(startTime, actualEndTime);
+            actualHours = calculateElapsedHours(
+              startTime,
+              actualEndTime,
+              calcOptions
+            );
           } else if (typeof sumItem.actualHours === 'number') {
             actualHours = sumItem.actualHours;
           }

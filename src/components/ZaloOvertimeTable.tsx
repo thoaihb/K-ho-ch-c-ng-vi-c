@@ -192,11 +192,14 @@ export function ZaloOvertimeTable({ report, dayMeta }: ZaloOvertimeTableProps) {
           {members.map((m, idx) => {
             const isFullTime = m.isFullTime || (!m.isAttending && !m.isLeave);
             const isLeave = m.isLeave;
-            const isOvertime = m.isAttending && !m.isLeave && !m.isFullTime;
+            const isWeekendMode =
+              dayMeta.isSunday || report.dayType === 'Cuối tuần';
+            const fallbackStart = isWeekendMode ? '07h30' : '16h10';
+            const fallbackEnd = isWeekendMode ? '16h10' : '18h10';
             const effHours = getEffectiveMemberHours(m);
             const endTimeDisplay = m.actualEndTime?.trim()
               ? m.actualEndTime.trim()
-              : m.endTime || '18h10';
+              : m.endTime || fallbackEnd;
 
             return (
               <tr key={m.memberId || idx} style={{ height: '32px' }}>
@@ -252,7 +255,7 @@ export function ZaloOvertimeTable({ report, dayMeta }: ZaloOvertimeTableProps) {
 
                 {/* 4. Phát sinh từ */}
                 <td style={tdStyle({ textAlign: 'center' })}>
-                  {isLeave ? '—' : m.startTime || '16h10'}
+                  {isLeave ? '—' : m.startTime || fallbackStart}
                 </td>
 
                 {/* 5 & 6. Kết thúc phát sinh & Tổng giờ phát sinh */}
