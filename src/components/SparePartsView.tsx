@@ -23,6 +23,7 @@ import {
   ImagePlus,
   Loader2,
   MapPin,
+  PackagePlus,
   Pencil,
   Plus,
   RotateCcw,
@@ -72,6 +73,10 @@ import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
 import { SparePartExcelImportModal } from './SparePartExcelImportModal';
 import { SparePartFormModal } from './SparePartFormModal';
 import {
+  SparePartMaterialPickerModal,
+  SparePartMaterialSelection,
+} from './SparePartMaterialPickerModal';
+import {
   SparePartStockModal,
   StockAdjustDirection,
   StockAdjustmentPayload,
@@ -81,6 +86,7 @@ interface SparePartsViewProps {
   rawItems: MaterialItem[];
   machines: MachineProject[];
   currentUser: TeamMember | null;
+  purchaseMaterials?: MaterialItem[];
   spareError?: AuditLogErrorState | null;
   quickAddTrigger?: number;
   onDismissError?: () => void;
@@ -92,6 +98,9 @@ interface SparePartsViewProps {
   onDeleteSparePart: (id: string) => Promise<void> | void;
   onUpdateItemImage: (item: MaterialItem, nextImageUrl: string) => Promise<void>;
   onImportExcelBatch: (items: MaterialItem[]) => Promise<void>;
+  onBatchAddMaterialsToSpareParts?: (
+    selections: SparePartMaterialSelection[]
+  ) => Promise<void>;
   onPushToPurchase: (
     item: SparePartViewItem,
     orderQuantity: number,
@@ -354,6 +363,7 @@ export function SparePartsView({
   rawItems,
   machines,
   currentUser,
+  purchaseMaterials = [],
   spareError = null,
   quickAddTrigger = 0,
   onDismissError,
@@ -362,6 +372,7 @@ export function SparePartsView({
   onDeleteSparePart,
   onUpdateItemImage,
   onImportExcelBatch,
+  onBatchAddMaterialsToSpareParts,
   onPushToPurchase,
   onOpenDriveWebhookModal,
   onPreviewImages,
@@ -372,6 +383,7 @@ export function SparePartsView({
     search: '',
   });
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
+  const [isMaterialPickerOpen, setIsMaterialPickerOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<SparePartViewItem | null>(null);
   const [stockModalState, setStockModalState] = useState<{
     item: SparePartViewItem;
@@ -680,6 +692,15 @@ export function SparePartsView({
             <span>
               {isParsingExcel ? 'Đang đọc Excel...' : 'Nhập từ Excel (.xlsx)'}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsMaterialPickerOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-sky-950 bg-gradient-to-r from-sky-100 to-blue-100 border border-sky-300 hover:from-sky-200 hover:to-blue-200 rounded-lg cursor-pointer whitespace-nowrap shrink-0 transition-all shadow-xs"
+          >
+            <PackagePlus className="w-3.5 h-3.5 text-sky-700" aria-hidden="true" />
+            <span>+ Chọn từ Vật tư & Linh kiện chung</span>
           </button>
 
           <button
@@ -1579,6 +1600,11 @@ export function SparePartsView({
         isOpen={isFormModalOpen}
         editingItem={editingItem}
         existingItems={spareItems}
+        purchaseMaterials={purchaseMaterials}
+        onOpenMaterialPicker={() => {
+          setIsFormModalOpen(false);
+          setIsMaterialPickerOpen(true);
+        }}
         onClose={() => {
           setIsFormModalOpen(false);
           setEditingItem(null);
@@ -1589,6 +1615,21 @@ export function SparePartsView({
           setEditingItem(null);
         }}
         onOpenDriveWebhookModal={onOpenDriveWebhookModal}
+      />
+
+      {/* Select Materials from General Catalog Modal */}
+      <SparePartMaterialPickerModal
+        isOpen={isMaterialPickerOpen}
+        materials={purchaseMaterials}
+        existingSpareParts={rawItems}
+        machines={machines}
+        onClose={() => setIsMaterialPickerOpen(false)}
+        onConfirm={async (selections) => {
+          if (onBatchAddMaterialsToSpareParts) {
+            await onBatchAddMaterialsToSpareParts(selections);
+          }
+          setIsMaterialPickerOpen(false);
+        }}
       />
 
       {/* Fast Stock In/Out Modal */}

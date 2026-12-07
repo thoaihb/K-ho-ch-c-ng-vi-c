@@ -7,9 +7,14 @@ import {
   useState,
 } from 'react';
 import {
+  Boxes,
+  Check,
   ExternalLink,
+  Image as ImageIcon,
   ImagePlus,
   Loader2,
+  PackagePlus,
+  Search,
   Settings,
   Trash2,
   Upload,
@@ -37,6 +42,7 @@ import {
   SparePartViewItem,
   buildSparePartMaterialPayload,
   generateNextSparePartCode,
+  normalizeSparePartCategory,
 } from '../utils/spareParts';
 import { getTodayIsoDate } from '../utils/workplan';
 
@@ -44,12 +50,14 @@ interface SparePartFormModalProps {
   isOpen: boolean;
   editingItem: SparePartViewItem | null;
   existingItems: SparePartViewItem[];
+  purchaseMaterials?: MaterialItem[];
   onClose: () => void;
   onSave: (
     payload: Omit<MaterialItem, 'id' | 'updatedAt'>,
     existingId?: string
   ) => Promise<void> | void;
   onOpenDriveWebhookModal?: () => void;
+  onOpenMaterialPicker?: () => void;
 }
 
 const UNIT_PRESETS = ['PCS', 'SET', 'm', 'bộ', 'cuộn', 'hộp'];
@@ -58,9 +66,11 @@ export function SparePartFormModal({
   isOpen,
   editingItem,
   existingItems,
+  purchaseMaterials = [],
   onClose,
   onSave,
   onOpenDriveWebhookModal,
+  onOpenMaterialPicker,
 }: SparePartFormModalProps) {
   const [partCode, setPartCode] = useState('');
   const [category, setCategory] = useState<SparePartCategory>('Linh kiện chung');
@@ -83,7 +93,12 @@ export function SparePartFormModal({
   const [imageNotice, setImageNotice] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
+  const [quickSearchText, setQuickSearchText] = useState('');
+  const [isQuickSearchOpen, setIsQuickSearchOpen] = useState(false);
+  const [selectedMaterialHint, setSelectedMaterialHint] = useState<string | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const quickSearchContainerRef = useRef<HTMLDivElement | null>(null);
   const existingRef = useRef(existingItems);
   existingRef.current = existingItems;
 
@@ -129,8 +144,62 @@ export function SparePartFormModal({
     setImageNotice('');
     setIsUploadingImage(false);
     setIsSaving(false);
+    setQuickSearchText('');
+    setIsQuickSearchOpen(false);
+    setSelectedMaterialHint(null);
     setErrors({});
   }, [isOpen, editingItem]);
+
+  const matchingMaterials = useMemo(() => {
+    const q = quickSearchText.trim().toLowerCase();
+    if (!q) return [];
+    return purchaseMaterials
+      .filter((mat) => {
+        const hay = [
+          mat.name,
+          mat.nameCn || '',
+          mat.specCode || '',
+          mat.projectName || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(q);
+      })
+      .slice(0, 10);
+  }, [purchaseMaterials, quickSearchText]);
+
+  const handleSelectMaterial = (mat: MaterialItem) => {
+    setName(mat.name);
+    setNameCn(mat.nameCn || '');
+    setSpecCode(mat.specCode || '');
+    setUnit(normalizeMaterialUnit(mat.unit || 'PCS'));
+    setSupplierLink(mat.supplierLink || '');
+    setImageUrl(mat.imageUrl || '');
+    setCategory(normalizeSparePartCategory(`${mat.name} ${mat.specCode || ''}`));
+
+    const normName = mat.name.trim().toLowerCase();
+    const normSpec = (mat.specCode || '').trim().toLowerCase();
+    const existing = existingItems.find(
+      (sp) =>
+        sp.name.trim().toLowerCase() === normName &&
+        (sp.specCode || '').trim().toLowerCase() === normSpec
+    );
+
+    if (existing) {
+      setPartCode(existing.partCode);
+      if (existing.location) setLocation(existing.location);
+      if (existing.minStock) setMinStock(String(existing.minStock));
+      if (existing.category) setCategory(existing.category);
+    }
+
+    if (mat.quantity > 0) {
+      setQuantity(String(mat.quantity));
+    }
+
+    setSelectedMaterialHint(mat.name);
+    setQuickSearchText(mat.name);
+    setIsQuickSearchOpen(false);
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -316,7 +385,142 @@ export function SparePartFormModal({
           </button>
         </div>
 
+        {/* Nút Chọn từ Vật tư & Linh kiện chung ở đầu Form thêm mới */}
+        {onOpenMaterialPicker && !editingItem && (
+          <div className="px-6 py-2.5 bg-gradient-to-r from-sky-50 via-blue-50 to-indigo-50 border-b border-sky-200/80 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2 text-xs text-sky-950 font-medium">
+              <Boxes className="w-4 h-4 text-blue-600 shrink-0" />
+              <span>Đã có danh sách vật tư chung trên hệ thống?</span>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenMaterialPicker}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 rounded-lg shadow-xs cursor-pointer transition-all shrink-0"
+            >
+              <PackagePlus className="w-3.5 h-3.5" />
+              <span>+ Chọn từ Vật tư & Linh kiện chung</span>
+            </button>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4">
+          {/* Điền nhanh từ danh sách Vật tư chung */}
+          {!editingItem && purchaseMaterials && purchaseMaterials.length > 0 && (
+            <div
+              ref={quickSearchContainerRef}
+              className="relative bg-sky-50/80 border border-sky-200 rounded-xl p-3.5 transition-all"
+            >
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="sp-quick-material-search"
+                  className="text-xs font-bold text-sky-950 flex items-center gap-1.5"
+                >
+                  <Search className="w-3.5 h-3.5 text-sky-700" />
+                  <span>Điền nhanh từ danh sách Vật tư chung...</span>
+                </label>
+                {selectedMaterialHint && (
+                  <span className="text-[11px] font-semibold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-full flex items-center gap-1">
+                    <Check className="w-3 h-3 text-emerald-600" />
+                    <span>Đã điền tự động</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="relative">
+                <input
+                  id="sp-quick-material-search"
+                  type="search"
+                  value={quickSearchText}
+                  onChange={(e) => {
+                    setQuickSearchText(e.target.value);
+                    setIsQuickSearchOpen(true);
+                  }}
+                  onFocus={() => {
+                    if (quickSearchText.trim()) {
+                      setIsQuickSearchOpen(true);
+                    }
+                  }}
+                  placeholder="Gõ tên tiếng Việt, tiếng Trung, quy cách / model để tìm kiếm..."
+                  className="w-full h-9 pl-3 pr-8 text-xs bg-white border border-sky-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                />
+                {quickSearchText && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickSearchText('');
+                      setIsQuickSearchOpen(false);
+                      setSelectedMaterialHint(null);
+                    }}
+                    aria-label="Xóa tìm kiếm nhanh"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                {/* Dropdown Results */}
+                {isQuickSearchOpen && quickSearchText.trim() && (
+                  <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-2xl max-h-64 overflow-y-auto z-40 divide-y divide-slate-100">
+                    {matchingMaterials.length === 0 ? (
+                      <div className="px-3.5 py-3 text-xs text-slate-500 text-center">
+                        Không tìm thấy vật tư nào khớp với &quot;{quickSearchText}&quot;
+                      </div>
+                    ) : (
+                      matchingMaterials.map((mat) => {
+                        const thumb = resolveDisplayImageUrl(mat.imageUrl || '');
+                        return (
+                          <div
+                            key={mat.id}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              handleSelectMaterial(mat);
+                            }}
+                            className="px-3.5 py-2.5 hover:bg-sky-50/80 flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              {thumb ? (
+                                <img
+                                  src={thumb}
+                                  alt={mat.name}
+                                  referrerPolicy="no-referrer"
+                                  className="w-8 h-8 rounded object-cover border border-slate-200 bg-white shrink-0"
+                                />
+                              ) : (
+                                <div className="w-8 h-8 rounded border border-dashed border-slate-200 bg-slate-50 flex items-center justify-center shrink-0">
+                                  <ImageIcon className="w-3.5 h-3.5 text-slate-300" />
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-slate-900 truncate">
+                                  {mat.name}
+                                </div>
+                                {mat.nameCn && (
+                                  <div className="text-[11px] text-slate-500 truncate">
+                                    {mat.nameCn}
+                                  </div>
+                                )}
+                                <div className="text-[11px] font-mono text-slate-600 truncate">
+                                  {mat.specCode || '—'}{' '}
+                                  {mat.projectName ? `· ${mat.projectName}` : ''}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="text-[11px] text-blue-700 font-semibold px-2 py-1 rounded bg-blue-50 border border-blue-200 shrink-0">
+                              Điền vào form →
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+              <p className="text-[11px] text-sky-800/80 mt-1.5">
+                💡 Chọn vật tư để tự động điền: Tên tiếng Việt, Tên tiếng Trung, Quy cách, Đơn vị tính, Link nhà cung cấp và Ảnh Google Drive.
+              </p>
+            </div>
+          )}
+
           {/* Mã linh kiện & Nhóm linh kiện */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
