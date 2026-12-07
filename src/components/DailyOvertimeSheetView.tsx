@@ -67,6 +67,30 @@ function shiftIsoDate(isoDate: string, days: number): string {
   return `${y}-${mm}-${dd}`;
 }
 
+function appendMachineToReason(currentReason: string, machineLabel: string): string {
+  const trimmedEnd = currentReason.replace(/\s+$/, '');
+  if (!trimmedEnd) {
+    return `1. Triển khai máy ${machineLabel}`;
+  }
+  const nonEmptyLines = trimmedEnd
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const hasNumberedLine = nonEmptyLines.some((line) => /^\d+[.)]\s*/.test(line));
+  if (hasNumberedLine) {
+    let maxNum = nonEmptyLines.length;
+    for (const line of nonEmptyLines) {
+      const m = line.match(/^(\d+)[.)]\s*/);
+      if (m) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+    return `${trimmedEnd}\n${maxNum + 1}. Triển khai máy ${machineLabel}`;
+  }
+  return `${trimmedEnd}\nTriển khai máy ${machineLabel}`;
+}
+
 export function DailyOvertimeSheetView({
   currentDate,
   onDateChange,
@@ -94,6 +118,14 @@ export function DailyOvertimeSheetView({
 
   const sheetRef = useRef<HTMLDivElement>(null);
   const zaloTableRef = useRef<HTMLDivElement>(null);
+  const reasonTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = reasonTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 76), 240)}px`;
+  }, [draft.reason]);
 
   const canManageDailyReport = canManageOvertime(currentUser);
 
@@ -614,9 +646,10 @@ export function DailyOvertimeSheetView({
             >
               Nội dung / Lý do tăng ca chung trong ngày
             </label>
-            <input
+            <textarea
+              ref={reasonTextareaRef}
               id="daily-ot-reason"
-              type="text"
+              rows={3}
               disabled={!canManageDailyReport}
               value={draft.reason}
               onChange={(e) =>
@@ -624,11 +657,14 @@ export function DailyOvertimeSheetView({
               }
               placeholder={
                 canManageDailyReport
-                  ? 'Ví dụ: Lắp ráp & chạy thử FAT máy theo tiến độ bàn giao...'
+                  ? 'Ví dụ:\n1. Lắp đặt máy tự động SQ2118...\n2. Chạy thử FAT & bàn giao...'
                   : '🔒 Chỉ Admin / Quản lý OT mới có quyền nhập lý do tăng ca chung'
               }
-              className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+              className="w-full min-h-[76px] px-3 py-2 text-xs leading-relaxed bg-white border border-slate-300 rounded-lg text-slate-900 resize-y whitespace-pre-wrap focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
             />
+            <p className="mt-1 text-[11px] text-slate-400">
+              Nhấn Enter để xuống dòng tách từng đầu việc; các dòng sẽ giữ nguyên khi lưu &amp; xuất ảnh Zalo.
+            </p>
           </div>
 
           <div className="md:col-span-3">
@@ -643,13 +679,15 @@ export function DailyOvertimeSheetView({
               disabled={!canManageDailyReport}
               value=""
               onChange={(e) => {
-                if (!e.target.value) return;
+                const selectedMachine = e.target.value;
+                if (!selectedMachine) return;
                 setDraft((prev) => ({
                   ...prev,
-                  reason: prev.reason
-                    ? `${prev.reason} — ${e.target.value}`
-                    : `Triển khai máy ${e.target.value}`,
+                  reason: appendMachineToReason(prev.reason, selectedMachine),
                 }));
+                window.setTimeout(() => {
+                  reasonTextareaRef.current?.focus();
+                }, 0);
               }}
               className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-700 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
             >

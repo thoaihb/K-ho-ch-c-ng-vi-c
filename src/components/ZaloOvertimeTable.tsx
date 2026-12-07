@@ -42,9 +42,10 @@ export function ZaloOvertimeTable({ report, dayMeta }: ZaloOvertimeTableProps) {
       return ['Triển khai công việc tự động hoá theo tiến độ'];
     }
     const lines = report.reason
-      .split(/\r?\n|;/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+      .split(/\r?\n/)
+      .map((s) => s.trimEnd());
+    while (lines.length > 0 && !lines[0].trim()) lines.shift();
+    while (lines.length > 0 && !lines[lines.length - 1].trim()) lines.pop();
     return lines.length > 0
       ? lines
       : ['Triển khai công việc tự động hoá theo tiến độ'];
@@ -231,17 +232,19 @@ export function ZaloOvertimeTable({ report, dayMeta }: ZaloOvertimeTableProps) {
                       verticalAlign: 'middle',
                       padding: '10px 12px',
                       lineHeight: '1.5',
+                      whiteSpace: 'pre-wrap',
                     })}
                   >
                     {reasonLines.map((line, lIdx) => (
                       <div
                         key={lIdx}
                         style={{
+                          whiteSpace: 'pre-wrap',
                           marginBottom:
                             lIdx < reasonLines.length - 1 ? '4px' : '0',
                         }}
                       >
-                        {line}
+                        {line || '\u00A0'}
                       </div>
                     ))}
                   </td>
@@ -303,7 +306,13 @@ export function ZaloOvertimeTable({ report, dayMeta }: ZaloOvertimeTableProps) {
                 </td>
 
                 {/* 8. Ghi chú */}
-                <td style={tdStyle({ textAlign: 'left', paddingLeft: '6px' })}>
+                <td
+                  style={tdStyle({
+                    textAlign: 'left',
+                    paddingLeft: '6px',
+                    whiteSpace: 'pre-line',
+                  })}
+                >
                   {isLeave ? (
                     <span style={{ color: '#d00000', fontWeight: 'bold' }}>
                       {m.notes?.trim() || 'Nghỉ'}
