@@ -30,7 +30,10 @@ import { SparePartMaterialSelection } from './components/SparePartMaterialPicker
 import { SummaryExportView } from './components/SummaryExportView';
 import { SummaryStrip } from './components/SummaryStrip';
 import { SupabaseConfigModal } from './components/SupabaseConfigModal';
-import { SystemSettingsView } from './components/settings/SystemSettingsView';
+import {
+  SettingsTab,
+  SystemSettingsView,
+} from './components/settings/SystemSettingsView';
 import { TaskFormModal } from './components/TaskFormModal';
 import { TeamModal } from './components/TeamModal';
 import { UserSwitchModal } from './components/UserSwitchModal';
@@ -121,6 +124,7 @@ import {
   buildSparePartMaterialPayload,
   createOrMergeSparePartFromMaterial,
   createPurchaseRequestFromSparePart,
+  isSparePartItem,
   parseSparePartNotes,
   reconcileSparePartImportBatch,
   splitMaterialsAndSpareParts,
@@ -149,6 +153,7 @@ import {
   canDeleteTask,
   canEditTask,
   hasPermission,
+  isUserAdmin,
 } from './utils/rbac';
 import {
   AUDIT_STORAGE_KEY,
@@ -282,8 +287,9 @@ export default function App() {
     null
   );
 
-  const [isPushingSupabase, setIsPushingSupabase] = useState(false);
   const [isNormalizingPcs, setIsNormalizingPcs] = useState(false);
+  const [settingsRequestedTab, setSettingsRequestedTab] =
+    useState<SettingsTab | null>(null);
   const [pushToast, setPushToast] = useState<{
     message: string;
     isError?: boolean;
@@ -306,7 +312,7 @@ export default function App() {
     if (!currentUser) return;
     const isAllowed =
       activeSection === 'settings'
-        ? !!currentUser.isAdmin
+        ? isUserAdmin(currentUser)
         : hasPermission(currentUser, activeSection as ModuleKey, 'view');
     if (!isAllowed) {
       const candidateModules: ModuleKey[] = [
@@ -421,43 +427,6 @@ export default function App() {
             )
           );
         });
-    }
-  };
-
-  const handleManualPushSupabase = async () => {
-    setIsPushingSupabase(true);
-    setPushToast(null);
-    try {
-      const result = await pushWorkspaceToSupabase({
-        members,
-        machines,
-        tasks,
-        overtimeEntries,
-        materials,
-        incidents,
-      });
-      logAudit(
-        'export',
-        'system',
-        'supabase-sync',
-        'Đồng bộ Supabase',
-        `Đẩy thành công ${result.totalCount} bản ghi thực tế từ Preview lên Supabase (${result.machinesCount} máy, ${result.tasksCount} công việc, ${result.materialsCount} vật tư, ${result.incidentsCount} sự cố, ${result.overtimeCount} tăng ca, ${result.membersCount} thành viên, ${result.attachmentsCount} file đính kèm)`
-      );
-      setPushToast({
-        message: `Đã đẩy thành công toàn bộ ${result.totalCount} bản ghi thực tế từ Preview lên 7 bảng Supabase (${result.machinesCount} máy, ${result.tasksCount} công việc, ${result.materialsCount} vật tư, ${result.incidentsCount} sự cố, ${result.overtimeCount} tăng ca, ${result.membersCount} thành viên, ${result.attachmentsCount} file).`,
-        isError: false,
-      });
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Lỗi không xác định khi kết nối với Supabase.';
-      setPushToast({
-        message: `Lỗi đẩy dữ liệu lên Supabase: ${msg}`,
-        isError: true,
-      });
-    } finally {
-      setIsPushingSupabase(false);
     }
   };
 
@@ -1288,11 +1257,22 @@ export default function App() {
     nextMembers: TeamMember[],
     logInfo?: { action: 'create' | 'update' | 'delete'; details: string }
   ) => {
-    const previousMembers = members;
+    const previousMembers = membersRef.current;
     const deduplicated = deduplicateMembersById(nextMembers);
+    membersRef.current = deduplicated;
+    setMembers(deduplicated);
+
+    const activeUser = currentUserRef.current;
+    if (activeUser) {
+      const updatedSelf = deduplicated.find((m) => m.id === activeUser.id);
+      if (updatedSelf) {
+        currentUserRef.current = updatedSelf;
+        setCurrentUser(updatedSelf);
+      }
+    }
+
     try {
       await syncSaveAllMembers(deduplicated, previousMembers);
-      setMembers(deduplicated);
       setSupabaseError(null);
       logAudit(
         logInfo?.action ?? 'permission_change',
@@ -1307,6 +1287,8 @@ export default function App() {
         setFilter((prev) => ({ ...prev, assigneeId: 'all' }));
       }
     } catch (err) {
+      membersRef.current = previousMembers;
+      setMembers(previousMembers);
       setSupabaseError(
         formatSupabaseError(err, 'Lỗi cập nhật danh sách thành viên trên Supabase')
       );
@@ -2326,14 +2308,18 @@ export default function App() {
   };
 
   const handleDeleteMaterial = async (id: string) => {
-    if (!hasPermission(currentUser, 'materials', 'delete')) {
+    const target = materials.find((item) => item.id === id);
+    const isSparePart = Boolean(target && isSparePartItem(target));
+    const permModule: ModuleKey = isSparePart ? 'spare-parts' : 'materials';
+    if (!hasPermission(currentUser, permModule, 'delete')) {
       setPushToast({
         isError: true,
-        message: 'Bạn không có quyền xóa vật tư.',
+        message: isSparePart
+          ? 'Bạn không có quyền xóa linh kiện dự phòng.'
+          : 'Bạn không có quyền xóa vật tư.',
       });
       return;
     }
-    const target = materials.find((item) => item.id === id);
     const machine = target
       ? machines.find(
           (m) => m.id === target.machineId || m.name === target.projectName
@@ -2690,21 +2676,10 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col">
         <Header
           activeSection={activeSection}
-          memberCount={members.length}
           isDriveConnected={Boolean(driveAccessToken)}
           currentUser={currentUser}
-          isPushingSupabase={isPushingSupabase}
-          isSupabaseConnected={isSupabaseConnected}
-          isSupabaseSyncing={isSupabaseSyncing}
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
-          onOpenTeamModal={() => setIsTeamModalOpen(true)}
-          onOpenUserSwitchModal={() => setIsUserSwitchModalOpen(true)}
-          onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
-          onOpenSupabaseModal={() => setIsSupabaseModalOpen(true)}
-          onManualRefreshSupabase={() => void refreshWorkspace(false)}
-          onManualPushSupabase={handleManualPushSupabase}
           onQuickAdd={handleQuickAdd}
-          onLogout={handleLogout}
         />
 
         <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-6 space-y-5">
@@ -2766,13 +2741,18 @@ export default function App() {
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Thử lại</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setIsSupabaseModalOpen(true)}
-                  className="px-3 py-1.5 text-xs font-medium bg-white hover:bg-red-50 text-red-700 border border-red-300 rounded-lg transition-colors cursor-pointer"
-                >
-                  Kiểm tra cấu hình
-                </button>
+                {isUserAdmin(currentUser) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSection('settings');
+                      setSettingsRequestedTab('connections');
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium bg-white hover:bg-red-50 text-red-700 border border-red-300 rounded-lg transition-colors cursor-pointer"
+                  >
+                    Kiểm tra cấu hình
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSupabaseError(null)}
@@ -2886,7 +2866,11 @@ export default function App() {
               onDeleteItem={handleDeleteMaterial}
               onImportExcelBatch={handleImportMaterialBatch}
               onOpenMachineDetail={(machine) => setDetailMachineId(machine.id)}
-              onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
+              onOpenDriveWebhookModal={
+                isUserAdmin(currentUser)
+                  ? () => setIsDriveWebhookModalOpen(true)
+                  : undefined
+              }
               onPreviewImages={handlePreviewImageGroup}
               onExportPurchaseRequest={(info) => {
                 logAudit(
@@ -2916,7 +2900,11 @@ export default function App() {
               onImportExcelBatch={handleImportSparePartsBatch}
               onBatchAddMaterialsToSpareParts={handleBatchAddMaterialsToSpareParts}
               onPushToPurchase={handlePushSparePartToPurchase}
-              onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
+              onOpenDriveWebhookModal={
+                isUserAdmin(currentUser)
+                  ? () => setIsDriveWebhookModalOpen(true)
+                  : undefined
+              }
               onPreviewImages={handlePreviewImageGroup}
             />
           )}
@@ -2988,13 +2976,13 @@ export default function App() {
               currentUser={currentUser}
               driveAuth={driveAuth}
               onOpenDriveTab={() => setActiveSection('drive')}
-              onPullSupabase={handlePullSupabase}
-              onPushSupabase={handlePushSupabase}
+              onPullSupabase={isUserAdmin(currentUser) ? handlePullSupabase : undefined}
+              onPushSupabase={isUserAdmin(currentUser) ? handlePushSupabase : undefined}
               onRestoreBackup={handleRestoreBackup}
             />
           )}
 
-          {activeSection === 'settings' && currentUser?.isAdmin && (
+          {activeSection === 'settings' && isUserAdmin(currentUser) && (
             <SystemSettingsView
               currentUser={currentUser}
               members={members}
@@ -3002,6 +2990,14 @@ export default function App() {
               auditLogs={auditLogs}
               driveAccessToken={driveAccessToken}
               isSupabaseConnected={isSupabaseConnected}
+              requestedTab={settingsRequestedTab}
+              onConsumeRequestedTab={() => setSettingsRequestedTab(null)}
+              onSupabaseConfigSaved={() => {
+                setIsSupabaseConnected(true);
+                void refreshWorkspace(false);
+              }}
+              onRefreshWorkspace={() => refreshWorkspace(false)}
+              onPushWorkspace={handlePushSupabase}
               onUpdateMembers={handleUpdateMembers}
               onRefreshAuditLogs={() => void refreshAuditLogs()}
               onAuditLog={(action, targetType, targetId, targetName, details) => {
@@ -3056,7 +3052,9 @@ export default function App() {
           setEditingMachine(null);
         }}
         onSave={handleSaveMachine}
-        onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
+        onOpenDriveWebhookModal={
+          isUserAdmin(currentUser) ? () => setIsDriveWebhookModalOpen(true) : undefined
+        }
       />
 
       <TaskFormModal
@@ -3074,7 +3072,9 @@ export default function App() {
         }}
         onQuickCreateMachine={handleQuickCreateMachine}
         onSave={handleSaveTask}
-        onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
+        onOpenDriveWebhookModal={
+          isUserAdmin(currentUser) ? () => setIsDriveWebhookModalOpen(true) : undefined
+        }
       />
 
       <MaterialFormModal
@@ -3089,7 +3089,9 @@ export default function App() {
         }}
         onQuickCreateMachine={handleQuickCreateMachine}
         onSave={handleSaveMaterial}
-        onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
+        onOpenDriveWebhookModal={
+          isUserAdmin(currentUser) ? () => setIsDriveWebhookModalOpen(true) : undefined
+        }
       />
 
       <IncidentFormModal
@@ -3107,7 +3109,9 @@ export default function App() {
         }}
         onQuickCreateMachine={handleQuickCreateMachine}
         onSave={handleSaveIncident}
-        onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
+        onOpenDriveWebhookModal={
+          isUserAdmin(currentUser) ? () => setIsDriveWebhookModalOpen(true) : undefined
+        }
       />
 
       <TeamModal
@@ -3136,25 +3140,29 @@ export default function App() {
         onClose={() => setIsLightboxOpen(false)}
       />
 
-      <GoogleDriveWebhookModal
-        isOpen={isDriveWebhookModalOpen}
-        onClose={() => setIsDriveWebhookModalOpen(false)}
-        onWebhookUpdated={() =>
-          setPushToast({
-            isError: false,
-            message: 'Đã lưu và kết nối cấu hình Google Drive Webhook thành công!',
-          })
-        }
-      />
+      {isUserAdmin(currentUser) && (
+        <>
+          <GoogleDriveWebhookModal
+            isOpen={isDriveWebhookModalOpen}
+            onClose={() => setIsDriveWebhookModalOpen(false)}
+            onWebhookUpdated={() =>
+              setPushToast({
+                isError: false,
+                message: 'Đã lưu và kết nối cấu hình Google Drive Webhook thành công!',
+              })
+            }
+          />
 
-      <SupabaseConfigModal
-        isOpen={isSupabaseModalOpen}
-        onClose={() => setIsSupabaseModalOpen(false)}
-        onConfigSaved={() => {
-          setIsSupabaseConnected(true);
-          void refreshWorkspace(false);
-        }}
-      />
+          <SupabaseConfigModal
+            isOpen={isSupabaseModalOpen}
+            onClose={() => setIsSupabaseModalOpen(false)}
+            onConfigSaved={() => {
+              setIsSupabaseConnected(true);
+              void refreshWorkspace(false);
+            }}
+          />
+        </>
+      )}
 
       <UserSwitchModal
         isOpen={isUserSwitchModalOpen}

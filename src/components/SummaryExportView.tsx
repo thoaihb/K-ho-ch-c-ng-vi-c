@@ -84,6 +84,7 @@ import { KpiCards } from './dashboard/KpiCards';
 import { DashboardCharts } from './dashboard/DashboardCharts';
 import { DetailedTasksTable } from './dashboard/DetailedTasksTable';
 import { renderOvertimeElementToCanvas } from '../utils/overtimeExport';
+import { isUserAdmin } from '../utils/rbac';
 
 type SummaryTab = 'monthly-report' | 'kpi-dashboard' | 'backup-sync';
 
@@ -1186,7 +1187,10 @@ export function SummaryExportView({
                   <span>Tải .SQL</span>
                 </button>
 
-                {isSupabaseConfigured() && onPullSupabase && onPushSupabase && (
+                {isSupabaseConfigured() &&
+                  isUserAdmin(currentUser) &&
+                  onPullSupabase &&
+                  onPushSupabase && (
                   <>
                     <button
                       type="button"

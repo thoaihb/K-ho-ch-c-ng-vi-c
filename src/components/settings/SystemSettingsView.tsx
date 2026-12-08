@@ -1,4 +1,4 @@
-import { ChangeEvent, FormEvent, useMemo, useState } from 'react';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Archive,
@@ -13,17 +13,22 @@ import {
   ClipboardCopy,
   ClipboardList,
   Clock,
+  CloudUpload,
+  Code2,
   Copy,
+  Database,
   Eye,
   EyeOff,
   HardDrive,
   History,
   KeyRound,
+  Loader2,
   Lock,
   Package,
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Shield,
   ShieldAlert,
@@ -37,8 +42,10 @@ import {
   UserMinus,
   UserPlus,
   Users,
+  Wifi,
   Wrench,
   X,
+  XCircle,
 } from 'lucide-react';
 import {
   AuditLogEntry,
@@ -59,12 +66,30 @@ import {
   getDefaultMemberPermissions,
   getInitials,
   getPermissionsPreset,
+  isUserAdmin,
   mergePermissions,
   moduleSupportsAssignAssignee,
 } from '../../utils/rbac';
 import { RBAC_SYSTEM_SETUP_SQL } from '../../utils/rbacSql';
 import { uploadFileToDrive } from '../../services/googleDrive';
-import { getGoogleDriveDirectImageUrl } from '../../services/googleDriveWebhook';
+import {
+  DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL,
+  getGoogleDriveDirectImageUrl,
+  getGoogleDriveWebhookUrl,
+  setGoogleDriveWebhookUrl,
+} from '../../services/googleDriveWebhook';
+import {
+  getSupabaseConfig,
+  setSupabaseConfig,
+  testSupabaseConnection,
+} from '../../services/supabaseClient';
+
+export type SettingsTab =
+  | 'accounts'
+  | 'permissions'
+  | 'modules'
+  | 'audit_sql'
+  | 'connections';
 
 interface SystemSettingsViewProps {
   currentUser: TeamMember;
@@ -73,6 +98,11 @@ interface SystemSettingsViewProps {
   auditLogs: AuditLogEntry[];
   driveAccessToken?: string | null;
   isSupabaseConnected: boolean;
+  requestedTab?: SettingsTab | null;
+  onConsumeRequestedTab?: () => void;
+  onSupabaseConfigSaved?: () => void;
+  onRefreshWorkspace?: () => Promise<void>;
+  onPushWorkspace?: () => Promise<string>;
   onUpdateMembers: (
     nextMembers: TeamMember[],
     logInfo?: { action: 'create' | 'update' | 'delete'; details: string }
@@ -87,7 +117,37 @@ interface SystemSettingsViewProps {
   ) => void;
 }
 
-type SettingsTab = 'accounts' | 'permissions' | 'modules' | 'audit_sql';
+const DRIVE_APPS_SCRIPT_SNIPPET = `function doPost(e) {
+  try {
+    var payload = JSON.parse(e.postData.contents);
+    var rootName = payload.folderName || 'DU_AN_TU_DONG_HOA_FILES';
+    var rootIter = DriveApp.getFoldersByName(rootName);
+    var rootFolder = rootIter.hasNext() ? rootIter.next() : DriveApp.createFolder(rootName);
+
+    var targetFolder = rootFolder;
+    if (payload.subFolder) {
+      var subIter = rootFolder.getFoldersByName(payload.subFolder);
+      targetFolder = subIter.hasNext() ? subIter.next() : rootFolder.createFolder(payload.subFolder);
+    }
+
+    var bytes = Utilities.base64Decode(payload.base64 || payload.data);
+    var blob = Utilities.newBlob(bytes, payload.mimeType || 'application/octet-stream', payload.fileName);
+    var file = targetFolder.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+
+    return ContentService.createTextOutput(JSON.stringify({
+      ok: true,
+      fileId: file.getId(),
+      fileName: file.getName(),
+      viewUrl: file.getUrl(),
+      directImageUrl: 'https://lh3.googleusercontent.com/d/' + file.getId(),
+      downloadUrl: 'https://drive.google.com/uc?export=download&id=' + file.getId()
+    })).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(err) }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}`;
 
 const MODULE_ICONS: Record<ModuleKey, typeof ClipboardList> = {
   machines: Boxes,
@@ -108,11 +168,40 @@ export function SystemSettingsView({
   auditLogs,
   driveAccessToken,
   isSupabaseConnected,
+  requestedTab,
+  onConsumeRequestedTab,
+  onSupabaseConfigSaved,
+  onRefreshWorkspace,
+  onPushWorkspace,
   onUpdateMembers,
   onRefreshAuditLogs,
   onAuditLog,
 }: SystemSettingsViewProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>('accounts');
+
+  // Supabase & Drive Webhook config states (Tab 5 - Admin Only)
+  const [sbUrl, setSbUrl] = useState(() => getSupabaseConfig().url);
+  const [sbAnonKey, setSbAnonKey] = useState(() => getSupabaseConfig().anonKey);
+  const [isTestingSb, setIsTestingSb] = useState(false);
+  const [isSyncingAllSb, setIsSyncingAllSb] = useState(false);
+  const [sbTestResult, setSbTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  const [driveWebhookInput, setDriveWebhookInput] = useState(() =>
+    getGoogleDriveWebhookUrl()
+  );
+  const [driveWebhookError, setDriveWebhookError] = useState('');
+  const [showAppsScript, setShowAppsScript] = useState(false);
+  const [copiedAppsScript, setCopiedAppsScript] = useState(false);
+
+  useEffect(() => {
+    if (requestedTab) {
+      setActiveTab(requestedTab);
+      onConsumeRequestedTab?.();
+    }
+  }, [requestedTab, onConsumeRequestedTab]);
 
   // Filters for Accounts Tab
   const [searchTerm, setSearchTerm] = useState('');
@@ -738,6 +827,120 @@ export function SystemSettingsView({
     setTimeout(() => setCopiedSql(false), 3000);
   };
 
+  const handleTestSupabase = async () => {
+    setSupabaseConfig(sbUrl.trim(), sbAnonKey.trim());
+    setIsTestingSb(true);
+    setSbTestResult(null);
+    try {
+      const res = await testSupabaseConnection();
+      setSbTestResult(res);
+      if (res.ok) {
+        onSupabaseConfigSaved?.();
+      }
+    } finally {
+      setIsTestingSb(false);
+    }
+  };
+
+  const handleSaveSupabase = (e: FormEvent) => {
+    e.preventDefault();
+    const cleanUrl = sbUrl.trim();
+    const cleanKey = sbAnonKey.trim();
+    if (!cleanUrl || !cleanKey) {
+      setSbTestResult({
+        ok: false,
+        message: 'Vui lòng nhập đầy đủ Supabase Project URL và Anon / Publishable Key.',
+      });
+      return;
+    }
+    setSupabaseConfig(cleanUrl, cleanKey);
+    onSupabaseConfigSaved?.();
+    setSbTestResult({
+      ok: true,
+      message: 'Đã lưu cấu hình kết nối Supabase và kích hoạt đồng bộ Realtime.',
+    });
+    showToast('Đã lưu cấu hình kết nối Supabase!');
+    onAuditLog?.(
+      'update',
+      'system',
+      'supabase-config',
+      'Cấu hình Supabase',
+      'Admin cập nhật cấu hình kết nối Supabase Project URL & Key'
+    );
+  };
+
+  const handleDisconnectSupabase = () => {
+    setSbUrl('');
+    setSbAnonKey('');
+    setSupabaseConfig('', '');
+    setSbTestResult({
+      ok: false,
+      message: 'Đã ngắt kết nối Supabase cục bộ.',
+    });
+    showToast('Đã xóa cấu hình Supabase khỏi trình duyệt.', 'error');
+  };
+
+  const handleSaveDriveWebhook = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = driveWebhookInput.trim();
+    if (
+      trimmed &&
+      !/^https:\/\/script\.google\.com\//i.test(trimmed) &&
+      !/^https?:\/\//i.test(trimmed)
+    ) {
+      setDriveWebhookError('Vui lòng nhập URL hợp lệ bắt đầu bằng https://');
+      return;
+    }
+    setDriveWebhookError('');
+    setGoogleDriveWebhookUrl(trimmed);
+    showToast('Đã lưu và kết nối cấu hình Google Drive Webhook thành công!');
+    onAuditLog?.(
+      'update',
+      'system',
+      'drive-webhook-config',
+      'Google Drive Webhook',
+      trimmed
+        ? 'Admin cập nhật Google Apps Script Webhook URL tùy chỉnh'
+        : 'Admin đặt lại Google Drive Webhook về URL mặc định hệ thống'
+    );
+  };
+
+  const handleRestoreDefaultDriveWebhook = () => {
+    setDriveWebhookInput(DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL);
+    setDriveWebhookError('');
+    setGoogleDriveWebhookUrl('');
+    showToast('Đã khôi phục Google Drive Webhook về URL mặc định của hệ thống.');
+  };
+
+  const handleCopyAppsScript = async () => {
+    try {
+      await navigator.clipboard.writeText(DRIVE_APPS_SCRIPT_SNIPPET);
+      setCopiedAppsScript(true);
+      showToast('Đã sao chép mã Google Apps Script!');
+      setTimeout(() => setCopiedAppsScript(false), 2500);
+    } catch {
+      // ignore
+    }
+  };
+
+  if (!isUserAdmin(currentUser)) {
+    return (
+      <div className="p-6 max-w-xl mx-auto">
+        <div className="bg-white border border-rose-200 rounded-2xl p-6 text-center space-y-3 shadow-sm">
+          <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto border border-rose-200">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <h2 className="text-base font-bold text-slate-900">
+            Khu vực dành riêng cho Quản trị viên (Admin)
+          </h2>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Bạn không có quyền truy cập vào Cài đặt hệ thống, Phân quyền (RBAC) và cấu hình kết nối Supabase / Google Drive Webhook.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="p-4 md:p-6 max-w-7xl mx-auto space-y-6">
       {/* Toast Alert */}
@@ -779,22 +982,27 @@ export function SystemSettingsView({
                 </span>
               </div>
               <p className="text-xs md:text-sm text-sky-100 mt-1">
-                Quản lý hồ sơ nhân viên, phân quyền đa tầng 6 mức (Xem, Thêm, Sửa, Phân công, Xóa, Xuất) và đồng bộ Supabase Realtime
+                Quản lý hồ sơ nhân viên, phân quyền đa tầng 6 mức, cấu hình kết nối Supabase Realtime và Google Drive Webhook
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="flex items-center gap-2 bg-white/15 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/25 text-xs">
+            <button
+              type="button"
+              onClick={() => setActiveTab('connections')}
+              className="flex items-center gap-2 bg-white/15 hover:bg-white/25 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/25 text-xs transition-colors cursor-pointer"
+              title="Mở cấu hình kết nối Supabase & Google Drive"
+            >
               <span
                 className={`w-2.5 h-2.5 rounded-full ${
                   isSupabaseConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
                 }`}
               />
               <span className="font-medium text-sky-50">
-                {isSupabaseConnected ? 'Supabase: Đã đồng bộ' : 'Supabase: Offline / Chưa kết nối'}
+                {isSupabaseConnected ? 'Supabase: Đã kết nối Realtime' : 'Supabase: Chưa kết nối'}
               </span>
-            </div>
+            </button>
           </div>
         </div>
 
@@ -850,6 +1058,19 @@ export function SystemSettingsView({
           >
             <History className="w-4 h-4" />
             <span>4. Nhật ký &amp; SQL Supabase</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('connections')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs md:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === 'connections'
+                ? 'bg-white text-sky-800 shadow-md'
+                : 'text-sky-100 hover:bg-white/15 hover:text-white'
+            }`}
+          >
+            <Database className="w-4 h-4" />
+            <span>5. Kết nối Supabase &amp; Drive</span>
           </button>
         </div>
       </div>
@@ -1685,6 +1906,308 @@ export function SystemSettingsView({
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB 5: KẾT NỐI SUPABASE & GOOGLE DRIVE WEBHOOK (ADMIN ONLY) */}
+      {/* ========================================================================= */}
+      {activeTab === 'connections' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Card 1: Supabase Connection & Auto-Sync */}
+          <div className="bg-white rounded-2xl border border-sky-200/80 shadow-xs overflow-hidden flex flex-col">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/70">
+              <div className="flex items-center gap-3">
+                <span className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+                  <Database className="w-4 h-4 text-emerald-700" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Cấu hình kết nối Supabase
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Tự động đồng bộ tức thì và cập nhật Realtime toàn bộ 8 bảng dữ liệu
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                  isSupabaseConnected
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    isSupabaseConnected ? 'bg-emerald-500' : 'bg-amber-500'
+                  }`}
+                />
+                {isSupabaseConnected ? 'Đã kết nối · Realtime bật' : 'Chưa kết nối'}
+              </span>
+            </div>
+
+            <form onSubmit={handleSaveSupabase} className="p-5 space-y-4 flex-1 flex flex-col justify-between">
+              <div className="space-y-4">
+                <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/80 text-xs text-emerald-900 flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    Mọi thao tác thêm, sửa, xóa, đổi trạng thái, cập nhật tiến độ, điều chỉnh tồn kho hoặc phân quyền đều tự động đẩy thẳng lên Supabase ngay lập tức và đồng bộ chéo sang thiết bị khác.
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="settings-sb-url"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Supabase Project URL
+                  </label>
+                  <input
+                    id="settings-sb-url"
+                    type="url"
+                    value={sbUrl}
+                    onChange={(e) => setSbUrl(e.target.value)}
+                    placeholder="https://xxxxxxxxxxxx.supabase.co"
+                    className="w-full h-10 px-3 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="settings-sb-key"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Supabase Anon / Publishable Key
+                  </label>
+                  <textarea
+                    id="settings-sb-key"
+                    rows={3}
+                    value={sbAnonKey}
+                    onChange={(e) => setSbAnonKey(e.target.value)}
+                    placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                    className="w-full p-3 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                  />
+                </div>
+
+                {sbTestResult && (
+                  <div
+                    className={`rounded-lg px-3.5 py-2.5 text-xs border flex items-start gap-2 ${
+                      sbTestResult.ok
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-rose-50 border-rose-200 text-rose-800'
+                    }`}
+                  >
+                    {sbTestResult.ok ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <XCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    )}
+                    <span>{sbTestResult.message}</span>
+                  </div>
+                )}
+
+                {(onRefreshWorkspace || onPushWorkspace) && (
+                  <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-medium text-slate-500 mr-1">
+                      Công cụ đồng bộ Admin:
+                    </span>
+                    {onRefreshWorkspace && (
+                      <button
+                        type="button"
+                        disabled={isSyncingAllSb}
+                        onClick={async () => {
+                          setIsSyncingAllSb(true);
+                          try {
+                            await onRefreshWorkspace();
+                            showToast('Đã tải lại dữ liệu mới nhất từ Supabase!');
+                          } catch (err) {
+                            showToast(
+                              err instanceof Error ? err.message : 'Lỗi tải dữ liệu từ Supabase.',
+                              'error'
+                            );
+                          } finally {
+                            setIsSyncingAllSb(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isSyncingAllSb ? 'animate-spin' : ''}`} />
+                        <span>Tải lại từ Supabase</span>
+                      </button>
+                    )}
+                    {onPushWorkspace && (
+                      <button
+                        type="button"
+                        disabled={isSyncingAllSb}
+                        onClick={async () => {
+                          setIsSyncingAllSb(true);
+                          try {
+                            const msg = await onPushWorkspace();
+                            showToast(msg);
+                          } catch (err) {
+                            showToast(
+                              err instanceof Error ? err.message : 'Lỗi đồng bộ toàn bộ lên Supabase.',
+                              'error'
+                            );
+                          } finally {
+                            setIsSyncingAllSb(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg cursor-pointer disabled:opacity-50"
+                      >
+                        <CloudUpload className="w-3.5 h-3.5" />
+                        <span>Đồng bộ toàn bộ lên Supabase</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-4 mt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isTestingSb}
+                    onClick={() => void handleTestSupabase()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer disabled:opacity-50"
+                  >
+                    {isTestingSb ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Wifi className="w-3.5 h-3.5 text-emerald-700" />
+                    )}
+                    <span>Kiểm tra kết nối</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDisconnectSupabase}
+                    className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
+                    title="Xóa cấu hình cục bộ"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Ngắt kết nối</span>
+                  </button>
+                </div>
+
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer shadow-xs"
+                >
+                  Lưu &amp; Kết nối
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* Card 2: Google Drive Webhook Config */}
+          <div className="bg-white rounded-2xl border border-sky-200/80 shadow-xs overflow-hidden flex flex-col">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/70">
+              <div className="flex items-center gap-3">
+                <span className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
+                  <HardDrive className="w-4 h-4 text-blue-600" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Cấu hình Google Drive Webhook
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Tải file bản vẽ, dán ảnh Ctrl+V và lưu ảnh linh kiện qua Apps Script
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center px-2.5 py-1 text-[11px] font-medium rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800">
+                {driveWebhookInput.trim() === DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL || !driveWebhookInput.trim()
+                  ? 'URL mặc định hệ thống'
+                  : 'URL tùy chỉnh'}
+              </span>
+            </div>
+
+            <form onSubmit={handleSaveDriveWebhook} className="p-5 space-y-4 flex-1 flex flex-col justify-between">
+              <div className="space-y-4">
+                {driveWebhookError && (
+                  <div className="bg-red-50 border border-red-200 text-red-700 text-xs px-3 py-2 rounded-lg">
+                    {driveWebhookError}
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="settings-drive-webhook-url"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Google Apps Script Web App URL
+                  </label>
+                  <input
+                    id="settings-drive-webhook-url"
+                    type="url"
+                    value={driveWebhookInput}
+                    onChange={(e) => setDriveWebhookInput(e.target.value)}
+                    placeholder={DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL}
+                    className="w-full h-10 px-3 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                  <p className="mt-1.5 text-[11px] text-slate-500 leading-relaxed">
+                    Hệ thống đã tích hợp sẵn URL Webhook mặc định để mọi máy tính upload/dán ảnh vào thư mục <span className="font-mono font-semibold text-slate-700">DU_AN_TU_DONG_HOA_FILES</span>. Chỉ thay đổi nếu bạn triển khai Apps Script riêng.
+                  </p>
+                </div>
+
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowAppsScript((prev) => !prev)}
+                    className="w-full px-4 py-2.5 bg-slate-50 hover:bg-slate-100 flex items-center justify-between text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Code2 className="w-4 h-4 text-blue-600" />
+                      <span>Mã mẫu Google Apps Script (Web App)</span>
+                    </span>
+                    <span>{showAppsScript ? 'Ẩn mã' : 'Xem mã'}</span>
+                  </button>
+
+                  {showAppsScript && (
+                    <div className="p-3 bg-slate-950 text-slate-100 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                        <span>Quyền truy cập khi Deploy: Anyone (Bất kỳ ai)</span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyAppsScript()}
+                          className="inline-flex items-center gap-1 px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded cursor-pointer"
+                        >
+                          {copiedAppsScript ? (
+                            <Check className="w-3 h-3 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{copiedAppsScript ? 'Đã chép' : 'Sao chép mã'}</span>
+                        </button>
+                      </div>
+                      <pre className="text-[11px] font-mono overflow-x-auto max-h-56 leading-relaxed">
+                        {DRIVE_APPS_SCRIPT_SNIPPET}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="pt-4 mt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={handleRestoreDefaultDriveWebhook}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 hover:bg-slate-200 rounded-lg cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Khôi phục URL mặc định</span>
+                </button>
+
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg cursor-pointer shadow-xs"
+                >
+                  Lưu cấu hình Webhook
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

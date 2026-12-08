@@ -12,6 +12,7 @@ import {
   assembleWorkspaceFromRows,
   buildSupabaseInsertSql,
   extractMissingMaterialColumn,
+  extractMissingMemberColumn,
   isAuditSchemaOrPermissionError,
   mapAttachmentFromRow,
   mapAttachmentToRow,
@@ -876,6 +877,30 @@ test('mapIncidentToRow and mapIncidentFromRow sync severity natively and via sch
     []
   );
   assert.equal(legacyMapped.severity, 'normal');
+});
+
+test('extractMissingMemberColumn parses PostgREST PGRST204 and Postgres 42703 missing column errors', () => {
+  assert.equal(
+    extractMissingMemberColumn({
+      code: 'PGRST204',
+      message: "Could not find the 'address' column of 'team_members' in the schema cache",
+    }),
+    'address'
+  );
+  assert.equal(
+    extractMissingMemberColumn({
+      code: '42703',
+      message: 'column "employee_code" of relation "team_members" does not exist',
+    }),
+    'employee_code'
+  );
+  assert.equal(
+    extractMissingMemberColumn({
+      code: '42501',
+      message: 'permission denied for table team_members',
+    }),
+    null
+  );
 });
 
 

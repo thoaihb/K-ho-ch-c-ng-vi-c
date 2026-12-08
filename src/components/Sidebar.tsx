@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppSection, ModuleKey, TeamMember } from '../types/workplan';
-import { getInitials, hasPermission } from '../utils/rbac';
+import { getInitials, hasPermission, isUserAdmin } from '../utils/rbac';
 
 interface SidebarProps {
   activeSection: AppSection;
@@ -79,12 +79,14 @@ export function Sidebar({
     onCloseMobile();
   };
 
+  const currentIsAdmin = isUserAdmin(currentUser);
+
   const visibleNavItems = useMemo(() => {
     return NAV_ITEMS.filter((item) => {
-      if (item.adminOnly && !currentUser?.isAdmin) return false;
+      if (item.adminOnly && !currentIsAdmin) return false;
       return hasPermission(currentUser, item.id as ModuleKey, 'view');
     });
-  }, [currentUser]);
+  }, [currentUser, currentIsAdmin]);
 
   return (
     <>
@@ -201,7 +203,7 @@ export function Sidebar({
                   </div>
                   <div className="text-[10px] text-sky-700 font-semibold truncate inline-flex items-center gap-1 mt-0.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-sky-500 inline-block"></span>
-                    {currentUser.isAdmin ? 'Admin cấp cao' : `@${currentUser.username || 'member'}`}
+                    {currentIsAdmin ? 'Admin cấp cao' : `@${currentUser.username || 'member'}`}
                   </div>
                 </div>
               )}
@@ -342,7 +344,7 @@ export function Sidebar({
                     </div>
                     <div className="text-[10px] text-sky-700 font-semibold truncate inline-flex items-center gap-1 mt-0.5">
                       <span className="w-1.5 h-1.5 rounded-full bg-sky-500 inline-block"></span>
-                      {currentUser.isAdmin ? 'Admin cấp cao' : `@${currentUser.username || 'member'}`}
+                      {currentIsAdmin ? 'Admin cấp cao' : `@${currentUser.username || 'member'}`}
                     </div>
                   </div>
                 </button>

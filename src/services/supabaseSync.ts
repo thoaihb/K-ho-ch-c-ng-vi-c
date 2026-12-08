@@ -1254,6 +1254,22 @@ export async function pushWorkspaceToSupabase(
   };
 }
 
+export function extractMissingMemberColumn(err: unknown): string | null {
+  const info = extractSupabaseErrorInfo(err);
+  const combined = `${info.message} ${info.details} ${info.hint}`;
+  const pgrstMatch = combined.match(
+    /Could not find the ['"]([a-zA-Z0-9_]+)['"] column of ['"]team_members['"]/i
+  );
+  if (pgrstMatch?.[1]) return pgrstMatch[1];
+
+  const pgMatch = combined.match(
+    /column ["']?([a-zA-Z0-9_]+)["']? of relation ["']?team_members["']? does not exist/i
+  );
+  if (pgMatch?.[1]) return pgMatch[1];
+
+  return null;
+}
+
 export async function syncSaveAllMembers(
   nextMembers: TeamMember[],
   previousMembers: TeamMember[]
@@ -1262,14 +1278,42 @@ export async function syncSaveAllMembers(
   if (!client) return;
 
   if (nextMembers.length > 0) {
-    const fullRows = nextMembers.map(mapMemberToRow);
-    const { error } = await client
-      .from('team_members')
-      .upsert(fullRows, { onConflict: 'id' });
-    if (error) {
+    let payloadRows: Array<Record<string, unknown>> = nextMembers.map((m) => ({
+      ...mapMemberToRow(m),
+    }));
+    const skippedCols = new Set<string>();
+    let lastError: unknown = null;
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const { error } = await client
+        .from('team_members')
+        .upsert(payloadRows, { onConflict: 'id' });
+      if (!error) {
+        lastError = null;
+        break;
+      }
+      lastError = error;
+      const missingCol = extractMissingMemberColumn(error);
+      if (missingCol && !skippedCols.has(missingCol) && !['id', 'name', 'role'].includes(missingCol)) {
+        skippedCols.add(missingCol);
+        payloadRows = payloadRows.map((row) => {
+          const clone = { ...row };
+          delete clone[missingCol];
+          return clone;
+        });
+        continue;
+      }
+      break;
+    }
+
+    if (lastError) {
+      const errMsg =
+        lastError && typeof lastError === 'object' && 'message' in lastError
+          ? String((lastError as { message: unknown }).message)
+          : String(lastError);
       console.warn(
         '[Supabase Sync] Upsert full member rows failed, attempting fallback to base columns:',
-        error.message
+        errMsg
       );
       const baseRows = nextMembers.map((m) => ({
         id: m.id,
@@ -1305,13 +1349,36 @@ export async function syncSaveSingleMember(member: TeamMember): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
 
-  const row = mapMemberToRow(member);
-  const { error } = await client
-    .from('team_members')
-    .upsert(row, { onConflict: 'id' });
+  let payloadRow: Record<string, unknown> = { ...mapMemberToRow(member) };
+  const skippedCols = new Set<string>();
+  let lastError: unknown = null;
 
-  if (error) {
-    console.warn('[Supabase Sync] Upsert full member row failed, fallback to base:', error.message);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const { error } = await client
+      .from('team_members')
+      .upsert(payloadRow, { onConflict: 'id' });
+    if (!error) {
+      lastError = null;
+      break;
+    }
+    lastError = error;
+    const missingCol = extractMissingMemberColumn(error);
+    if (missingCol && !skippedCols.has(missingCol) && !['id', 'name', 'role'].includes(missingCol)) {
+      skippedCols.add(missingCol);
+      const clone = { ...payloadRow };
+      delete clone[missingCol];
+      payloadRow = clone;
+      continue;
+    }
+    break;
+  }
+
+  if (lastError) {
+    const errMsg =
+      lastError && typeof lastError === 'object' && 'message' in lastError
+        ? String((lastError as { message: unknown }).message)
+        : String(lastError);
+    console.warn('[Supabase Sync] Upsert full member row failed, fallback to base:', errMsg);
     const { error: fallbackErr } = await client
       .from('team_members')
       .upsert(
