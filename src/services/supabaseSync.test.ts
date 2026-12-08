@@ -122,11 +122,46 @@ test('overtime, machine, material, incident, and attachment mappers round-trip a
     status: 'Đang triển khai',
     updatedAt: '2026-11-20',
   });
+  assert.equal(machineRow.description, 'Mô tả');
   const machine = mapMachineFromRow({
     ...machineRow,
     updated_at: '2026-11-20T09:00:00Z',
   });
   assert.equal(machine.updatedAt, '2026-11-20');
+  assert.equal(machine.attachments, undefined);
+
+  const machineWithAttRow = mapMachineToRow({
+    id: 'mac-2',
+    code: 'MAY-02',
+    name: 'Máy nhỏ keo',
+    description: 'Mô tả kèm ảnh',
+    startDate: '2026-12-08',
+    status: 'Đang triển khai',
+    attachments: [
+      {
+        id: 'drv-1',
+        name: 'Clipboard_20261208_133500.png',
+        size: 12345,
+        mimeType: 'image/png',
+        driveFileId: 'file123',
+        directImageUrl: 'https://lh3.googleusercontent.com/d/file123',
+        viewUrl: 'https://drive.google.com/file/d/file123/view',
+        addedAt: '2026-12-08',
+      },
+    ],
+    updatedAt: '2026-12-08',
+  });
+  const roundTrippedMachine = mapMachineFromRow({
+    ...machineWithAttRow,
+    updated_at: '2026-12-08T08:00:00Z',
+  });
+  assert.equal(roundTrippedMachine.description, 'Mô tả kèm ảnh');
+  assert.equal(roundTrippedMachine.attachments?.length, 1);
+  assert.equal(roundTrippedMachine.attachments?.[0].name, 'Clipboard_20261208_133500.png');
+  assert.equal(
+    roundTrippedMachine.attachments?.[0].directImageUrl,
+    'https://lh3.googleusercontent.com/d/file123'
+  );
 
   const otRow = mapOvertimeToRow({
     id: 'ot-1',

@@ -153,6 +153,7 @@ export interface MachineProject {
   description: string;
   startDate: string; // YYYY-MM-DD
   status: MachineStatus;
+  attachments?: AttachmentItem[];
   updatedAt: string; // YYYY-MM-DD
 }
 

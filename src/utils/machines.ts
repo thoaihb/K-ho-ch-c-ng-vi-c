@@ -1,4 +1,5 @@
 import {
+  AttachmentItem,
   IncidentEntry,
   MACHINE_STATUSES,
   MachineFilter,
@@ -102,6 +103,98 @@ export function extractMachinesFromTasks(
   return extracted;
 }
 
+const MACHINE_ATTACHMENTS_TAG_REGEX = /\n?\[MAC_ATT\]([\s\S]*?)\[\/MAC_ATT\]\s*$/;
+
+function sanitizeMachineAttachments(input: unknown): AttachmentItem[] {
+  if (!Array.isArray(input)) return [];
+  const list: AttachmentItem[] = [];
+  for (const raw of input) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Record<string, unknown>;
+    if (typeof item.name !== 'string' || !item.name.trim()) continue;
+    const id =
+      typeof item.id === 'string' && item.id.trim()
+        ? item.id
+        : `mac-att-${Date.now()}-${list.length}`;
+    const att: AttachmentItem = {
+      id,
+      name: item.name.trim(),
+      size: Number(item.size) || 0,
+      mimeType:
+        typeof item.mimeType === 'string' && item.mimeType.trim()
+          ? item.mimeType
+          : 'application/octet-stream',
+      ...(typeof item.externalUrl === 'string' && item.externalUrl.trim()
+        ? { externalUrl: item.externalUrl.trim() }
+        : {}),
+      ...(typeof item.viewUrl === 'string' && item.viewUrl.trim()
+        ? { viewUrl: item.viewUrl.trim() }
+        : {}),
+      ...(typeof item.downloadUrl === 'string' && item.downloadUrl.trim()
+        ? { downloadUrl: item.downloadUrl.trim() }
+        : {}),
+      ...(typeof item.directImageUrl === 'string' && item.directImageUrl.trim()
+        ? { directImageUrl: item.directImageUrl.trim() }
+        : {}),
+      ...(typeof item.driveFileId === 'string' && item.driveFileId.trim()
+        ? { driveFileId: item.driveFileId.trim() }
+        : {}),
+      addedAt:
+        typeof item.addedAt === 'string' && item.addedAt.trim()
+          ? item.addedAt
+          : getTodayIsoDate(),
+    };
+    list.push(att);
+  }
+  return list;
+}
+
+export function parseMachineDescriptionAndAttachments(
+  rawDescription?: string | null
+): { description: string; attachments: AttachmentItem[] } {
+  const raw = typeof rawDescription === 'string' ? rawDescription : '';
+  const match = raw.match(MACHINE_ATTACHMENTS_TAG_REGEX);
+  if (!match) {
+    return { description: raw, attachments: [] };
+  }
+  const cleanDescription = raw.replace(MACHINE_ATTACHMENTS_TAG_REGEX, '').trimEnd();
+  try {
+    const parsed = JSON.parse(match[1]);
+    return {
+      description: cleanDescription,
+      attachments: sanitizeMachineAttachments(parsed),
+    };
+  } catch {
+    return { description: cleanDescription, attachments: [] };
+  }
+}
+
+export function encodeMachineDescriptionWithAttachments(
+  description: string,
+  attachments?: AttachmentItem[]
+): string {
+  const { description: cleanDesc } =
+    parseMachineDescriptionAndAttachments(description);
+  const validAttachments = sanitizeMachineAttachments(attachments);
+  if (validAttachments.length === 0) {
+    return cleanDesc;
+  }
+  const compact = validAttachments.map((att) => ({
+    id: att.id,
+    name: att.name,
+    size: att.size,
+    mimeType: att.mimeType,
+    ...(att.externalUrl ? { externalUrl: att.externalUrl } : {}),
+    ...(att.viewUrl ? { viewUrl: att.viewUrl } : {}),
+    ...(att.downloadUrl ? { downloadUrl: att.downloadUrl } : {}),
+    ...(att.directImageUrl ? { directImageUrl: att.directImageUrl } : {}),
+    ...(att.driveFileId ? { driveFileId: att.driveFileId } : {}),
+    addedAt: att.addedAt,
+  }));
+  const tag = `[MAC_ATT]${JSON.stringify(compact)}[/MAC_ATT]`;
+  return cleanDesc ? `${cleanDesc}\n${tag}` : tag;
+}
+
 export function normalizeStoredMachine(item: unknown): MachineProject | null {
   if (!item || typeof item !== 'object') return null;
   const c = item as Record<string, unknown>;
@@ -114,6 +207,15 @@ export function normalizeStoredMachine(item: unknown): MachineProject | null {
     return null;
   }
 
+  const parsedDesc = parseMachineDescriptionAndAttachments(
+    typeof c.description === 'string' ? c.description : ''
+  );
+  const explicitAttachments = sanitizeMachineAttachments(c.attachments);
+  const attachments =
+    explicitAttachments.length > 0
+      ? explicitAttachments
+      : parsedDesc.attachments;
+
   return {
     id: c.id,
     code:
@@ -121,12 +223,13 @@ export function normalizeStoredMachine(item: unknown): MachineProject | null {
         ? c.code.trim().toUpperCase()
         : 'MAY-00',
     name: c.name.trim(),
-    description: typeof c.description === 'string' ? c.description : '',
+    description: parsedDesc.description,
     startDate:
       typeof c.startDate === 'string' && c.startDate
         ? c.startDate
         : getTodayIsoDate(),
     status: c.status as MachineStatus,
+    ...(attachments.length > 0 ? { attachments } : {}),
     updatedAt:
       typeof c.updatedAt === 'string' && c.updatedAt
         ? c.updatedAt

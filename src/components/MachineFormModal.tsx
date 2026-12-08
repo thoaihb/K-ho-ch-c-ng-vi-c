@@ -1,37 +1,68 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Check, Circle, X } from 'lucide-react';
 import {
+  AttachmentItem,
+  DriveAuthProps,
   MACHINE_STATUSES,
   MachineProject,
   MachineStatus,
 } from '../types/workplan';
 import { generateNextMachineCode } from '../utils/machines';
 import { getTodayIsoDate } from '../utils/workplan';
+import { DrivePickerModal } from './DrivePickerModal';
+import {
+  AttachmentSection,
+  useDriveAttachmentUpload,
+} from './AttachmentSection';
 
 interface MachineFormModalProps {
   isOpen: boolean;
   editingMachine: MachineProject | null;
   existingMachines: MachineProject[];
+  driveAuth?: DriveAuthProps;
   onClose: () => void;
   onSave: (
     data: Omit<MachineProject, 'id' | 'updatedAt'>,
     existingId?: string
   ) => void;
+  onOpenDriveWebhookModal?: () => void;
 }
 
 export function MachineFormModal({
   isOpen,
   editingMachine,
   existingMachines,
+  driveAuth,
   onClose,
   onSave,
+  onOpenDriveWebhookModal,
 }: MachineFormModalProps) {
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [startDate, setStartDate] = useState(getTodayIsoDate());
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState<MachineStatus>('Đang triển khai');
+  const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [isDrivePickerOpen, setIsDrivePickerOpen] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const {
+    customFileName,
+    setCustomFileName,
+    fileNotice,
+    isUploadingFiles,
+    driveWebhookUrl,
+    handleFileInputUpload,
+    handleModalPaste,
+    handlePasteButtonClick,
+    handleAddCustomAttachment,
+    handleRemoveAttachment,
+  } = useDriveAttachmentUpload({
+    isOpen,
+    isDrivePickerOpen,
+    subFolderName: name.trim() || code.trim() || 'Danh mục Máy - Dự án',
+    onChangeAttachments: setAttachments,
+  });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -41,24 +72,27 @@ export function MachineFormModal({
       setStartDate(editingMachine.startDate);
       setDescription(editingMachine.description);
       setStatus(editingMachine.status);
+      setAttachments(editingMachine.attachments ?? []);
     } else {
       setCode(generateNextMachineCode(existingMachines));
       setName('');
       setStartDate(getTodayIsoDate());
       setDescription('');
       setStatus('Đang triển khai');
+      setAttachments([]);
     }
+    setIsDrivePickerOpen(false);
     setErrors({});
   }, [isOpen, editingMachine, existingMachines]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !isDrivePickerOpen) onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, isDrivePickerOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -99,6 +133,7 @@ export function MachineFormModal({
         startDate,
         description: description.trim(),
         status,
+        attachments,
       },
       editingMachine?.id
     );
@@ -110,8 +145,9 @@ export function MachineFormModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="machine-modal-title"
+      onPaste={handleModalPaste}
     >
-      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
+      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
           <h2
             id="machine-modal-title"
@@ -252,6 +288,23 @@ export function MachineFormModal({
             </div>
           </div>
 
+          <AttachmentSection
+            idPrefix="machine"
+            attachments={attachments}
+            customFileName={customFileName}
+            onChangeCustomFileName={setCustomFileName}
+            fileNotice={fileNotice}
+            isUploadingFiles={isUploadingFiles}
+            driveWebhookUrl={driveWebhookUrl}
+            driveAuth={driveAuth}
+            onFileInputUpload={handleFileInputUpload}
+            onPasteButtonClick={() => void handlePasteButtonClick()}
+            onAddCustomAttachment={handleAddCustomAttachment}
+            onRemoveAttachment={handleRemoveAttachment}
+            onOpenDrivePicker={() => setIsDrivePickerOpen(true)}
+            onOpenDriveWebhookModal={onOpenDriveWebhookModal}
+          />
+
           <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
             <button
               type="button"
@@ -269,6 +322,20 @@ export function MachineFormModal({
           </div>
         </form>
       </div>
+
+      {driveAuth && (
+        <DrivePickerModal
+          isOpen={isDrivePickerOpen}
+          accessToken={driveAuth.accessToken}
+          isSigningIn={driveAuth.isSigningIn}
+          onSignIn={driveAuth.onSignIn}
+          onTokenExpired={driveAuth.onTokenExpired}
+          onClose={() => setIsDrivePickerOpen(false)}
+          onSelectFiles={(chosen) =>
+            setAttachments((prev) => [...prev, ...chosen])
+          }
+        />
+      )}
     </div>
   );
 }

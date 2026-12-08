@@ -6,12 +6,15 @@ import {
   buildMachinesCsv,
   computeMachineProfile,
   computeMachineStats,
+  encodeMachineDescriptionWithAttachments,
   extractMachinesFromTasks,
   filterMachines,
   generateNextMachineCode,
   isRecordLinkedToMachine,
   loadMachinesFromStorage,
   matchesMachineFilter,
+  normalizeStoredMachine,
+  parseMachineDescriptionAndAttachments,
 } from './machines';
 import { MachineProject, MaterialItem, IncidentEntry, WorkTask } from '../types/workplan';
 import { DEFAULT_WORK_TASKS, StorageLike } from './workplan';
@@ -339,5 +342,49 @@ test('buildBomMaterialsForMachine attaches unassigned items, updates existing BO
   assert.equal(res.itemsToUpsert[2].quantity, 3);
   assert.equal(res.itemsToUpsert[2].status, 'Cần đặt');
   assert.equal(res.itemsToUpsert[2].imageUrl, 'https://lh3.googleusercontent.com/d/img123');
+});
+
+test('encodeMachineDescriptionWithAttachments and parseMachineDescriptionAndAttachments round-trip attachments cleanly', () => {
+  const plain = encodeMachineDescriptionWithAttachments('Mô tả thuần', []);
+  assert.equal(plain, 'Mô tả thuần');
+  assert.deepEqual(parseMachineDescriptionAndAttachments(plain), {
+    description: 'Mô tả thuần',
+    attachments: [],
+  });
+
+  const encoded = encodeMachineDescriptionWithAttachments('Dây chuyền lắp ráp', [
+    {
+      id: 'att-mac-1',
+      name: 'Clipboard_20261208_133500.png',
+      size: 54321,
+      mimeType: 'image/png',
+      driveFileId: 'driveId999',
+      directImageUrl: 'https://lh3.googleusercontent.com/d/driveId999',
+      viewUrl: 'https://drive.google.com/file/d/driveId999/view',
+      addedAt: '2026-12-08',
+    },
+  ]);
+
+  const parsed = parseMachineDescriptionAndAttachments(encoded);
+  assert.equal(parsed.description, 'Dây chuyền lắp ráp');
+  assert.equal(parsed.attachments.length, 1);
+  assert.equal(parsed.attachments[0].name, 'Clipboard_20261208_133500.png');
+  assert.equal(
+    parsed.attachments[0].directImageUrl,
+    'https://lh3.googleusercontent.com/d/driveId999'
+  );
+
+  const normalized = normalizeStoredMachine({
+    id: 'mac-att',
+    code: 'may-09',
+    name: 'Máy dán nhãn',
+    description: encoded,
+    startDate: '2026-12-08',
+    status: 'Đang triển khai',
+    updatedAt: '2026-12-08',
+  });
+  assert.ok(normalized);
+  assert.equal(normalized.description, 'Dây chuyền lắp ráp');
+  assert.equal(normalized.attachments?.length, 1);
 });
 

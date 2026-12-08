@@ -4,6 +4,9 @@ import {
   extractGoogleDriveFileId,
   getGoogleDriveDirectImageUrl,
   getGoogleDriveDownloadUrl,
+  getGoogleDriveLh3ImageUrl,
+  buildClipboardImageFileName,
+  createClipboardImageFile,
   GOOGLE_APPS_SCRIPT_TEMPLATE,
   DEFAULT_DRIVE_FOLDER_NAME,
 } from './googleDriveWebhook';
@@ -47,13 +50,16 @@ test('extractGoogleDriveFileId extracts file ID from multiple Google Drive URL f
   assert.equal(extractGoogleDriveFileId(undefined), null);
 });
 
-test('getGoogleDriveDirectImageUrl and downloadUrl generate correct endpoints', () => {
+test('getGoogleDriveDirectImageUrl, lh3Url, and downloadUrl generate correct endpoints', () => {
   const fileId = '1A2b3C-4D5e6F_7G8h9I0J1K2L3M4N5O';
   const directUrl = getGoogleDriveDirectImageUrl(fileId);
   assert.equal(
     directUrl,
     `https://drive.google.com/thumbnail?id=${fileId}&sz=w1600`
   );
+
+  const lh3Url = getGoogleDriveLh3ImageUrl(fileId);
+  assert.equal(lh3Url, `https://lh3.googleusercontent.com/d/${fileId}`);
 
   const downloadUrl = getGoogleDriveDownloadUrl(fileId);
   assert.equal(
@@ -103,4 +109,25 @@ test('imageCompressor detects file types and enforces 25MB document limit', () =
   assert.equal(isWordFile('bien_ban.docx'), true);
   assert.equal(isArchiveFile('backup.zip'), true);
   assert.equal(isArchiveFile('cad_pack.rar'), true);
+});
+
+test('buildClipboardImageFileName and createClipboardImageFile format timestamped names accurately', () => {
+  const sampleDate = new Date(2026, 11, 8, 13, 35, 7);
+  assert.equal(
+    buildClipboardImageFileName('image/png', sampleDate),
+    'Clipboard_20261208_133507.png'
+  );
+  assert.equal(
+    buildClipboardImageFileName('image/jpeg', sampleDate),
+    'Clipboard_20261208_133507.jpg'
+  );
+  assert.equal(
+    buildClipboardImageFileName('image/webp', sampleDate, 1),
+    'Clipboard_20261208_133507_2.webp'
+  );
+
+  const blob = new Blob(['test'], { type: 'image/png' });
+  const file = createClipboardImageFile(blob, 'image/png', sampleDate);
+  assert.equal(file.name, 'Clipboard_20261208_133507.png');
+  assert.equal(file.type, 'image/png');
 });

@@ -320,3 +320,122 @@ export async function uploadMaterialImageToDrive(
   };
 }
 
+export function buildClipboardImageFileName(
+  mimeType = 'image/png',
+  now: Date = new Date(),
+  duplicateIndex = 0
+): string {
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const min = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  const rawSubtype = (mimeType.split('/')[1] || 'png').toLowerCase();
+  const ext =
+    rawSubtype === 'jpeg'
+      ? 'jpg'
+      : rawSubtype.replace(/[^a-z0-9]/g, '') || 'png';
+  const suffix = duplicateIndex > 0 ? `_${duplicateIndex + 1}` : '';
+  return `Clipboard_${yyyy}${mm}${dd}_${hh}${min}${ss}${suffix}.${ext}`;
+}
+
+export function createClipboardImageFile(
+  blob: Blob,
+  mimeType?: string,
+  now: Date = new Date(),
+  duplicateIndex = 0
+): File {
+  const resolvedType = mimeType || blob.type || 'image/png';
+  const fileName = buildClipboardImageFileName(resolvedType, now, duplicateIndex);
+  return new File([blob], fileName, { type: resolvedType });
+}
+
+export function extractClipboardImagesFromDataTransfer(
+  clipboardData: DataTransfer | null | undefined,
+  now: Date = new Date()
+): File[] {
+  if (!clipboardData) return [];
+  const files: File[] = [];
+
+  const items = Array.from(clipboardData.items ?? []);
+  for (const item of items) {
+    if (!item.type || !item.type.startsWith('image/')) continue;
+    const blob = item.getAsFile();
+    if (!blob) continue;
+    files.push(createClipboardImageFile(blob, item.type, now, files.length));
+  }
+
+  if (files.length === 0 && clipboardData.files && clipboardData.files.length > 0) {
+    const rawFiles = Array.from(clipboardData.files);
+    for (const f of rawFiles) {
+      if (!f.type.startsWith('image/')) continue;
+      files.push(createClipboardImageFile(f, f.type, now, files.length));
+    }
+  }
+
+  return files;
+}
+
+export async function readImagesFromNavigatorClipboard(
+  now: Date = new Date()
+): Promise<
+  | { status: 'ok'; files: File[] }
+  | { status: 'empty' }
+  | { status: 'denied' }
+> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.clipboard ||
+    typeof navigator.clipboard.read !== 'function'
+  ) {
+    return { status: 'denied' };
+  }
+
+  try {
+    const clipboardItems = await navigator.clipboard.read();
+    const files: File[] = [];
+    for (const clipItem of clipboardItems) {
+      const imageMime = clipItem.types.find((t) => t.startsWith('image/'));
+      if (!imageMime) continue;
+      const blob = await clipItem.getType(imageMime);
+      files.push(createClipboardImageFile(blob, imageMime, now, files.length));
+    }
+    if (files.length === 0) {
+      return { status: 'empty' };
+    }
+    return { status: 'ok', files };
+  } catch {
+    return { status: 'denied' };
+  }
+}
+
+export async function uploadAttachmentToGoogleDriveWebhook(
+  file: File,
+  options: UploadWebhookOptions
+): Promise<AttachmentItem> {
+  const uploaded = await uploadFileToGoogleDriveWebhook(file, options);
+  const driveFileId =
+    uploaded.driveFileId ||
+    extractGoogleDriveFileId(uploaded.directImageUrl) ||
+    extractGoogleDriveFileId(uploaded.externalUrl) ||
+    extractGoogleDriveFileId(uploaded.viewUrl) ||
+    undefined;
+
+  if (driveFileId && isImageFile(uploaded.name, uploaded.mimeType)) {
+    const lh3Url = getGoogleDriveLh3ImageUrl(driveFileId);
+    const viewUrl =
+      uploaded.viewUrl || `https://drive.google.com/file/d/${driveFileId}/view`;
+    return {
+      ...uploaded,
+      driveFileId,
+      viewUrl,
+      externalUrl: uploaded.externalUrl || viewUrl,
+      directImageUrl: lh3Url,
+    };
+  }
+
+  return uploaded;
+}
+
+

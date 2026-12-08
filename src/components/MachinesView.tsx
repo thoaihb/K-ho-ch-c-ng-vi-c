@@ -394,6 +394,9 @@ export function MachinesView({
                             {profile?.tasks.length ?? 0} việc ·{' '}
                             {profile?.materials.length ?? 0} BOM ·{' '}
                             {profile?.incidents.length ?? 0} sự cố
+                            {(machine.attachments?.length ?? 0) > 0
+                              ? ` · ${machine.attachments!.length} file`
+                              : ''}
                           </div>
                         </button>
                       </td>
@@ -496,6 +499,9 @@ export function MachinesView({
                       {profile?.tasks.length ?? 0} việc ·{' '}
                       {profile?.materials.length ?? 0} BOM ·{' '}
                       {profile?.incidents.length ?? 0} sự cố ({avgProgress}%)
+                      {(machine.attachments?.length ?? 0) > 0
+                        ? ` · ${machine.attachments!.length} file`
+                        : ''}
                     </span>
                   </div>
 

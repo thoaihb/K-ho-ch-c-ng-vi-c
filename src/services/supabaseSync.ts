@@ -24,7 +24,11 @@ import {
   AUDIT_TARGET_LABELS,
   formatAuditTimestamp,
 } from '../utils/auditLog';
-import { findMachineForRecord } from '../utils/machines';
+import {
+  encodeMachineDescriptionWithAttachments,
+  findMachineForRecord,
+  parseMachineDescriptionAndAttachments,
+} from '../utils/machines';
 import {
   getDefaultMemberPermissions,
   normalizeTeamMember,
@@ -233,13 +237,17 @@ export function mapMachineFromRow(row: MachineRow): MachineProject {
   const status = MACHINE_STATUSES.includes(row.status as MachineStatus)
     ? (row.status as MachineStatus)
     : 'Đang triển khai';
+  const parsed = parseMachineDescriptionAndAttachments(row.description);
   return {
     id: row.id,
     code: row.code,
     name: row.name,
-    description: row.description ?? '',
+    description: parsed.description,
     startDate: toIsoDateOnly(row.start_date, today),
     status,
+    ...(parsed.attachments.length > 0
+      ? { attachments: parsed.attachments }
+      : {}),
     updatedAt: toIsoDateOnly(row.updated_at, today),
   };
 }
@@ -251,7 +259,10 @@ export function mapMachineToRow(
     id: machine.id,
     code: machine.code.trim(),
     name: machine.name.trim(),
-    description: machine.description ?? '',
+    description: encodeMachineDescriptionWithAttachments(
+      machine.description ?? '',
+      machine.attachments
+    ),
     start_date: toIsoDateOnly(machine.startDate, getTodayIsoDate()),
     status: machine.status,
   };

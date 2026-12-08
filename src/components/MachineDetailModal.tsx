@@ -3,7 +3,7 @@ import {
   Archive,
   ClipboardList,
   ExternalLink,
-  History,
+  Image as ImageIcon,
   Package,
   PackagePlus,
   Paperclip,
@@ -12,6 +12,8 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { isImageFile } from '../utils/imageCompressor';
+import { extractGoogleDriveFileId, getGoogleDriveLh3ImageUrl } from '../services/googleDriveWebhook';
 import {
   AttachmentItem,
   AuditLogEntry,
@@ -170,9 +172,50 @@ export function MachineDetailModal({
               Hồ sơ Máy: {machine.name}
             </h2>
             {machine.description && (
-              <p className="text-xs text-slate-600 leading-relaxed">
+              <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-line">
                 {machine.description}
               </p>
+            )}
+            {machine.attachments && machine.attachments.length > 0 && (
+              <div className="pt-1.5 flex flex-wrap items-center gap-2">
+                {machine.attachments.map((att) => {
+                  const isImg = isImageFile(att.name, att.mimeType);
+                  const driveId =
+                    att.driveFileId ||
+                    extractGoogleDriveFileId(att.viewUrl) ||
+                    extractGoogleDriveFileId(att.externalUrl);
+                  const thumbSrc =
+                    att.directImageUrl ||
+                    att.dataUrl ||
+                    (driveId ? getGoogleDriveLh3ImageUrl(driveId) : '') ||
+                    att.viewUrl ||
+                    att.externalUrl ||
+                    '';
+                  return (
+                    <button
+                      key={att.id}
+                      type="button"
+                      onClick={() => onPreviewAttachment(att)}
+                      className="inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-blue-700 bg-blue-50/80 border border-blue-200 rounded-md hover:bg-blue-100 cursor-pointer"
+                      title={att.name}
+                    >
+                      {isImg && thumbSrc ? (
+                        <img
+                          src={thumbSrc}
+                          alt={att.name}
+                          referrerPolicy="no-referrer"
+                          className="w-5 h-5 rounded object-cover border border-blue-200 shrink-0"
+                        />
+                      ) : isImg ? (
+                        <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <Paperclip className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span className="max-w-[160px] truncate">{att.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
 

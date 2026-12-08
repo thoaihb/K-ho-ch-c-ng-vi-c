@@ -74,7 +74,7 @@ export function ImageLightboxModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-slate-950/90 text-white"
+      className="fixed inset-0 z-[60] flex flex-col bg-slate-950/90 text-white"
       role="dialog"
       aria-modal="true"
       aria-label="Trình xem ảnh phóng to"

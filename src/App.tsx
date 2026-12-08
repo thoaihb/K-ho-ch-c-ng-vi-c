@@ -3016,11 +3016,13 @@ export default function App() {
         isOpen={isMachineModalOpen}
         editingMachine={editingMachine}
         existingMachines={machines}
+        driveAuth={driveAuth}
         onClose={() => {
           setIsMachineModalOpen(false);
           setEditingMachine(null);
         }}
         onSave={handleSaveMachine}
+        onOpenDriveWebhookModal={() => setIsDriveWebhookModalOpen(true)}
       />
 
       <TaskFormModal
