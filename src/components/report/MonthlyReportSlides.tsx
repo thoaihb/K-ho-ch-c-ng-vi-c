@@ -425,7 +425,7 @@ export function MonthlyReportSlides({
 
                 <div className="bg-white border border-slate-200 rounded-lg p-4 border-t-4 border-t-[#DC2626]">
                   <p className="text-xs font-bold text-slate-800">
-                    Sự cố xử lý & Tăng ca
+                    Sự cố xử lý &amp; Tăng ca
                   </p>
                   <p className="text-[11px] text-slate-500">
                     트러블 조치 / 잔업 시간
@@ -437,7 +437,19 @@ export function MonthlyReportSlides({
                       · {report.kpi.overtimeHours}h OT
                     </span>
                   </p>
-                  <p className="text-[11px] text-slate-500 mt-1.5 font-mono">
+                  <p className="text-[11px] text-slate-600 mt-1 font-mono">
+                    Tổng tháng: {report.kpi.totalIncidentsInMonth} ·{' '}
+                    <span
+                      className={
+                        report.kpi.criticalIncidentsInMonth > 0
+                          ? 'text-[#DC2626] font-bold'
+                          : 'text-slate-600'
+                      }
+                    >
+                      Lỗi nghiêm trọng: {report.kpi.criticalIncidentsInMonth}
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5 font-mono">
                     Quy đổi hệ số: {report.kpi.overtimeWeightedHours}h · Mở:{' '}
                     {report.kpi.openIncidentsCount}
                   </p>
@@ -1499,10 +1511,19 @@ export function MonthlyReportSlides({
                     <Package className="w-3.5 h-3.5" />
                     Vật tư chờ về: {report.pendingMaterials.length}
                   </span>
-                  <span className="inline-flex items-center gap-1 text-[#DC2626] font-semibold">
-                    <Wrench className="w-3.5 h-3.5" />
-                    Sự cố: {report.monthIncidents.length} (Mở:{' '}
+                  <span className="inline-flex items-center gap-1 text-slate-700 font-semibold">
+                    <Wrench className="w-3.5 h-3.5 text-slate-500" />
+                    Phát sinh tháng: {report.kpi.totalIncidentsInMonth} (Mở:{' '}
                     {report.kpi.openIncidentsCount})
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 font-bold ${
+                      report.kpi.criticalIncidentsInMonth > 0
+                        ? 'text-[#DC2626]'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    Lỗi nghiêm trọng: {report.kpi.criticalIncidentsInMonth}
                   </span>
                 </div>
               </div>

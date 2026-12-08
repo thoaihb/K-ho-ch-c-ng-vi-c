@@ -17,6 +17,7 @@ import {
   mapAttachmentToRow,
   mapAuditLogFromRow,
   mapAuditLogToInsertPayload,
+  mapIncidentFromRow,
   mapIncidentToRow,
   mapMachineFromRow,
   mapMachineToRow,
@@ -810,5 +811,72 @@ test('mapMemberToRow and mapMemberFromRow round-trip assign_assignee permissions
   assert.equal(roundTrip.permissions?.audit?.assign_assignee, false);
   assert.equal(roundTrip.permissions?.summary?.assign_assignee, false);
 });
+
+test('mapIncidentToRow and mapIncidentFromRow sync severity natively and via schema-safe resolution fallback', () => {
+  const validMachines = new Set(['mac-1']);
+  const validMembers = new Set(['mem-1']);
+
+  const criticalIncident = {
+    id: 'inc-crit-1',
+    occurredAt: '2026-12-05',
+    repairTime: '14:00 - 16:00',
+    machineId: 'mac-1',
+    machineName: 'Máy 01',
+    description: 'Dừng dây chuyền đột ngột',
+    resolution: 'Thay biến tần mới',
+    assigneeId: 'mem-1',
+    status: 'Đang xử lý' as const,
+    severity: 'critical' as const,
+    attachments: [],
+  };
+
+  // Mode 1: DB has severity column
+  const nativeRow = mapIncidentToRow(criticalIncident, validMachines, validMembers, {
+    includeSeverityCol: true,
+  });
+  assert.equal(nativeRow.severity, 'critical');
+  assert.equal(nativeRow.resolution, 'Thay biến tần mới');
+  const fromNative = mapIncidentFromRow(nativeRow, []);
+  assert.equal(fromNative.severity, 'critical');
+  assert.equal(fromNative.resolution, 'Thay biến tần mới');
+
+  // Mode 2: Legacy DB without severity column encodes cleanly into resolution marker
+  const fallbackRow = mapIncidentToRow(criticalIncident, validMachines, validMembers, {
+    includeSeverityCol: false,
+  });
+  assert.equal('severity' in fallbackRow, false);
+  assert.ok(fallbackRow.resolution.includes('<!--INC_META:'));
+  const fromFallback = mapIncidentFromRow(fallbackRow, []);
+  assert.equal(fromFallback.severity, 'critical');
+  assert.equal(fromFallback.resolution, 'Thay biến tần mới');
+
+  // Switching back to normal clears marker
+  const normalFallbackRow = mapIncidentToRow(
+    { ...criticalIncident, severity: 'normal', resolution: fallbackRow.resolution },
+    validMachines,
+    validMembers,
+    { includeSeverityCol: false }
+  );
+  assert.equal(normalFallbackRow.resolution, 'Thay biến tần mới');
+  assert.equal(mapIncidentFromRow(normalFallbackRow, []).severity, 'normal');
+
+  // Legacy row missing both severity column and marker defaults to normal
+  const legacyMapped = mapIncidentFromRow(
+    {
+      id: 'inc-legacy-row',
+      occurred_at: '2026-11-10',
+      repair_time: '',
+      machine_id: 'mac-1',
+      machine_name: 'Máy 01',
+      description: 'Cảnh báo nhẹ',
+      resolution: 'Đã kiểm tra',
+      assignee_id: 'mem-1',
+      status: 'Đã khắc phục',
+    },
+    []
+  );
+  assert.equal(legacyMapped.severity, 'normal');
+});
+
 
 

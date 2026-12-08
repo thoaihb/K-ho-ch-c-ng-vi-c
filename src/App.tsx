@@ -80,6 +80,7 @@ import {
   AuditLogEntry,
   AuditTargetType,
   DriveAuthProps,
+  INCIDENT_SEVERITY_LABELS,
   IncidentEntry,
   IncidentStatus,
   MachineProject,
@@ -103,6 +104,7 @@ import {
 import {
   createIncidentId,
   createMaterialId,
+  getIncidentSeverity,
   loadIncidentsFromStorage,
   loadMaterialsFromStorage,
 } from './utils/operations';
@@ -2445,12 +2447,14 @@ export default function App() {
           prev.map((entry) => (entry.id === existingId ? updated : entry))
         );
         setSupabaseError(null);
+        const severityLabel =
+          INCIDENT_SEVERITY_LABELS[getIncidentSeverity(updated)];
         logAudit(
           'update',
           'incident',
           existingId,
           data.machineName,
-          `Cập nhật sự cố máy "${data.machineName}": Trạng thái ${data.status}`,
+          `Cập nhật sự cố máy "${data.machineName}" (${severityLabel}): Trạng thái ${data.status}`,
           machine?.code,
           machineName
         );
@@ -2466,12 +2470,14 @@ export default function App() {
         await syncUpsertIncident(created);
         setIncidents((prev) => [created, ...prev]);
         setSupabaseError(null);
+        const severityLabel =
+          INCIDENT_SEVERITY_LABELS[getIncidentSeverity(created)];
         logAudit(
           'create',
           'incident',
           created.id,
           created.machineName,
-          `Báo cáo sự cố mới máy "${created.machineName}": ${created.description}`,
+          `Báo cáo sự cố mới máy "${created.machineName}" (${severityLabel}): ${created.description}`,
           machine?.code,
           machineName
         );

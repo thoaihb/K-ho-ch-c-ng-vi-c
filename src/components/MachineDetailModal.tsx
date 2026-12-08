@@ -17,6 +17,7 @@ import { extractGoogleDriveFileId, getGoogleDriveLh3ImageUrl } from '../services
 import {
   AttachmentItem,
   AuditLogEntry,
+  INCIDENT_SEVERITY_LABELS,
   IncidentEntry,
   MachineProject,
   MaterialItem,
@@ -29,6 +30,7 @@ import {
   computeMachineProfile,
 } from '../utils/machines';
 import { normalizeMaterialUnit, sanitizeSafeHttpUrl } from '../utils/materialExcel';
+import { getIncidentSeverity } from '../utils/operations';
 import { clampProgress, formatDateVi, formatFileSize } from '../utils/workplan';
 import {
   BomPickerSourceTab,
@@ -564,6 +566,7 @@ export function MachineDetailModal({
                         Cách khắc phục
                       </th>
                       <th className="py-2.5 px-3 w-32">Người xử lý</th>
+                      <th className="py-2.5 px-3 w-28 whitespace-nowrap">Cấp độ</th>
                       <th className="py-2.5 px-3 w-28">Trạng thái</th>
                       <th className="py-2.5 px-3 w-36">File đính kèm</th>
                     </tr>
@@ -572,9 +575,19 @@ export function MachineDetailModal({
                     {profile.incidents.map((inc) => {
                       const member = memberMap.get(inc.assigneeId);
                       const atts = inc.attachments ?? [];
+                      const isCritical = getIncidentSeverity(inc) === 'critical';
                       return (
-                        <tr key={inc.id} className="align-top">
-                          <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
+                        <tr
+                          key={inc.id}
+                          className={`align-top ${
+                            isCritical ? 'bg-red-50/40' : ''
+                          }`}
+                        >
+                          <td
+                            className={`py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap ${
+                              isCritical ? 'border-l-4 border-l-[#DC2626]' : ''
+                            }`}
+                          >
                             {formatDateVi(inc.occurredAt)}
                           </td>
                           <td className="py-2.5 px-3 font-mono text-slate-800 whitespace-nowrap">
@@ -588,6 +601,17 @@ export function MachineDetailModal({
                           </td>
                           <td className="py-2.5 px-3 font-medium text-slate-900">
                             {member ? member.name : 'Chưa phân công'}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            {isCritical ? (
+                              <span className="inline-block px-2 py-0.5 text-[11px] font-bold rounded bg-[#DC2626] text-white">
+                                {INCIDENT_SEVERITY_LABELS.critical}
+                              </span>
+                            ) : (
+                              <span className="inline-block px-2 py-0.5 text-[11px] font-medium rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                {INCIDENT_SEVERITY_LABELS.normal}
+                              </span>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 whitespace-nowrap">
                             <span

@@ -6,6 +6,7 @@ import {
   TeamMember,
   WorkTask,
 } from '../types/workplan';
+import { getIncidentSeverity } from './operations';
 import {
   calculateWeightedHours,
   roundHours,
@@ -65,6 +66,7 @@ export interface KpiMetrics {
 
   incidentsCount: number;
   totalIncidents?: number;
+  criticalIncidentsCount?: number;
   openIncidentsCount: number;
   resolvedIncidentsCount: number;
 }
@@ -401,6 +403,9 @@ export function computeKpiMetrics(
     (i) => i.status === 'Đã khắc phục'
   ).length;
   const openIncidentsCount = filteredIncidents.length - resolvedIncidentsCount;
+  const criticalIncidentsCount = filteredIncidents.filter(
+    (i) => getIncidentSeverity(i) === 'critical'
+  ).length;
 
   const totalTasksDeltaPct = calcDeltaPct(totalTasks, prevTotalTasks);
   const completionRatePct =
@@ -429,6 +434,7 @@ export function computeKpiMetrics(
     overtimeDeltaPct: calcDeltaPct(overtimeHours, prevOvertimeHours),
     incidentsCount: filteredIncidents.length,
     totalIncidents: filteredIncidents.length,
+    criticalIncidentsCount,
     openIncidentsCount,
     resolvedIncidentsCount,
   };

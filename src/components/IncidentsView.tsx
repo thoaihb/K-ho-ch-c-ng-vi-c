@@ -5,17 +5,20 @@ import {
   CheckCircle2,
   Circle,
   Eye,
+  Info,
   Paperclip,
   Pencil,
   Plus,
   RotateCcw,
   Search,
+  ShieldAlert,
   Trash2,
   Wrench,
   X,
 } from 'lucide-react';
 import {
   AttachmentItem,
+  INCIDENT_SEVERITY_LABELS,
   INCIDENT_STATUSES,
   IncidentEntry,
   IncidentFilter,
@@ -24,7 +27,11 @@ import {
   TeamMember,
 } from '../types/workplan';
 import { findMachineForRecord, normalizeMachineName } from '../utils/machines';
-import { computeIncidentStats, filterIncidents } from '../utils/operations';
+import {
+  computeIncidentStats,
+  filterIncidents,
+  getIncidentSeverity,
+} from '../utils/operations';
 import { formatDateVi, formatFileSize } from '../utils/workplan';
 import { hasPermission } from '../utils/rbac';
 
@@ -75,6 +82,7 @@ export function IncidentsView({
 
   const [filter, setFilter] = useState<IncidentFilter>({
     status: 'all',
+    severity: 'all',
     assigneeId: 'all',
     machineId: 'all',
     search: '',
@@ -113,16 +121,17 @@ export function IncidentsView({
 
   const hasActiveFilter =
     filter.status !== 'all' ||
+    (filter.severity && filter.severity !== 'all') ||
     filter.assigneeId !== 'all' ||
     filter.machineId !== 'all' ||
     filter.search.trim().length > 0;
 
   return (
     <div className="space-y-5">
-      {/* 4 Soft Gradient Tiered KPI Cards */}
+      {/* 5 Soft Gradient Tiered KPI Cards */}
       <section
         aria-label="Thống kê sự cố kỹ thuật"
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"
       >
         {/* Thẻ 1 – Tổng số sự cố */}
         <div className="bg-gradient-to-br from-slate-50 to-indigo-50/70 border border-indigo-200/70 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
@@ -141,7 +150,26 @@ export function IncidentsView({
           </div>
         </div>
 
-        {/* Thẻ 2 – Đang xử lý */}
+        {/* Thẻ 2 – Lỗi nghiêm trọng */}
+        <div className="bg-gradient-to-br from-rose-50 to-red-100/60 border border-red-300/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
+          <div>
+            <p className="text-xs font-semibold text-[#DC2626]">Lỗi nghiêm trọng</p>
+            <p
+              data-testid="incidents-critical-count"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-[#DC2626]"
+            >
+              {stats.critical}
+            </p>
+            <p className="mt-1.5 text-xs text-red-700/90 font-medium">
+              Dừng chuyền / mất an toàn
+            </p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+            <ShieldAlert className="w-5 h-5" aria-hidden="true" />
+          </div>
+        </div>
+
+        {/* Thẻ 3 – Đang xử lý */}
         <div className="bg-gradient-to-br from-red-50/90 to-rose-50/70 border border-red-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
           <div>
             <p className="text-xs font-semibold text-red-700">Đang xử lý</p>
@@ -155,7 +183,7 @@ export function IncidentsView({
           </div>
         </div>
 
-        {/* Thẻ 3 – Theo dõi thêm */}
+        {/* Thẻ 4 – Theo dõi thêm */}
         <div className="bg-gradient-to-br from-amber-50/90 to-orange-50/70 border border-amber-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
           <div>
             <p className="text-xs font-semibold text-amber-700">Theo dõi thêm</p>
@@ -169,7 +197,7 @@ export function IncidentsView({
           </div>
         </div>
 
-        {/* Thẻ 4 – Đã khắc phục */}
+        {/* Thẻ 5 – Đã khắc phục */}
         <div className="bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border border-emerald-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
           <div>
             <p className="text-xs font-semibold text-emerald-700">Đã khắc phục</p>
@@ -210,6 +238,46 @@ export function IncidentsView({
                   }`}
                 >
                   {st === 'all' ? 'Tất cả' : st}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            role="group"
+            aria-label="Lọc theo cấp độ lỗi"
+            className="inline-flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg"
+          >
+            {(
+              [
+                { value: 'all', label: 'Tất cả mức độ' },
+                { value: 'critical', label: 'Lỗi nghiêm trọng' },
+                { value: 'normal', label: 'Bình thường' },
+              ] as const
+            ).map((opt) => {
+              const active = (filter.severity ?? 'all') === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    setFilter((prev) => ({ ...prev, severity: opt.value }))
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? opt.value === 'critical'
+                        ? 'bg-red-600 text-white shadow-xs font-semibold'
+                        : 'bg-white text-slate-900 shadow-xs font-semibold'
+                      : opt.value === 'critical'
+                      ? 'text-red-700 hover:bg-red-50'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {opt.value === 'critical' && (
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{opt.label}</span>
                 </button>
               );
             })}
@@ -297,6 +365,7 @@ export function IncidentsView({
               onClick={() =>
                 setFilter({
                   status: 'all',
+                  severity: 'all',
                   assigneeId: 'all',
                   machineId: 'all',
                   search: '',
@@ -332,7 +401,7 @@ export function IncidentsView({
           </h2>
           <p className="mt-1.5 text-sm text-slate-500 max-w-md mx-auto">
             {entries.length > 0
-              ? 'Thử thay đổi bộ lọc trạng thái, người xử lý hoặc từ khóa.'
+              ? 'Thử thay đổi bộ lọc trạng thái, cấp độ lỗi, người xử lý hoặc từ khóa.'
               : 'Ghi nhận lỗi phát sinh và phương án khắc phục trong quá trình lắp ráp, chạy thử.'}
           </p>
           <div className="mt-5">
@@ -342,6 +411,7 @@ export function IncidentsView({
                 onClick={() =>
                   setFilter({
                     status: 'all',
+                    severity: 'all',
                     assigneeId: 'all',
                     machineId: 'all',
                     search: '',
@@ -391,6 +461,9 @@ export function IncidentsView({
                   <th scope="col" className="py-3.5 px-3 w-32">
                     Người xử lý
                   </th>
+                  <th scope="col" className="py-3.5 px-3 w-32 whitespace-nowrap">
+                    Cấp độ lỗi
+                  </th>
                   <th scope="col" className="py-3.5 px-3 w-36">
                     Trạng thái
                   </th>
@@ -411,12 +484,28 @@ export function IncidentsView({
                     entry.machineName
                   );
                   const attachments = entry.attachments ?? [];
+                  const severity = getIncidentSeverity(entry);
+                  const isCritical = severity === 'critical';
+                  const isUnresolvedCritical =
+                    isCritical && entry.status !== 'Đã khắc phục';
                   return (
                     <tr
                       key={entry.id}
-                      className="align-top hover:bg-blue-50/30 transition-colors"
+                      className={`align-top transition-colors ${
+                        isUnresolvedCritical
+                          ? 'bg-red-50/45 hover:bg-red-50/75'
+                          : isCritical
+                          ? 'bg-red-50/20 hover:bg-red-50/45'
+                          : 'hover:bg-blue-50/30'
+                      }`}
                     >
-                      <td className="py-3.5 px-3 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
+                      <td
+                        className={`py-3.5 px-3 text-center font-mono tabular-nums text-xs font-semibold ${
+                          isCritical
+                            ? 'border-l-4 border-l-[#DC2626] text-red-700'
+                            : 'text-slate-500'
+                        }`}
+                      >
                         {idx + 1}
                       </td>
                       <td className="py-3.5 px-3 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
@@ -465,6 +554,19 @@ export function IncidentsView({
                         ) : (
                           <span className="text-xs text-slate-400">
                             Chưa phân công
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-2.5 whitespace-nowrap">
+                        {isCritical ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-md bg-[#DC2626] text-white shadow-2xs whitespace-nowrap">
+                            <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>{INCIDENT_SEVERITY_LABELS.critical}</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
+                            <Info className="w-3 h-3 shrink-0 text-blue-600" aria-hidden="true" />
+                            <span>{INCIDENT_SEVERITY_LABELS.normal}</span>
                           </span>
                         )}
                       </td>
@@ -585,14 +687,36 @@ export function IncidentsView({
                 entry.machineId,
                 entry.machineName
               );
+              const severity = getIncidentSeverity(entry);
+              const isCritical = severity === 'critical';
               return (
-                <article key={entry.id} className="p-4 space-y-2.5">
+                <article
+                  key={entry.id}
+                  className={`p-4 space-y-2.5 ${
+                    isCritical
+                      ? 'border-l-4 border-l-[#DC2626] bg-red-50/35'
+                      : ''
+                  }`}
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-xs font-mono text-slate-500">
-                        STT #{idx + 1} · {formatDateVi(entry.occurredAt)}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-mono text-slate-500">
+                          STT #{idx + 1} · {formatDateVi(entry.occurredAt)}
+                        </span>
+                        {isCritical ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded bg-[#DC2626] text-white">
+                            <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                            <span>{INCIDENT_SEVERITY_LABELS.critical}</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded bg-slate-100 text-slate-700 border border-slate-200">
+                            <Info className="w-3 h-3 text-blue-600" aria-hidden="true" />
+                            <span>{INCIDENT_SEVERITY_LABELS.normal}</span>
+                          </span>
+                        )}
                       </div>
-                      <h3 className="mt-0.5 text-sm font-semibold text-slate-900">
+                      <h3 className="mt-1 text-sm font-semibold text-slate-900">
                         {linkedMachine ? (
                           <button
                             type="button"

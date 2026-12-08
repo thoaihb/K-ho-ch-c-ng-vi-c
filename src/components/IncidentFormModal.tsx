@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Circle,
   Cloud,
@@ -7,6 +8,7 @@ import {
   FileText,
   HardDrive,
   Image as ImageIcon,
+  Info,
   Layers,
   Loader2,
   Paperclip,
@@ -18,13 +20,17 @@ import {
 import {
   AttachmentItem,
   DriveAuthProps,
+  INCIDENT_SEVERITIES,
+  INCIDENT_SEVERITY_LABELS,
   INCIDENT_STATUSES,
   IncidentEntry,
+  IncidentSeverity,
   IncidentStatus,
   MachineProject,
   TeamMember,
 } from '../types/workplan';
 import { findMachineForRecord } from '../utils/machines';
+import { normalizeIncidentSeverity } from '../utils/operations';
 import { formatFileSize, getTodayIsoDate } from '../utils/workplan';
 import { canAssignAssignee } from '../utils/rbac';
 import { DrivePickerModal } from './DrivePickerModal';
@@ -85,6 +91,7 @@ export function IncidentFormModal({
   const [resolution, setResolution] = useState('');
   const [assigneeId, setAssigneeId] = useState('');
   const [status, setStatus] = useState<IncidentStatus>('Đang xử lý');
+  const [severity, setSeverity] = useState<IncidentSeverity>('normal');
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
   const [customFileName, setCustomFileName] = useState('');
   const [fileNotice, setFileNotice] = useState('');
@@ -127,6 +134,7 @@ export function IncidentFormModal({
       setResolution(editingEntry.resolution);
       setAssigneeId(editingEntry.assigneeId);
       setStatus(editingEntry.status);
+      setSeverity(normalizeIncidentSeverity(editingEntry.severity));
       setAttachments(editingEntry.attachments ?? []);
     } else {
       const preselected = defaultMachineId
@@ -148,6 +156,7 @@ export function IncidentFormModal({
       setResolution('');
       setAssigneeId(defaultAssignee);
       setStatus('Đang xử lý');
+      setSeverity('normal');
       setAttachments([]);
     }
     setCustomFileName('');
@@ -278,6 +287,7 @@ export function IncidentFormModal({
         resolution: resolution.trim(),
         assigneeId,
         status,
+        severity,
         attachments,
       },
       editingEntry?.id
@@ -291,7 +301,7 @@ export function IncidentFormModal({
       aria-modal="true"
       aria-labelledby="incident-modal-title"
     >
-      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
+      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
           <h2
             id="incident-modal-title"
@@ -610,43 +620,94 @@ export function IncidentFormModal({
             )}
           </div>
 
-          <div>
-            <span className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Trạng thái xử lý <span className="text-red-600">*</span>
-            </span>
-            <div
-              role="radiogroup"
-              aria-label="Chọn trạng thái sự cố"
-              className="grid grid-cols-3 gap-2"
-            >
-              {INCIDENT_STATUSES.map((opt) => {
-                const selected = status === opt;
-                return (
-                  <button
-                    key={opt}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    onClick={() => setStatus(opt)}
-                    className={`flex items-center justify-center gap-1.5 h-10 px-2.5 text-xs rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-                      selected
-                        ? opt === 'Đã khắc phục'
-                          ? 'bg-emerald-50 border-emerald-300 text-emerald-800 font-semibold'
-                          : opt === 'Theo dõi thêm'
-                          ? 'bg-amber-50 border-amber-300 text-amber-800 font-semibold'
-                          : 'bg-red-50 border-red-300 text-red-800 font-semibold'
-                        : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {selected ? (
-                      <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <Circle className="w-3.5 h-3.5 shrink-0 text-slate-300" aria-hidden="true" />
-                    )}
-                    <span>{opt}</span>
-                  </button>
-                );
-              })}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+            <div className="md:col-span-5">
+              <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Cấp độ lỗi <span className="text-red-600">*</span>
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="Chọn cấp độ lỗi"
+                className="grid grid-cols-2 gap-2"
+              >
+                {INCIDENT_SEVERITIES.map((sev) => {
+                  const selected = severity === sev;
+                  const isCritical = sev === 'critical';
+                  return (
+                    <button
+                      key={sev}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setSeverity(sev)}
+                      className={`flex items-center justify-center gap-1.5 h-10 px-2.5 text-xs rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                        selected
+                          ? isCritical
+                            ? 'bg-red-50 border-red-400 text-[#DC2626] font-semibold ring-1 ring-red-200'
+                            : 'bg-amber-50 border-amber-300 text-amber-800 font-semibold'
+                          : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {isCritical ? (
+                        <AlertTriangle
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            selected ? 'text-[#DC2626]' : 'text-red-400'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Info
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            selected ? 'text-[#D97706]' : 'text-amber-500'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{INCIDENT_SEVERITY_LABELS[sev]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="md:col-span-7">
+              <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Trạng thái xử lý <span className="text-red-600">*</span>
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="Chọn trạng thái sự cố"
+                className="grid grid-cols-3 gap-2"
+              >
+                {INCIDENT_STATUSES.map((opt) => {
+                  const selected = status === opt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setStatus(opt)}
+                      className={`flex items-center justify-center gap-1.5 h-10 px-2.5 text-xs rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                        selected
+                          ? opt === 'Đã khắc phục'
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-800 font-semibold'
+                            : opt === 'Theo dõi thêm'
+                            ? 'bg-amber-50 border-amber-300 text-amber-800 font-semibold'
+                            : 'bg-red-50 border-red-300 text-red-800 font-semibold'
+                          : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {selected ? (
+                        <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Circle className="w-3.5 h-3.5 shrink-0 text-slate-300" aria-hidden="true" />
+                      )}
+                      <span>{opt}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 

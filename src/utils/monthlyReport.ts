@@ -1,5 +1,6 @@
 import {
   IncidentEntry,
+  IncidentSeverity,
   MachineProject,
   MaterialItem,
   OvertimeEntry,
@@ -7,6 +8,7 @@ import {
   WorkTask,
 } from '../types/workplan';
 import { isRecordLinkedToMachine } from './machines';
+import { getIncidentSeverity } from './operations';
 import { calculateWeightedHours, roundHours } from './overtime';
 import { getTaskAssignees } from './rbac';
 import { splitMaterialsAndSpareParts } from './spareParts';
@@ -116,8 +118,10 @@ export interface MonthlyKpiStats {
   deliveredProjects: number;
   avgSixStageProgressPct: number;
   totalIncidentsInMonth: number;
+  criticalIncidentsInMonth: number;
   resolvedIncidentsInMonth: number;
   openIncidentsCount: number;
+  criticalOpenIncidentsCount: number;
   overtimeHours: number;
   overtimeWeightedHours: number;
   excludedJigCount: number;
@@ -194,6 +198,7 @@ export interface IncidentReportItem {
   description: string;
   solution: string;
   occurredAt: string;
+  severity: IncidentSeverity;
   status: IncidentEntry['status'];
   assigneeName: string;
 }
@@ -958,11 +963,17 @@ export function buildMonthlyReportData(params: {
     return inc.occurredAt >= periodStart && inc.occurredAt <= periodEnd;
   });
 
+  const criticalIncidentsInMonth = incidentsStrictlyInMonth.filter(
+    (i) => getIncidentSeverity(i) === 'critical'
+  ).length;
   const resolvedIncidentsInMonth = incidentsStrictlyInMonth.filter(
     (i) => i.status === 'Đã khắc phục'
   ).length;
   const openIncidentsCount = filteredIncidents.filter(
     (i) => i.status !== 'Đã khắc phục'
+  ).length;
+  const criticalOpenIncidentsCount = filteredIncidents.filter(
+    (i) => i.status !== 'Đã khắc phục' && getIncidentSeverity(i) === 'critical'
   ).length;
 
   const kpi: MonthlyKpiStats = {
@@ -981,8 +992,10 @@ export function buildMonthlyReportData(params: {
     deliveredProjects,
     avgSixStageProgressPct,
     totalIncidentsInMonth: incidentsStrictlyInMonth.length,
+    criticalIncidentsInMonth,
     resolvedIncidentsInMonth,
     openIncidentsCount,
+    criticalOpenIncidentsCount,
     overtimeHours,
     overtimeWeightedHours,
     excludedJigCount: 0,
@@ -1164,6 +1177,7 @@ export function buildMonthlyReportData(params: {
     description: inc.description,
     solution: inc.resolution,
     occurredAt: inc.occurredAt,
+    severity: getIncidentSeverity(inc),
     status: inc.status,
     assigneeName: memberNameMap.get(inc.assigneeId) || 'Kỹ sư AUTO 1',
   }));
@@ -1217,14 +1231,14 @@ export function buildMonthlyReportData(params: {
     .slice(0, 3)
     .map(
       (i) =>
-        `  - ${i.machineName} (${formatDateVi(i.occurredAt)}): ${i.description} → ${i.status}`
+        `  - ${i.severity === 'critical' ? '[NGHIÊM TRỌNG] ' : ''}${i.machineName} (${formatDateVi(i.occurredAt)}): ${i.description} → ${i.status}`
     )
     .join('\n');
 
   const defaultIssuesAndMaterialsText = [
     `1. Vật tư chờ đặt / chờ về kho (${pendingMaterials.length} mục) · 자재 대기 현황:`,
     topMatSummary || '  - Toàn bộ vật tư BOM hiện tại đã về kho đầy đủ.',
-    `2. Sự cố kỹ thuật & Điểm nghẽn (${monthIncidents.length} sự cố, ${openIncidentsCount} đang mở) · 트러블 현황:`,
+    `2. Sự cố kỹ thuật & Điểm nghẽn (Tổng tháng: ${incidentsStrictlyInMonth.length} sự cố · Lỗi nghiêm trọng: ${criticalIncidentsInMonth} · Đang mở: ${openIncidentsCount}) · 트러블 현황:`,
     topIncSummary || '  - Không ghi nhận sự cố tồn đọng nghiêm trọng.',
     overdueTasks > 0
       ? `3. Công việc quá hạn cần ưu tiên: ${overdueTasks} đầu việc chậm mốc mục tiêu.`

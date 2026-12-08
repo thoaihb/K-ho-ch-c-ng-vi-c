@@ -5,6 +5,7 @@ import {
   AuditTargetType,
   INCIDENT_STATUSES,
   IncidentEntry,
+  IncidentSeverity,
   IncidentStatus,
   MACHINE_STATUSES,
   MATERIAL_STATUSES,
@@ -29,6 +30,7 @@ import {
   findMachineForRecord,
   parseMachineDescriptionAndAttachments,
 } from '../utils/machines';
+import { normalizeIncidentSeverity } from '../utils/operations';
 import {
   getDefaultMemberPermissions,
   normalizeTeamMember,
@@ -159,6 +161,7 @@ export interface IncidentRow {
   resolution: string;
   assignee_id: string | null;
   status: string;
+  severity?: string | null;
 }
 
 export interface AttachmentRow {
@@ -480,6 +483,57 @@ export function mapMaterialToRow(
   });
 }
 
+const INCIDENT_META_REGEX = /\n?<!--INC_META:([\s\S]*?)-->\s*$/;
+
+export function stripIncidentSeverityMarker(rawResolution: string): string {
+  return (rawResolution || '').replace(INCIDENT_META_REGEX, '').trimEnd();
+}
+
+export function encodeIncidentResolutionWithSeverity(
+  resolution: string,
+  severity: IncidentSeverity
+): string {
+  const cleanRes = stripIncidentSeverityMarker(resolution);
+  if (severity !== 'critical') {
+    return cleanRes;
+  }
+  const meta = `<!--INC_META:${JSON.stringify({ severity: 'critical' })}-->`;
+  return cleanRes ? `${cleanRes}\n${meta}` : meta;
+}
+
+export function parseIncidentResolutionAndSeverity(
+  rawResolution: string | null | undefined,
+  rawSeverityCol?: unknown
+): { resolution: string; severity: IncidentSeverity } {
+  const text = typeof rawResolution === 'string' ? rawResolution : '';
+  const match = INCIDENT_META_REGEX.exec(text);
+  let markerSeverity: IncidentSeverity | undefined;
+  const cleanResolution = match
+    ? text.slice(0, match.index).trimEnd()
+    : text;
+
+  if (match?.[1]) {
+    try {
+      const parsed = JSON.parse(match[1]) as { severity?: unknown };
+      if (parsed && parsed.severity !== undefined) {
+        markerSeverity = normalizeIncidentSeverity(parsed.severity);
+      }
+    } catch {
+      // Ignore malformed marker gracefully
+    }
+  }
+
+  const colSeverity =
+    typeof rawSeverityCol === 'string' && rawSeverityCol.trim()
+      ? normalizeIncidentSeverity(rawSeverityCol)
+      : undefined;
+
+  return {
+    resolution: cleanResolution,
+    severity: colSeverity ?? markerSeverity ?? 'normal',
+  };
+}
+
 export function mapIncidentFromRow(
   row: IncidentRow,
   attachments: AttachmentItem[]
@@ -488,6 +542,10 @@ export function mapIncidentFromRow(
   const status = INCIDENT_STATUSES.includes(row.status as IncidentStatus)
     ? (row.status as IncidentStatus)
     : 'Đang xử lý';
+  const parsed = parseIncidentResolutionAndSeverity(
+    row.resolution,
+    row.severity
+  );
   return {
     id: row.id,
     occurredAt: toIsoDateOnly(row.occurred_at, today),
@@ -495,9 +553,10 @@ export function mapIncidentFromRow(
     ...(row.machine_id ? { machineId: row.machine_id } : {}),
     machineName: row.machine_name,
     description: row.description,
-    resolution: row.resolution ?? '',
+    resolution: parsed.resolution,
     assigneeId: row.assignee_id ?? '',
     status,
+    severity: parsed.severity,
     attachments,
   };
 }
@@ -505,7 +564,8 @@ export function mapIncidentFromRow(
 export function mapIncidentToRow(
   entry: IncidentEntry,
   validMachineIds?: Set<string>,
-  validMemberIds?: Set<string>
+  validMemberIds?: Set<string>,
+  options?: { includeSeverityCol?: boolean }
 ): IncidentRow {
   const today = getTodayIsoDate();
   const machineId =
@@ -518,18 +578,27 @@ export function mapIncidentToRow(
     (!validMemberIds || validMemberIds.has(entry.assigneeId))
       ? entry.assigneeId
       : null;
+  const severity = normalizeIncidentSeverity(entry.severity);
+  const includeSeverityCol =
+    options?.includeSeverityCol ?? detectedIncidentHasSeverityCol !== false;
 
-  return {
+  const row: IncidentRow = {
     id: entry.id,
     occurred_at: toIsoDateOnly(entry.occurredAt, today),
     repair_time: entry.repairTime ?? '',
     machine_id: machineId,
     machine_name: entry.machineName.trim(),
     description: entry.description.trim(),
-    resolution: entry.resolution ?? '',
+    resolution: includeSeverityCol
+      ? stripIncidentSeverityMarker(entry.resolution ?? '')
+      : encodeIncidentResolutionWithSeverity(entry.resolution ?? '', severity),
     assignee_id: assigneeId,
     status: entry.status,
   };
+  if (includeSeverityCol) {
+    row.severity = severity;
+  }
+  return row;
 }
 
 export function assembleWorkspaceFromRows(rows: {
@@ -660,13 +729,21 @@ export async function fetchWorkspaceFromSupabase(): Promise<SupabaseFetchResult 
     );
   }
 
+  const incidentRows = (incidentsRes.data ?? []) as IncidentRow[];
+  if (incidentRows.length > 0) {
+    detectedIncidentHasSeverityCol = Object.prototype.hasOwnProperty.call(
+      incidentRows[0],
+      'severity'
+    );
+  }
+
   return assembleWorkspaceFromRows({
     members: (membersRes.data ?? []) as TeamMemberRow[],
     machines: (machinesRes.data ?? []) as MachineRow[],
     tasks: (tasksRes.data ?? []) as WorkTaskRow[],
     overtimeEntries: (overtimeRes.data ?? []) as OvertimeRow[],
     materials: materialRows,
-    incidents: (incidentsRes.data ?? []) as IncidentRow[],
+    incidents: incidentRows,
     attachments: (attachmentsRes.data ?? []) as AttachmentRow[],
   });
 }
@@ -983,7 +1060,9 @@ export function buildSupabaseInsertSql(snapshot: WorkspaceSnapshot): string {
         r.machine_id,
         r.machine_name,
         r.description,
-        r.resolution,
+        r.severity === 'critical'
+          ? encodeIncidentResolutionWithSeverity(r.resolution, 'critical')
+          : r.resolution,
         r.assignee_id,
         r.status,
       ]),
@@ -1115,13 +1194,27 @@ export async function pushWorkspaceToSupabase(
     );
   }
 
-  if (prepared.incidents.length > 0) {
-    const { error } = await client
-      .from('incidents')
-      .upsert(prepared.incidents, { onConflict: 'id' });
-    if (error) {
-      throw new Error(formatSupabaseError(error, 'Lỗi đồng bộ nhật ký sự cố'));
-    }
+  if (snapshot.incidents.length > 0) {
+    const validMachineIdSet = new Set(prepared.machines.map((m) => m.id));
+    const validMemberIdSet = new Set(prepared.members.map((m) => m.id));
+    const resolvedIncidents = snapshot.incidents
+      .map((inc) => {
+        const resolvedMachine = findMachineForRecord(
+          snapshot.machines,
+          inc.machineId,
+          inc.machineName
+        );
+        return resolvedMachine ? { ...inc, machineId: resolvedMachine.id } : inc;
+      })
+      .filter((inc) => inc.machineName.trim() && inc.description.trim());
+
+    await upsertIncidentRowsResilient(
+      client,
+      resolvedIncidents,
+      validMachineIdSet,
+      validMemberIdSet,
+      'Lỗi đồng bộ nhật ký sự cố'
+    );
   }
 
   if (prepared.attachments.length > 0) {
@@ -1488,6 +1581,66 @@ const OPTIONAL_MATERIAL_COLUMNS = new Set([
 ]);
 
 let detectedMaterialHasSupplierCol: boolean | null = null;
+let detectedIncidentHasSeverityCol: boolean | null = null;
+
+export function isMissingIncidentSeverityColumnError(
+  info: SupabaseRawErrorInfo
+): boolean {
+  const combined = `${info.message} ${info.details} ${info.hint}`.toLowerCase();
+  const isMissingCol =
+    info.code === 'PGRST204' ||
+    info.code === '42703' ||
+    combined.includes('could not find') ||
+    combined.includes('does not exist');
+  return isMissingCol && combined.includes('severity');
+}
+
+async function upsertIncidentRowsResilient(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  entries: IncidentEntry[],
+  validMachineIds: Set<string> | undefined,
+  validMemberIds: Set<string> | undefined,
+  contextMessage: string
+): Promise<void> {
+  if (entries.length === 0) return;
+
+  const includeSeverity = detectedIncidentHasSeverityCol !== false;
+  const rows = entries.map((entry) =>
+    mapIncidentToRow(entry, validMachineIds, validMemberIds, {
+      includeSeverityCol: includeSeverity,
+    })
+  );
+
+  const { error } = await client
+    .from('incidents')
+    .upsert(rows, { onConflict: 'id' });
+
+  if (!error) {
+    if (includeSeverity) {
+      detectedIncidentHasSeverityCol = true;
+    }
+    return;
+  }
+
+  const info = extractSupabaseErrorInfo(error);
+  if (includeSeverity && isMissingIncidentSeverityColumnError(info)) {
+    detectedIncidentHasSeverityCol = false;
+    const fallbackRows = entries.map((entry) =>
+      mapIncidentToRow(entry, validMachineIds, validMemberIds, {
+        includeSeverityCol: false,
+      })
+    );
+    const { error: fallbackError } = await client
+      .from('incidents')
+      .upsert(fallbackRows, { onConflict: 'id' });
+    if (fallbackError) {
+      throw new Error(formatSupabaseError(fallbackError, contextMessage));
+    }
+    return;
+  }
+
+  throw new Error(formatSupabaseError(error, contextMessage));
+}
 
 export function extractMissingMaterialColumn(
   info: SupabaseRawErrorInfo
@@ -1801,12 +1954,13 @@ export async function syncDeleteMaterial(itemId: string): Promise<void> {
 export async function syncUpsertIncident(entry: IncidentEntry): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
-  const { error: incError } = await client
-    .from('incidents')
-    .upsert(mapIncidentToRow(entry), { onConflict: 'id' });
-  if (incError) {
-    throw new Error(formatSupabaseError(incError, 'Lỗi lưu sự cố lên Supabase'));
-  }
+  await upsertIncidentRowsResilient(
+    client,
+    [entry],
+    undefined,
+    undefined,
+    'Lỗi lưu sự cố lên Supabase'
+  );
 
   const { error: delAttError } = await client
     .from('attachments')

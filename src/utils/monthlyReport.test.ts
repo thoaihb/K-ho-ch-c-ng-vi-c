@@ -283,3 +283,59 @@ test('Stage overrides recalculate 6-stage progress and PPTX binary exports clean
   assert.equal(bytes[0], 0x50);
   assert.equal(bytes[1], 0x4b);
 });
+
+test('Monthly report separates total incidents and critical severity incidents accurately', async () => {
+  const incidentsWithSeverity: IncidentEntry[] = [
+    ...INCIDENTS,
+    {
+      id: 'inc-crit-open',
+      machineId: 'mac-2',
+      machineName: 'Cải tiến cụm camera kiểm tra nhãn',
+      occurredAt: '2026-12-22',
+      repairTime: 'Đang kiểm tra',
+      description: 'Lỗi mất kết nối PLC dừng line',
+      resolution: 'Kiểm tra switch công nghiệp',
+      status: 'Đang xử lý',
+      severity: 'critical',
+      assigneeId: 'm1',
+      attachments: [],
+    },
+    {
+      id: 'inc-crit-prev-open',
+      machineId: 'mac-1',
+      machineName: 'Máy cấp phôi tự động Line 1',
+      occurredAt: '2026-11-28',
+      repairTime: 'Chờ linh kiện',
+      description: 'Lỗi biến tần trục chính từ tháng trước',
+      resolution: 'Chờ thay thế',
+      status: 'Theo dõi thêm',
+      severity: 'critical',
+      assigneeId: 'm2',
+      attachments: [],
+    },
+  ];
+
+  const report = buildMonthlyReportData({
+    tasks: TASKS,
+    members: MEMBERS,
+    machines: MACHINES,
+    overtimeEntries: OVERTIME,
+    materials: MATERIALS,
+    incidents: incidentsWithSeverity,
+    monthIso: '2026-12',
+    config: DEFAULT_MONTHLY_REPORT_CONFIG,
+    todayIso: '2026-12-23',
+  });
+
+  assert.equal(report.kpi.totalIncidentsInMonth, 2);
+  assert.equal(report.kpi.criticalIncidentsInMonth, 1);
+  assert.equal(report.kpi.openIncidentsCount, 2);
+  assert.equal(report.kpi.criticalOpenIncidentsCount, 2);
+  assert.ok(report.texts.issuesAndMaterialsText.includes('Lỗi nghiêm trọng: 1'));
+  assert.ok(report.texts.issuesAndMaterialsText.includes('[NGHIÊM TRỌNG]'));
+
+  const pres = buildAuto1MonthlyPresentation(report);
+  const bytes = (await pres.write({ outputType: 'uint8array' })) as Uint8Array;
+  assert.ok(bytes.byteLength > 10000);
+});
+

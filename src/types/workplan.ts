@@ -266,6 +266,18 @@ export const INCIDENT_STATUSES: readonly IncidentStatus[] = [
   'Đã khắc phục',
 ] as const;
 
+export type IncidentSeverity = 'normal' | 'critical';
+
+export const INCIDENT_SEVERITIES: readonly IncidentSeverity[] = [
+  'normal',
+  'critical',
+] as const;
+
+export const INCIDENT_SEVERITY_LABELS: Record<IncidentSeverity, string> = {
+  normal: 'Bình thường',
+  critical: 'Lỗi nghiêm trọng',
+};
+
 export interface IncidentEntry {
   id: string;
   occurredAt: string; // YYYY-MM-DD
@@ -276,11 +288,13 @@ export interface IncidentEntry {
   resolution: string;
   assigneeId: string;
   status: IncidentStatus;
+  severity?: IncidentSeverity;
   attachments: AttachmentItem[];
 }
 
 export interface IncidentFilter {
   status: 'all' | IncidentStatus;
+  severity?: 'all' | IncidentSeverity;
   assigneeId: string; // 'all' or member id
   machineId: string; // 'all', machineId, or 'name:<machineName>'
   search: string;
@@ -291,6 +305,8 @@ export interface IncidentSummaryStats {
   inProgress: number;
   monitoring: number;
   resolved: number;
+  critical: number;
+  normal: number;
 }
 
 export type AuditAction =

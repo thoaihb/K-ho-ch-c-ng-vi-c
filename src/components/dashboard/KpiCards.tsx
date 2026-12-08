@@ -121,6 +121,12 @@ export function KpiCards({ kpi, period }: KpiCardsProps) {
         </div>
         <div className="text-[11px] text-amber-800/90">
           Đã xử lý: {kpi.resolvedIncidentsCount} · Mở: {kpi.openIncidentsCount}
+          {(kpi.criticalIncidentsCount ?? 0) > 0 && (
+            <span className="text-[#DC2626] font-bold">
+              {' '}
+              · Nghiêm trọng: {kpi.criticalIncidentsCount}
+            </span>
+          )}
         </div>
       </div>
     </section>

@@ -1,8 +1,10 @@
 import {
   AttachmentItem,
+  INCIDENT_SEVERITY_LABELS,
   INCIDENT_STATUSES,
   IncidentEntry,
   IncidentFilter,
+  IncidentSeverity,
   IncidentStatus,
   IncidentSummaryStats,
   MATERIAL_STATUSES,
@@ -94,6 +96,7 @@ export const DEFAULT_INCIDENT_ENTRIES: IncidentEntry[] = [
       'Đấu bổ sung diode dập xung 1N4007 song song cuộn coil van 24VDC và tách riêng máng dây tín hiệu.',
     assigneeId: 'mem-1',
     status: 'Đã khắc phục',
+    severity: 'normal',
     attachments: [
       {
         id: 'inc-att-1',
@@ -115,6 +118,7 @@ export const DEFAULT_INCIDENT_ENTRIES: IncidentEntry[] = [
       'Chuyển đầu vào encoder sang ngõ HSC tốc độ cao trên PLC và tăng tần số lấy mẫu lên 100kHz.',
     assigneeId: 'mem-3',
     status: 'Theo dõi thêm',
+    severity: 'normal',
     attachments: [
       {
         id: 'inc-att-2',
@@ -136,6 +140,7 @@ export const DEFAULT_INCIDENT_ENTRIES: IncidentEntry[] = [
       'Đang kiểm tra kẹt cơ khí trục truyền động và điều chỉnh lại thời gian tăng tốc P1120 từ 2s lên 4.5s.',
     assigneeId: 'mem-4',
     status: 'Đang xử lý',
+    severity: 'critical',
     attachments: [],
   },
   {
@@ -149,9 +154,35 @@ export const DEFAULT_INCIDENT_ENTRIES: IncidentEntry[] = [
       'Kích hoạt bộ đệm Store-and-Forward 24h và cấu hình tự động kết nối lại sau 5 giây.',
     assigneeId: 'mem-6',
     status: 'Đã khắc phục',
+    severity: 'normal',
     attachments: [],
   },
 ];
+
+export function normalizeIncidentSeverity(raw: unknown): IncidentSeverity {
+  if (typeof raw !== 'string') return 'normal';
+  const normalized = raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+  if (
+    normalized === 'critical' ||
+    normalized === 'high' ||
+    normalized === 'severe' ||
+    normalized.includes('nghiem trong')
+  ) {
+    return 'critical';
+  }
+  return 'normal';
+}
+
+export function getIncidentSeverity(
+  entry: Pick<IncidentEntry, 'severity'>
+): IncidentSeverity {
+  return normalizeIncidentSeverity(entry.severity);
+}
 
 export function createMaterialId(): string {
   return `mat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -237,7 +268,15 @@ export function filterIncidents(
   const memberMap = new Map(members.map((m) => [m.id, m.name.toLowerCase()]));
 
   return entries.filter((entry) => {
+    const entrySeverity = getIncidentSeverity(entry);
     if (filter.status !== 'all' && entry.status !== filter.status) {
+      return false;
+    }
+    if (
+      filter.severity &&
+      filter.severity !== 'all' &&
+      entrySeverity !== filter.severity
+    ) {
       return false;
     }
     if (filter.assigneeId !== 'all' && entry.assigneeId !== filter.assigneeId) {
@@ -264,6 +303,7 @@ export function filterIncidents(
         entry.resolution,
         assigneeName,
         entry.status,
+        INCIDENT_SEVERITY_LABELS[entrySeverity],
         ...entry.attachments.map((att) => att.name),
       ]
         .join(' ')
@@ -282,11 +322,16 @@ export function computeIncidentStats(
   let inProgress = 0;
   let monitoring = 0;
   let resolved = 0;
+  let critical = 0;
+  let normal = 0;
 
   for (const entry of entries) {
     if (entry.status === 'Đang xử lý') inProgress += 1;
     else if (entry.status === 'Theo dõi thêm') monitoring += 1;
     else if (entry.status === 'Đã khắc phục') resolved += 1;
+
+    if (getIncidentSeverity(entry) === 'critical') critical += 1;
+    else normal += 1;
   }
 
   return {
@@ -294,6 +339,8 @@ export function computeIncidentStats(
     inProgress,
     monitoring,
     resolved,
+    critical,
+    normal,
   };
 }
 
@@ -415,6 +462,7 @@ export function normalizeStoredIncident(item: unknown): IncidentEntry | null {
     resolution: typeof c.resolution === 'string' ? c.resolution : '',
     assigneeId: c.assigneeId,
     status: c.status as IncidentStatus,
+    severity: normalizeIncidentSeverity(c.severity),
     attachments: normalizeStoredAttachments(c.attachments),
   };
 }
@@ -499,6 +547,7 @@ export function buildIncidentsCsv(
     'Mô tả lỗi',
     'Cách khắc phục',
     'Người xử lý',
+    'Cấp độ lỗi',
     'Trạng thái',
     'File đính kèm',
   ];
@@ -511,6 +560,7 @@ export function buildIncidentsCsv(
     entry.description,
     entry.resolution,
     memberMap.get(entry.assigneeId) ?? 'Chưa phân công',
+    INCIDENT_SEVERITY_LABELS[getIncidentSeverity(entry)],
     entry.status,
     entry.attachments.map((a) => a.name).join('; '),
   ]);

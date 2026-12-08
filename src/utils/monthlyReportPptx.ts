@@ -615,8 +615,8 @@ export function buildAuto1MonthlyPresentation(
       labelVi: 'Sự cố & Giờ tăng ca',
       labelKr: '트러블 조치 / 잔업 시간',
       value: `${k.resolvedIncidentsInMonth}/${k.totalIncidentsInMonth}`,
-      subText: `Tăng ca tháng: ${k.overtimeHours}h (quy đổi ${k.overtimeWeightedHours}h)\nSự cố đang mở: ${k.openIncidentsCount}`,
-      accentColor: k.openIncidentsCount > 0 ? RED : TEAL,
+      subText: `Phát sinh tháng: ${k.totalIncidentsInMonth} · Nghiêm trọng: ${k.criticalIncidentsInMonth}\nOT: ${k.overtimeHours}h (quy đổi ${k.overtimeWeightedHours}h) · Mở: ${k.openIncidentsCount}`,
+      accentColor: k.criticalIncidentsInMonth > 0 || k.openIncidentsCount > 0 ? RED : TEAL,
     });
   }
 
@@ -1454,15 +1454,15 @@ export function buildAuto1MonthlyPresentation(
     });
 
     s8.addText(
-      `Tổng hợp: ${report.pendingMaterials.length} vật tư chờ về · ${report.monthIncidents.length} sự cố (${report.kpi.openIncidentsCount} đang mở)`,
+      `Tổng hợp: ${report.pendingMaterials.length} vật tư chờ về · ${report.kpi.totalIncidentsInMonth} sự cố tháng (${report.kpi.criticalIncidentsInMonth} nghiêm trọng · ${report.kpi.openIncidentsCount} đang mở)`,
       {
         x: 0.48,
         y: 4.74,
         w: 4.26,
         h: 0.28,
-        fontSize: 8,
+        fontSize: 7.8,
         bold: true,
-        color: ORANGE,
+        color: report.kpi.criticalIncidentsInMonth > 0 ? RED : ORANGE,
         fontFace: FONT,
       }
     );

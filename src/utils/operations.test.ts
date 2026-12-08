@@ -11,8 +11,10 @@ import {
   computeMaterialStats,
   filterIncidents,
   filterMaterials,
+  getIncidentSeverity,
   loadIncidentsFromStorage,
   loadMaterialsFromStorage,
+  normalizeIncidentSeverity,
 } from './operations';
 import { buildBackupJson, parseAndValidateBackupJson } from './overtime';
 import { DEFAULT_TEAM_MEMBERS, DEFAULT_WORK_TASKS, StorageLike } from './workplan';
@@ -215,3 +217,52 @@ test('v3 JSON backup round-trips machines, materials, and incidents cleanly and 
   assert.equal(resLegacy.ok, true);
   assert.ok((resLegacy.data?.machines?.length ?? 0) >= 1);
 });
+
+test('incident severity normalization, stats, filtering, storage fallback, and CSV export work accurately', () => {
+  assert.equal(normalizeIncidentSeverity(undefined), 'normal');
+  assert.equal(normalizeIncidentSeverity('critical'), 'critical');
+  assert.equal(normalizeIncidentSeverity('Lỗi nghiêm trọng'), 'critical');
+  assert.equal(normalizeIncidentSeverity('Bình thường'), 'normal');
+
+  const stats = computeIncidentStats(DEFAULT_INCIDENT_ENTRIES);
+  assert.equal(stats.critical, 1);
+  assert.equal(stats.normal, 3);
+
+  const criticalOnly = filterIncidents(
+    DEFAULT_INCIDENT_ENTRIES,
+    { status: 'all', severity: 'critical', assigneeId: 'all', machineId: 'all', search: '' },
+    DEFAULT_TEAM_MEMBERS
+  );
+  assert.equal(criticalOnly.length, 1);
+  assert.equal(criticalOnly[0].id, 'inc-3');
+
+  const normalOnly = filterIncidents(
+    DEFAULT_INCIDENT_ENTRIES,
+    { status: 'all', severity: 'normal', assigneeId: 'all', machineId: 'all', search: '' },
+    DEFAULT_TEAM_MEMBERS
+  );
+  assert.equal(normalOnly.length, 3);
+
+  const legacyStorage = createMemoryStorage({
+    [INCIDENTS_STORAGE_KEY]: JSON.stringify([
+      {
+        id: 'inc-legacy',
+        occurredAt: '2026-12-01',
+        machineName: 'Máy A',
+        description: 'Sự cố cũ không có field severity',
+        resolution: 'Đã xử lý',
+        assigneeId: 'mem-1',
+        status: 'Đã khắc phục',
+      },
+    ]),
+  });
+  const loaded = loadIncidentsFromStorage(legacyStorage);
+  assert.equal(loaded.length, 1);
+  assert.equal(getIncidentSeverity(loaded[0]), 'normal');
+
+  const incCsv = buildIncidentsCsv(DEFAULT_INCIDENT_ENTRIES, DEFAULT_TEAM_MEMBERS);
+  assert.equal(incCsv.includes('Cấp độ lỗi'), true);
+  assert.equal(incCsv.includes('Lỗi nghiêm trọng'), true);
+  assert.equal(incCsv.includes('Bình thường'), true);
+});
+
