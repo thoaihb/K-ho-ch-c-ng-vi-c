@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canAssignAssignee,
   canDeleteTask,
   canEditTask,
   canManageOvertime,
@@ -9,6 +10,8 @@ import {
   getPermissionsPreset,
   hasPermission,
   isUserAdmin,
+  mergePermissions,
+  moduleSupportsAssignAssignee,
   normalizeTeamMember,
 } from './rbac';
 import { TeamMember, WorkTask } from '../types/workplan';
@@ -50,6 +53,8 @@ test('Admin has all permissions on all modules including settings', () => {
   assert.equal(hasPermission(mockAdmin, 'settings', 'delete'), true);
   assert.equal(hasPermission(mockAdmin, 'workplan', 'delete'), true);
   assert.equal(hasPermission(mockAdmin, 'materials', 'export'), true);
+  assert.equal(hasPermission(mockAdmin, 'workplan', 'assign_assignee'), true);
+  assert.equal(hasPermission(mockAdmin, 'incidents', 'assign_assignee'), true);
 });
 
 test('Non-admin member cannot access settings module regardless of permission overrides', () => {
@@ -58,10 +63,13 @@ test('Non-admin member cannot access settings module regardless of permission ov
   assert.equal(hasPermission(mockReadOnlyMember, 'settings', 'view'), false);
 });
 
-test('Standard member has default permissions (view, create, update) on regular modules but not delete', () => {
+test('Standard member has default permissions (view, create, update) on regular modules but not delete or assign_assignee', () => {
   assert.equal(hasPermission(mockMember, 'workplan', 'view'), true);
   assert.equal(hasPermission(mockMember, 'workplan', 'create'), true);
   assert.equal(hasPermission(mockMember, 'workplan', 'update'), true);
+  assert.equal(hasPermission(mockMember, 'workplan', 'assign_assignee'), false);
+  assert.equal(hasPermission(mockMember, 'incidents', 'assign_assignee'), false);
+  assert.equal(hasPermission(mockMember, 'machines', 'assign_assignee'), false);
   assert.equal(hasPermission(mockMember, 'workplan', 'delete'), false);
   assert.equal(hasPermission(mockMember, 'workplan', 'export'), true);
 });
@@ -70,6 +78,7 @@ test('Read-only preset member only has view permission', () => {
   assert.equal(hasPermission(mockReadOnlyMember, 'machines', 'view'), true);
   assert.equal(hasPermission(mockReadOnlyMember, 'machines', 'create'), false);
   assert.equal(hasPermission(mockReadOnlyMember, 'machines', 'update'), false);
+  assert.equal(hasPermission(mockReadOnlyMember, 'machines', 'assign_assignee'), false);
   assert.equal(hasPermission(mockReadOnlyMember, 'machines', 'delete'), false);
   assert.equal(hasPermission(mockReadOnlyMember, 'machines', 'export'), false);
 });
@@ -83,27 +92,29 @@ test('canEditTask and canDeleteTask enforce role-based rules', () => {
   const taskAssignedToMember: WorkTask = {
     id: 't-1',
     mainContent: 'Lắp ráp jig',
-    status: 'Đang làm',
+    status: 'Đang thực hiện',
     progress: 50,
-    priority: 'high',
+    createdAt: '2026-12-01',
+    detailContent: '',
+    targetDate: '2026-12-10',
     assigneeId: 'mem-user',
     assigneeIds: ['mem-user'],
-    createdAt: '2026-12-01',
-    targetDate: '2026-12-10',
     attachments: [],
+    notes: '',
   };
 
   const taskAssignedToOther: WorkTask = {
     id: 't-2',
     mainContent: 'Cài đặt PLC',
-    status: 'Chưa bắt đầu',
+    status: 'Đang thực hiện',
     progress: 0,
-    priority: 'medium',
+    createdAt: '2026-12-01',
+    detailContent: '',
+    targetDate: '2026-12-10',
     assigneeId: 'mem-other',
     assigneeIds: ['mem-other'],
-    createdAt: '2026-12-01',
-    targetDate: '2026-12-10',
     attachments: [],
+    notes: '',
   };
 
   // Admin can edit and delete any task
@@ -116,8 +127,24 @@ test('canEditTask and canDeleteTask enforce role-based rules', () => {
   assert.equal(canEditTask(mockMember, taskAssignedToMember), true);
   // Assigned member cannot delete task by default
   assert.equal(canDeleteTask(mockMember, taskAssignedToMember), false);
-  // Member cannot edit task assigned to another if they lack global update
+  // Member cannot edit task assigned to another if they lack global update or assign_assignee
+  assert.equal(canEditTask(mockMember, taskAssignedToOther), false);
   assert.equal(canEditTask(mockReadOnlyMember, taskAssignedToOther), false);
+
+  // Member granted assign_assignee + update on workplan can edit & reassign any task
+  const memberWithAssign: TeamMember = {
+    ...mockMember,
+    permissions: {
+      ...getDefaultMemberPermissions(),
+      workplan: {
+        ...getDefaultMemberPermissions().workplan,
+        assign_assignee: true,
+      },
+    },
+  };
+  assert.equal(canAssignAssignee(memberWithAssign, 'workplan'), true);
+  assert.equal(canAssignAssignee(memberWithAssign, 'incidents'), false);
+  assert.equal(canEditTask(memberWithAssign, taskAssignedToOther), true);
 });
 
 test('normalizeTeamMember backfills default fields and permissions', () => {
@@ -127,9 +154,11 @@ test('normalizeTeamMember backfills default fields and permissions', () => {
     username: 'test',
   };
   const normalized = normalizeTeamMember(legacyMember as unknown as TeamMember);
+  assert.ok(normalized);
   assert.equal(normalized.isAdmin, false);
   assert.ok(normalized.permissions);
-  assert.equal(normalized.permissions.workplan.view, true);
+  assert.equal(normalized.permissions.workplan?.view, true);
+  assert.equal(normalized.permissions.workplan?.assign_assignee, false);
   assert.equal(normalized.status, 'Đang làm việc');
 });
 
@@ -148,11 +177,47 @@ test('isUserAdmin accurately detects admin by flag, role name, or admin username
   assert.equal(isUserAdmin({ ...mockAdmin, isLocked: true }), false);
 });
 
-test('canManageOvertime accurately detects admin or overtime managers', () => {
+test('canManageOvertime accurately detects admin, assign_assignee grant, or overtime managers', () => {
   assert.equal(canManageOvertime(mockAdmin), true);
   assert.equal(canManageOvertime({ ...mockMember, role: 'Quản lý (Chấm OT)' }), true);
   assert.equal(canManageOvertime({ ...mockMember, role: 'Trưởng nhóm' }), true);
+  assert.equal(
+    canManageOvertime({
+      ...mockMember,
+      permissions: {
+        ...getDefaultMemberPermissions(),
+        overtime: { ...getDefaultMemberPermissions().overtime, assign_assignee: true },
+      },
+    }),
+    true
+  );
   assert.equal(canManageOvertime(mockMember), false);
   assert.equal(canManageOvertime(mockReadOnlyMember), false);
   assert.equal(canManageOvertime(null), false);
+});
+
+test('assign_assignee only applies to personnel-assignment modules and survives mergePermissions round-trip', () => {
+  assert.equal(moduleSupportsAssignAssignee('workplan'), true);
+  assert.equal(moduleSupportsAssignAssignee('incidents'), true);
+  assert.equal(moduleSupportsAssignAssignee('machines'), true);
+  assert.equal(moduleSupportsAssignAssignee('overtime'), true);
+  assert.equal(moduleSupportsAssignAssignee('audit'), false);
+  assert.equal(moduleSupportsAssignAssignee('summary'), false);
+  assert.equal(moduleSupportsAssignAssignee('materials'), false);
+  assert.equal(moduleSupportsAssignAssignee('spare-parts'), false);
+
+  const merged = mergePermissions(
+    {
+      workplan: { view: true, create: true, update: true, assign_assignee: true },
+      incidents: { view: true, create: true, update: true, assign_assignee: true },
+      summary: { view: true, assign_assignee: true },
+      audit: { view: true, assign_assignee: true },
+    },
+    false
+  );
+  assert.equal(merged.workplan.assign_assignee, true);
+  assert.equal(merged.incidents.assign_assignee, true);
+  assert.equal(merged.machines.assign_assignee, false);
+  assert.equal(merged.summary.assign_assignee, false);
+  assert.equal(merged.audit.assign_assignee, false);
 });

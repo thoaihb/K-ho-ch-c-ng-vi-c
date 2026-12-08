@@ -20,7 +20,7 @@ import {
   MachineSelectWithQuickAdd,
   QuickAddMachineInput,
 } from './MachineSelectWithQuickAdd';
-import { getInitials, isUserAdmin } from '../utils/rbac';
+import { canAssignAssignee, getInitials } from '../utils/rbac';
 import {
   AttachmentSection,
   useDriveAttachmentUpload,
@@ -74,7 +74,7 @@ export function TaskFormModal({
   const membersRef = useRef(members);
   membersRef.current = members;
 
-  const isAdmin = isUserAdmin(currentUser);
+  const canAssign = canAssignAssignee(currentUser, 'workplan');
 
   const {
     customFileName,
@@ -304,51 +304,53 @@ export function TaskFormModal({
                   <span className="block text-xs font-semibold text-slate-700 whitespace-nowrap">
                     Người đảm nhận ({assigneeIds.length}) <span className="text-red-600">*</span>
                   </span>
-                  {!isAdmin && (
-                    <span className="text-[11px] text-slate-500 font-normal">
-                      🔒 Chỉ Admin mới có quyền phân công hoặc thay đổi người đảm nhận/xử lý
-                    </span>
-                  )}
                 </div>
-                {isAdmin && (
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const allIds = members.map((m) => m.id);
-                        setAssigneeIds(allIds);
-                        setAssigneeId(allIds[0] ?? '');
-                        if (errors.assigneeId) {
-                          setErrors((prev) => {
-                            const next = { ...prev };
-                            delete next.assigneeId;
-                            return next;
-                          });
-                        }
-                      }}
-                      className="text-[11px] text-blue-700 hover:underline cursor-pointer font-medium"
-                    >
-                      Tất cả
-                    </button>
-                    <span className="text-slate-300">|</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAssigneeIds([]);
-                        setAssigneeId('');
-                      }}
-                      className="text-[11px] text-slate-500 hover:text-slate-700 hover:underline cursor-pointer"
-                    >
-                      Bỏ chọn
-                    </button>
-                  </div>
-                )}
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={!canAssign}
+                    onClick={() => {
+                      if (!canAssign) return;
+                      const allIds = members.map((m) => m.id);
+                      setAssigneeIds(allIds);
+                      setAssigneeId(allIds[0] ?? '');
+                      if (errors.assigneeId) {
+                        setErrors((prev) => {
+                          const next = { ...prev };
+                          delete next.assigneeId;
+                          return next;
+                        });
+                      }
+                    }}
+                    className="text-[11px] text-blue-700 hover:underline cursor-pointer font-medium disabled:text-slate-400 disabled:no-underline disabled:cursor-not-allowed"
+                  >
+                    Tất cả
+                  </button>
+                  <span className="text-slate-300">|</span>
+                  <button
+                    type="button"
+                    disabled={!canAssign}
+                    onClick={() => {
+                      if (!canAssign) return;
+                      setAssigneeIds([]);
+                      setAssigneeId('');
+                    }}
+                    className="text-[11px] text-slate-500 hover:text-slate-700 hover:underline cursor-pointer disabled:text-slate-400 disabled:no-underline disabled:cursor-not-allowed"
+                  >
+                    Bỏ chọn
+                  </button>
+                </div>
               </div>
+              {!canAssign && (
+                <p className="mb-1.5 text-[11px] text-slate-500 font-normal">
+                  🔒 Bạn chưa được cấp quyền thay đổi người đảm nhận
+                </p>
+              )}
               <div
                 tabIndex={0}
                 aria-label="Danh sách thành viên đảm nhận công việc"
                 className={`border border-slate-300 rounded-lg p-2 max-h-44 overflow-y-auto space-y-1 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700 ${
-                  !isAdmin ? 'bg-slate-100/70 cursor-not-allowed' : 'bg-slate-50/50'
+                  !canAssign ? 'bg-slate-100/70 cursor-not-allowed' : 'bg-slate-50/50'
                 }`}
               >
                 {members.map((m) => {
@@ -357,19 +359,19 @@ export function TaskFormModal({
                     <label
                       key={m.id}
                       className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-md transition-colors text-xs select-none ${
-                        !isAdmin ? 'cursor-not-allowed' : 'cursor-pointer'
+                        !canAssign ? 'cursor-not-allowed' : 'cursor-pointer'
                       } ${
                         isChecked
                           ? 'bg-blue-50 text-blue-900 font-medium'
                           : 'hover:bg-slate-100 text-slate-700'
-                      } ${!isAdmin && !isChecked ? 'opacity-40' : ''}`}
+                      } ${!canAssign && !isChecked ? 'opacity-40' : ''}`}
                     >
                       <input
                         type="checkbox"
-                        disabled={!isAdmin}
+                        disabled={!canAssign}
                         checked={isChecked}
                         onChange={() => {
-                          if (!isAdmin) return;
+                          if (!canAssign) return;
                           setAssigneeIds((prev) => {
                             const next = prev.includes(m.id)
                               ? prev.filter((id) => id !== m.id)

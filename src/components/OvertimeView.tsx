@@ -615,7 +615,7 @@ export function OvertimeView({
                     </label>
                     {!canManage && (
                       <span className="text-[11px] text-slate-500 font-normal">
-                        🔒 Chỉ Admin / Quản lý OT mới có quyền phân công hoặc thay đổi người đảm nhận/xử lý
+                        🔒 Bạn chưa được cấp quyền thay đổi người đảm nhận
                       </span>
                     )}
                   </div>

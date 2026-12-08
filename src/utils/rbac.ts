@@ -39,19 +39,35 @@ export const ACTION_NAMES: Record<PermissionAction, string> = {
   view: 'Xem (View)',
   create: 'Thêm mới (Create)',
   update: 'Chỉnh sửa (Update)',
+  assign_assignee: 'Sửa người đảm nhận (Assign)',
   delete: 'Xóa (Delete)',
   export: 'Xuất dữ liệu (Export)',
   add: 'Thêm mới (Create)',
   edit: 'Chỉnh sửa (Update)',
 };
 
-export const RBAC_ACTIONS: readonly (Extract<PermissionAction, 'view' | 'create' | 'update' | 'delete' | 'export'>)[] = [
+export const RBAC_ACTIONS: readonly (Extract<
+  PermissionAction,
+  'view' | 'create' | 'update' | 'assign_assignee' | 'delete' | 'export'
+>)[] = [
   'view',
   'create',
   'update',
+  'assign_assignee',
   'delete',
   'export',
 ] as const;
+
+export const ASSIGN_ASSIGNEE_MODULES: readonly ModuleKey[] = [
+  'machines',
+  'workplan',
+  'overtime',
+  'incidents',
+] as const;
+
+export function moduleSupportsAssignAssignee(moduleKey: ModuleKey): boolean {
+  return ASSIGN_ASSIGNEE_MODULES.includes(moduleKey);
+}
 
 const AVATAR_PALETTE = [
   '#2563EB',
@@ -73,6 +89,7 @@ export function getDefaultAdminPermissions(): UserPermissions {
       view: true,
       create: true,
       update: true,
+      assign_assignee: true,
       delete: true,
       export: true,
       add: true,
@@ -84,16 +101,16 @@ export function getDefaultAdminPermissions(): UserPermissions {
 
 export function getDefaultMemberPermissions(): UserPermissions {
   return {
-    machines: { view: true, create: true, update: true, delete: false, export: true, add: true, edit: true },
-    workplan: { view: true, create: true, update: true, delete: false, export: true, add: true, edit: true },
-    overtime: { view: true, create: true, update: true, delete: false, export: true, add: true, edit: true },
-    materials: { view: true, create: true, update: true, delete: false, export: true, add: true, edit: true },
-    'spare-parts': { view: true, create: true, update: true, delete: false, export: true, add: true, edit: true },
-    incidents: { view: true, create: true, update: true, delete: false, export: true, add: true, edit: true },
-    audit: { view: true, create: false, update: false, delete: false, export: false, add: false, edit: false },
-    drive: { view: true, create: true, update: false, delete: false, export: true, add: true, edit: false },
-    summary: { view: true, create: false, update: false, delete: false, export: true, add: false, edit: false },
-    settings: { view: false, create: false, update: false, delete: false, export: false, add: false, edit: false },
+    machines: { view: true, create: true, update: true, assign_assignee: false, delete: false, export: true, add: true, edit: true },
+    workplan: { view: true, create: true, update: true, assign_assignee: false, delete: false, export: true, add: true, edit: true },
+    overtime: { view: true, create: true, update: true, assign_assignee: false, delete: false, export: true, add: true, edit: true },
+    materials: { view: true, create: true, update: true, assign_assignee: false, delete: false, export: true, add: true, edit: true },
+    'spare-parts': { view: true, create: true, update: true, assign_assignee: false, delete: false, export: true, add: true, edit: true },
+    incidents: { view: true, create: true, update: true, assign_assignee: false, delete: false, export: true, add: true, edit: true },
+    audit: { view: true, create: false, update: false, assign_assignee: false, delete: false, export: false, add: false, edit: false },
+    drive: { view: true, create: true, update: false, assign_assignee: false, delete: false, export: true, add: true, edit: false },
+    summary: { view: true, create: false, update: false, assign_assignee: false, delete: false, export: true, add: false, edit: false },
+    settings: { view: false, create: false, update: false, assign_assignee: false, delete: false, export: false, add: false, edit: false },
   };
 }
 
@@ -113,13 +130,14 @@ export function getPermissionsPreset(preset: PermissionPreset): UserPermissions 
         view: true,
         create: false,
         update: false,
+        assign_assignee: false,
         delete: false,
         export: true,
         add: false,
         edit: false,
       };
     }
-    p.settings = { view: false, create: false, update: false, delete: false, export: false, add: false, edit: false };
+    p.settings = { view: false, create: false, update: false, assign_assignee: false, delete: false, export: false, add: false, edit: false };
     return p;
   }
   // 'readonly'
@@ -129,13 +147,14 @@ export function getPermissionsPreset(preset: PermissionPreset): UserPermissions 
       view: true,
       create: false,
       update: false,
+      assign_assignee: false,
       delete: false,
       export: false,
       add: false,
       edit: false,
     };
   }
-  p.settings = { view: false, create: false, update: false, delete: false, export: false, add: false, edit: false };
+  p.settings = { view: false, create: false, update: false, assign_assignee: false, delete: false, export: false, add: false, edit: false };
   return p;
 }
 
@@ -211,6 +230,11 @@ export function mergePermissions(
           : base[key].update;
 
       const canView = typeof mod.view === 'boolean' ? mod.view : base[key].view;
+      const canAssignAssignee = isAdmin
+        ? true
+        : moduleSupportsAssignAssignee(key) && typeof mod.assign_assignee === 'boolean'
+        ? mod.assign_assignee
+        : Boolean(base[key].assign_assignee);
       const canDelete = typeof mod.delete === 'boolean' ? mod.delete : base[key].delete;
       const canExport = typeof mod.export === 'boolean' ? mod.export : base[key].export;
 
@@ -218,6 +242,7 @@ export function mergePermissions(
         view: canView,
         create: canCreate,
         update: canUpdate,
+        assign_assignee: canAssignAssignee,
         delete: canDelete,
         export: canExport,
         add: canCreate,
@@ -380,18 +405,36 @@ export function hasPermission(
   const modPerm = user.permissions?.[module];
 
   // Resolve action alias
-  let effectiveAction: 'view' | 'create' | 'update' | 'delete' | 'export';
+  let effectiveAction:
+    | 'view'
+    | 'create'
+    | 'update'
+    | 'assign_assignee'
+    | 'delete'
+    | 'export';
   if (action === 'add' || action === 'create') {
     effectiveAction = 'create';
   } else if (action === 'edit' || action === 'update') {
     effectiveAction = 'update';
   } else {
-    effectiveAction = action as 'view' | 'delete' | 'export';
+    effectiveAction = action as
+      | 'view'
+      | 'assign_assignee'
+      | 'delete'
+      | 'export';
+  }
+
+  if (
+    effectiveAction === 'assign_assignee' &&
+    !moduleSupportsAssignAssignee(module)
+  ) {
+    return false;
   }
 
   if (modPerm) {
-    if (typeof modPerm[effectiveAction] === 'boolean') {
-      return modPerm[effectiveAction];
+    const explicitVal = modPerm[effectiveAction];
+    if (typeof explicitVal === 'boolean') {
+      return explicitVal;
     }
     // Check legacy aliases
     if (effectiveAction === 'create' && typeof modPerm.add === 'boolean') {
@@ -403,6 +446,15 @@ export function hasPermission(
   }
 
   return defaults[module]?.[effectiveAction] ?? false;
+}
+
+export function canAssignAssignee(
+  user: TeamMember | null | undefined,
+  module: ModuleKey
+): boolean {
+  if (!user || user.isLocked) return false;
+  if (isUserAdmin(user)) return true;
+  return hasPermission(user, module, 'assign_assignee');
 }
 
 export function getTaskAssignees(
@@ -440,8 +492,9 @@ export function canEditTask(
   task: WorkTask
 ): boolean {
   if (!user || user.isLocked) return false;
-  if (user.isAdmin) return true;
+  if (isUserAdmin(user)) return true;
   if (!hasPermission(user, 'workplan', 'update')) return false;
+  if (hasPermission(user, 'workplan', 'assign_assignee')) return true;
   return isUserAssignedToTask(user, task);
 }
 
@@ -477,6 +530,7 @@ export function isUserAdmin(user?: TeamMember | null): boolean {
 export function canManageOvertime(user?: TeamMember | null): boolean {
   if (!user || user.isLocked) return false;
   if (isUserAdmin(user)) return true;
+  if (hasPermission(user, 'overtime', 'assign_assignee')) return true;
   const roleLower = (user.role || '').toLowerCase().trim();
   if (
     roleLower.includes('quản lý') ||

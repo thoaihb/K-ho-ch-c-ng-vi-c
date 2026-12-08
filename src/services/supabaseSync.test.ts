@@ -23,6 +23,7 @@ import {
   mapMaterialFromRow,
   mapMaterialToRow,
   mapMemberFromRow,
+  mapMemberToRow,
   mapOvertimeFromRow,
   mapOvertimeToRow,
   mapTaskToRow,
@@ -44,6 +45,7 @@ import {
   DEFAULT_TEAM_MEMBERS,
   DEFAULT_WORK_TASKS,
 } from '../utils/workplan';
+import { getDefaultMemberPermissions } from '../utils/rbac';
 
 test('URL sanitizers accept safe http/https/data URLs and reject javascript schemes', () => {
   assert.equal(
@@ -781,6 +783,32 @@ test('mapMaterialFromRow reads supplier_link, supplier, and link fallbacks and n
     fromFallbackLinkCol.supplierLink,
     'https://item.taobao.com/item.htm?id=333'
   );
+});
+
+test('mapMemberToRow and mapMemberFromRow round-trip assign_assignee permissions cleanly', () => {
+  const basePermissions = getDefaultMemberPermissions();
+  basePermissions.workplan.assign_assignee = true;
+  basePermissions.incidents.assign_assignee = true;
+
+  const row = mapMemberToRow({
+    id: 'mem-assign-1',
+    name: 'Kỹ sư Phân công',
+    role: 'Tổ trưởng kỹ thuật',
+    username: 'assign.user',
+    password: '123',
+    isAdmin: false,
+    isLocked: false,
+    avatarColor: '#2563EB',
+    permissions: basePermissions,
+  });
+
+  const roundTrip = mapMemberFromRow(row);
+  assert.equal(roundTrip.permissions?.workplan?.assign_assignee, true);
+  assert.equal(roundTrip.permissions?.incidents?.assign_assignee, true);
+  assert.equal(roundTrip.permissions?.machines?.assign_assignee, false);
+  assert.equal(roundTrip.permissions?.overtime?.assign_assignee, false);
+  assert.equal(roundTrip.permissions?.audit?.assign_assignee, false);
+  assert.equal(roundTrip.permissions?.summary?.assign_assignee, false);
 });
 
 

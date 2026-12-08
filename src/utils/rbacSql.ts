@@ -89,6 +89,7 @@ VALUES
   ('view', 'Xem (View)', 'Quyền xem danh sách, thông tin và chi tiết bản ghi'),
   ('create', 'Thêm mới (Create)', 'Quyền tạo mới bản ghi, nhập liệu và upload file'),
   ('update', 'Chỉnh sửa (Update)', 'Quyền thay đổi nội dung, trạng thái, tiến độ'),
+  ('assign_assignee', 'Sửa người đảm nhận (Assign)', 'Quyền phân công hoặc thay đổi người đảm nhận / người xử lý'),
   ('delete', 'Xóa (Delete)', 'Quyền xóa bỏ bản ghi khỏi hệ thống'),
   ('export', 'Xuất dữ liệu (Export)', 'Quyền tải về file Excel, PowerPoint, in ấn và báo cáo')
 ON CONFLICT (action) DO UPDATE SET
@@ -121,12 +122,15 @@ CREATE TABLE IF NOT EXISTS public.user_permissions (
   can_view BOOLEAN NOT NULL DEFAULT false,
   can_create BOOLEAN NOT NULL DEFAULT false,
   can_update BOOLEAN NOT NULL DEFAULT false,
+  can_assign_assignee BOOLEAN NOT NULL DEFAULT false,
   can_delete BOOLEAN NOT NULL DEFAULT false,
   can_export BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE(user_id, module_key)
 );
+
+ALTER TABLE public.user_permissions ADD COLUMN IF NOT EXISTS can_assign_assignee BOOLEAN NOT NULL DEFAULT false;
 
 -- 7. Cấp quyền truy cập cho role anon và authenticated
 GRANT USAGE ON SCHEMA public TO anon, authenticated;

@@ -26,7 +26,7 @@ import {
 } from '../types/workplan';
 import { findMachineForRecord } from '../utils/machines';
 import { formatFileSize, getTodayIsoDate } from '../utils/workplan';
-import { isUserAdmin } from '../utils/rbac';
+import { canAssignAssignee } from '../utils/rbac';
 import { DrivePickerModal } from './DrivePickerModal';
 import {
   MachineSelectWithQuickAdd,
@@ -98,7 +98,7 @@ export function IncidentFormModal({
   const membersRef = useRef(members);
   membersRef.current = members;
 
-  const isAdmin = isUserAdmin(currentUser);
+  const canAssign = canAssignAssignee(currentUser, 'incidents');
 
   useEffect(() => {
     setDriveWebhookUrl(getGoogleDriveWebhookUrl());
@@ -357,18 +357,13 @@ export function IncidentFormModal({
                 >
                   Người xử lý <span className="text-red-600">*</span>
                 </label>
-                {!isAdmin && (
-                  <span className="text-[11px] text-slate-500 font-normal">
-                    🔒 Chỉ Admin mới có quyền phân công hoặc thay đổi người đảm nhận/xử lý
-                  </span>
-                )}
               </div>
               <select
                 id="inc-assignee"
-                disabled={!isAdmin}
+                disabled={!canAssign}
                 value={assigneeId}
                 onChange={(e) => {
-                  if (!isAdmin) return;
+                  if (!canAssign) return;
                   setAssigneeId(e.target.value);
                 }}
                 className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
@@ -380,6 +375,11 @@ export function IncidentFormModal({
                   </option>
                 ))}
               </select>
+              {!canAssign && (
+                <p className="mt-1 text-[11px] text-slate-500 font-normal">
+                  🔒 Bạn chưa được cấp quyền thay đổi người đảm nhận
+                </p>
+              )}
               {errors.assigneeId && (
                 <p className="mt-1 text-xs text-red-600">{errors.assigneeId}</p>
               )}

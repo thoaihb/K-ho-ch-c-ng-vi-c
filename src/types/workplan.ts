@@ -41,6 +41,7 @@ export type PermissionAction =
   | 'view'
   | 'create'
   | 'update'
+  | 'assign_assignee'
   | 'delete'
   | 'export'
   | 'add'
@@ -62,6 +63,7 @@ export interface ModulePermissionRule {
   view: boolean;
   create: boolean;
   update: boolean;
+  assign_assignee?: boolean;
   delete: boolean;
   export: boolean;
   add?: boolean;

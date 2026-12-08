@@ -59,6 +59,8 @@ import {
   getDefaultMemberPermissions,
   getInitials,
   getPermissionsPreset,
+  mergePermissions,
+  moduleSupportsAssignAssignee,
 } from '../../utils/rbac';
 import { RBAC_SYSTEM_SETUP_SQL } from '../../utils/rbacSql';
 import { uploadFileToDrive } from '../../services/googleDrive';
@@ -478,20 +480,35 @@ export function SystemSettingsView({
       showToast('Quản trị viên (Admin) mặc định có toàn bộ quyền trong hệ thống.', 'error');
       return;
     }
+    if (action === 'assign_assignee' && !moduleSupportsAssignAssignee(moduleKey)) {
+      return;
+    }
 
-    const currentPerms: UserPermissions = {
-      ...getDefaultMemberPermissions(),
-      ...(selectedPermMember.permissions || {}),
-    };
-    const modRule = currentPerms[moduleKey] || getDefaultMemberPermissions()[moduleKey];
-    
+    const currentPerms: UserPermissions = mergePermissions(
+      selectedPermMember.permissions,
+      false
+    );
+    const modRule = currentPerms[moduleKey];
+
     // Resolve action
-    let effectiveAction: 'view' | 'create' | 'update' | 'delete' | 'export';
+    let effectiveAction:
+      | 'view'
+      | 'create'
+      | 'update'
+      | 'assign_assignee'
+      | 'delete'
+      | 'export';
     if (action === 'add' || action === 'create') effectiveAction = 'create';
     else if (action === 'edit' || action === 'update') effectiveAction = 'update';
-    else effectiveAction = action as 'view' | 'delete' | 'export';
+    else {
+      effectiveAction = action as
+        | 'view'
+        | 'assign_assignee'
+        | 'delete'
+        | 'export';
+    }
 
-    const nextVal = !modRule[effectiveAction];
+    const nextVal = !Boolean(modRule[effectiveAction]);
 
     const nextPerms: UserPermissions = {
       ...currentPerms,
@@ -517,15 +534,22 @@ export function SystemSettingsView({
     showToast(`Đã cập nhật quyền ${ACTION_NAMES[action]} cho module ${MODULE_NAMES[moduleKey]}.`);
   };
 
-  // Toggle entire row (all 5 actions for a module)
+  // Toggle entire row (all supported actions for a module)
   const handleToggleRow = (moduleKey: ModuleKey) => {
     if (!selectedPermMember || selectedPermMember.isAdmin) return;
-    const currentPerms: UserPermissions = {
-      ...getDefaultMemberPermissions(),
-      ...(selectedPermMember.permissions || {}),
-    };
-    const modRule = currentPerms[moduleKey] || getDefaultMemberPermissions()[moduleKey];
-    const isAllActive = modRule.view && modRule.create && modRule.update && modRule.delete && modRule.export;
+    const currentPerms: UserPermissions = mergePermissions(
+      selectedPermMember.permissions,
+      false
+    );
+    const modRule = currentPerms[moduleKey];
+    const supportsAssign = moduleSupportsAssignAssignee(moduleKey);
+    const isAllActive =
+      modRule.view &&
+      modRule.create &&
+      modRule.update &&
+      modRule.delete &&
+      modRule.export &&
+      (!supportsAssign || Boolean(modRule.assign_assignee));
     const nextVal = !isAllActive;
 
     const nextPerms: UserPermissions = {
@@ -534,6 +558,7 @@ export function SystemSettingsView({
         view: nextVal,
         create: nextVal,
         update: nextVal,
+        assign_assignee: supportsAssign ? nextVal : false,
         delete: nextVal,
         export: nextVal,
         add: nextVal,
@@ -553,16 +578,22 @@ export function SystemSettingsView({
     showToast(`${nextVal ? 'Đã bật' : 'Đã tắt'} toàn bộ quyền của module ${MODULE_NAMES[moduleKey]}.`);
   };
 
-  // Toggle entire column (action across all 9 modules)
-  const handleToggleColumn = (action: 'view' | 'create' | 'update' | 'delete' | 'export') => {
+  // Toggle entire column (action across applicable modules)
+  const handleToggleColumn = (
+    action: 'view' | 'create' | 'update' | 'assign_assignee' | 'delete' | 'export'
+  ) => {
     if (!selectedPermMember || selectedPermMember.isAdmin) return;
-    const currentPerms = selectedPermMember.permissions || getDefaultMemberPermissions();
-    const isAllActive = MODULE_KEYS.every((k) => currentPerms[k]?.[action]);
+    const currentPerms = mergePermissions(selectedPermMember.permissions, false);
+    const targetModules = MODULE_KEYS.filter(
+      (k) =>
+        k !== 'settings' &&
+        (action !== 'assign_assignee' || moduleSupportsAssignAssignee(k))
+    );
+    const isAllActive = targetModules.every((k) => Boolean(currentPerms[k]?.[action]));
     const nextVal = !isAllActive;
 
     const nextPerms = { ...currentPerms } as UserPermissions;
-    for (const k of MODULE_KEYS) {
-      if (k === 'settings') continue; // keep settings false for non-admin
+    for (const k of targetModules) {
       nextPerms[k] = {
         ...nextPerms[k],
         [action]: nextVal,
@@ -586,8 +617,22 @@ export function SystemSettingsView({
   const handleGrantAll = () => {
     if (!selectedPermMember || selectedPermMember.isAdmin) return;
     const all = getDefaultAdminPermissions();
+    for (const k of MODULE_KEYS) {
+      if (!moduleSupportsAssignAssignee(k)) {
+        all[k] = { ...all[k], assign_assignee: false };
+      }
+    }
     // Non-admin can't access settings
-    all.settings = { view: false, create: false, update: false, delete: false, export: false, add: false, edit: false };
+    all.settings = {
+      view: false,
+      create: false,
+      update: false,
+      assign_assignee: false,
+      delete: false,
+      export: false,
+      add: false,
+      edit: false,
+    };
 
     const updated = members.map((m) =>
       m.id === selectedPermMember.id ? { ...m, permissions: all, updatedAt: new Date().toISOString() } : m
@@ -605,7 +650,16 @@ export function SystemSettingsView({
     if (!selectedPermMember || selectedPermMember.isAdmin) return;
     const blank = getPermissionsPreset('readonly');
     for (const k of MODULE_KEYS) {
-      blank[k] = { view: false, create: false, update: false, delete: false, export: false, add: false, edit: false };
+      blank[k] = {
+        view: false,
+        create: false,
+        update: false,
+        assign_assignee: false,
+        delete: false,
+        export: false,
+        add: false,
+        edit: false,
+      };
     }
 
     const updated = members.map((m) =>
@@ -650,10 +704,19 @@ export function SystemSettingsView({
 
     const sourcePerms = source.isAdmin
       ? getDefaultAdminPermissions()
-      : source.permissions || getDefaultMemberPermissions();
+      : mergePermissions(source.permissions, false);
 
-    const copiedPerms = { ...sourcePerms };
-    copiedPerms.settings = { view: false, create: false, update: false, delete: false, export: false, add: false, edit: false };
+    const copiedPerms = mergePermissions(sourcePerms, false);
+    copiedPerms.settings = {
+      view: false,
+      create: false,
+      update: false,
+      assign_assignee: false,
+      delete: false,
+      export: false,
+      add: false,
+      edit: false,
+    };
 
     const updated = members.map((m) =>
       m.id === selectedPermMember.id ? { ...m, permissions: copiedPerms, updatedAt: new Date().toISOString() } : m
@@ -716,7 +779,7 @@ export function SystemSettingsView({
                 </span>
               </div>
               <p className="text-xs md:text-sm text-sky-100 mt-1">
-                Quản lý hồ sơ nhân viên, phân quyền đa tầng 5 mức (Xem, Thêm, Sửa, Xóa, Xuất) và đồng bộ Supabase Realtime
+                Quản lý hồ sơ nhân viên, phân quyền đa tầng 6 mức (Xem, Thêm, Sửa, Phân công, Xóa, Xuất) và đồng bộ Supabase Realtime
               </p>
             </div>
           </div>
@@ -1125,7 +1188,7 @@ export function SystemSettingsView({
                   <span>Chọn tài khoản để phân quyền:</span>
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Phân quyền độc lập theo từng Module: Xem, Thêm mới, Sửa, Xóa và Xuất dữ liệu
+                  Phân quyền độc lập theo từng Module: Xem, Thêm mới, Sửa, Sửa người đảm nhận, Xóa và Xuất dữ liệu
                 </p>
               </div>
 
@@ -1273,15 +1336,15 @@ export function SystemSettingsView({
                   <thead>
                     <tr className="bg-gradient-to-r from-sky-100/90 via-sky-50 to-blue-50/60 border-b border-sky-200 text-sky-950 font-bold uppercase tracking-wider text-[11px]">
                       <th className="py-3 px-4 min-w-[200px]">Phân mục / Module</th>
-                      
+
                       {/* Column header with quick toggle */}
-                      {(['view', 'create', 'update', 'delete', 'export'] as const).map((action) => (
+                      {RBAC_ACTIONS.map((action) => (
                         <th key={action} className="py-3 px-3 text-center min-w-[110px]">
                           <button
                             type="button"
                             onClick={() => handleToggleColumn(action)}
                             disabled={selectedPermMember.isAdmin}
-                            title={`Bật/tắt quyền ${ACTION_NAMES[action]} cho toàn bộ module`}
+                            title={`Bật/tắt quyền ${ACTION_NAMES[action]} cho toàn bộ module phù hợp`}
                             className="inline-flex items-center gap-1 hover:text-sky-700 transition-colors cursor-pointer disabled:cursor-default"
                           >
                             <span>{ACTION_NAMES[action]}</span>
@@ -1296,6 +1359,7 @@ export function SystemSettingsView({
                     {MODULE_KEYS.map((modKey) => {
                       const Icon = MODULE_ICONS[modKey] || ClipboardList;
                       const isSettings = modKey === 'settings';
+                      const supportsAssign = moduleSupportsAssignAssignee(modKey);
                       const currentPerms = selectedPermMember.permissions || getDefaultMemberPermissions();
                       const modRule = currentPerms[modKey] || getDefaultMemberPermissions()[modKey];
 
@@ -1326,14 +1390,32 @@ export function SystemSettingsView({
                             </div>
                           </td>
 
-                          {/* 5 Permission Checkboxes */}
-                          {(['view', 'create', 'update', 'delete', 'export'] as const).map((action) => {
+                          {/* 6 Permission Checkboxes */}
+                          {RBAC_ACTIONS.map((action) => {
+                            if (action === 'assign_assignee' && !supportsAssign) {
+                              return (
+                                <td key={action} className="py-3 px-3 text-center">
+                                  <span
+                                    className="text-slate-300 font-semibold select-none"
+                                    title="Phân mục này không có trường người đảm nhận / xử lý"
+                                  >
+                                    —
+                                  </span>
+                                </td>
+                              );
+                            }
+
                             const isGranted = Boolean(
                               selectedPermMember.isAdmin
                                 ? true
                                 : isSettings
                                 ? false
-                                : modRule[action] ?? (action === 'create' ? modRule.add : action === 'update' ? modRule.edit : false)
+                                : modRule[action] ??
+                                  (action === 'create'
+                                    ? modRule.add
+                                    : action === 'update'
+                                    ? modRule.edit
+                                    : false)
                             );
 
                             return (
@@ -1344,6 +1426,7 @@ export function SystemSettingsView({
                                     checked={isGranted}
                                     disabled={selectedPermMember.isAdmin || isSettings}
                                     onChange={() => handleToggleCell(modKey, action)}
+                                    aria-label={`${ACTION_NAMES[action]} - ${MODULE_NAMES[modKey]}`}
                                     className="w-4 h-4 rounded border-sky-300 text-sky-600 focus:ring-sky-500 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
                                   />
                                 </label>
@@ -1394,7 +1477,7 @@ export function SystemSettingsView({
               <span>Tổng quan phân quyền theo từng Module</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Kiểm tra nhanh số lượng thành viên có quyền Xem, Thêm mới, Sửa, Xóa và Xuất báo cáo trên từng phân mục
+              Kiểm tra nhanh số lượng thành viên có quyền Xem, Thêm mới, Sửa, Sửa người đảm nhận, Xóa và Xuất báo cáo trên từng phân mục
             </p>
           </div>
 
@@ -1402,11 +1485,13 @@ export function SystemSettingsView({
             {MODULE_KEYS.map((modKey) => {
               const Icon = MODULE_ICONS[modKey] || ClipboardList;
               const isSettings = modKey === 'settings';
+              const supportsAssign = moduleSupportsAssignAssignee(modKey);
 
               // Counts
               const viewCount = members.filter((m) => m.isAdmin || (!isSettings && (m.permissions?.[modKey]?.view ?? getDefaultMemberPermissions()[modKey].view))).length;
               const createCount = members.filter((m) => m.isAdmin || (!isSettings && (m.permissions?.[modKey]?.create ?? m.permissions?.[modKey]?.add ?? getDefaultMemberPermissions()[modKey].create))).length;
               const updateCount = members.filter((m) => m.isAdmin || (!isSettings && (m.permissions?.[modKey]?.update ?? m.permissions?.[modKey]?.edit ?? getDefaultMemberPermissions()[modKey].update))).length;
+              const assignCount = members.filter((m) => m.isAdmin || (supportsAssign && Boolean(m.permissions?.[modKey]?.assign_assignee))).length;
               const deleteCount = members.filter((m) => m.isAdmin || (!isSettings && (m.permissions?.[modKey]?.delete ?? getDefaultMemberPermissions()[modKey].delete))).length;
               const exportCount = members.filter((m) => m.isAdmin || (!isSettings && (m.permissions?.[modKey]?.export ?? getDefaultMemberPermissions()[modKey].export))).length;
 
@@ -1432,7 +1517,7 @@ export function SystemSettingsView({
                     )}
                   </div>
 
-                  <div className="grid grid-cols-5 gap-1 pt-2 border-t border-sky-100 text-center">
+                  <div className={`grid ${supportsAssign ? 'grid-cols-6' : 'grid-cols-5'} gap-1 pt-2 border-t border-sky-100 text-center`}>
                     <div className="p-1 rounded bg-sky-50 border border-sky-200/60">
                       <div className="text-[10px] text-slate-500 font-medium">Xem</div>
                       <div className="font-mono font-bold text-sky-900 text-xs mt-0.5">{viewCount}</div>
@@ -1445,6 +1530,12 @@ export function SystemSettingsView({
                       <div className="text-[10px] text-slate-500 font-medium">Sửa</div>
                       <div className="font-mono font-bold text-indigo-900 text-xs mt-0.5">{updateCount}</div>
                     </div>
+                    {supportsAssign && (
+                      <div className="p-1 rounded bg-purple-50 border border-purple-200/60">
+                        <div className="text-[10px] text-slate-500 font-medium">Gán</div>
+                        <div className="font-mono font-bold text-purple-900 text-xs mt-0.5">{assignCount}</div>
+                      </div>
+                    )}
                     <div className="p-1 rounded bg-rose-50 border border-rose-200/60">
                       <div className="text-[10px] text-slate-500 font-medium">Xóa</div>
                       <div className="font-mono font-bold text-rose-900 text-xs mt-0.5">{deleteCount}</div>

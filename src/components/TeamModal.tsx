@@ -30,6 +30,7 @@ import {
   getDefaultMemberPermissions,
   getPermissionsPreset,
   getInitials,
+  moduleSupportsAssignAssignee,
 } from '../utils/rbac';
 import { addTeamMember } from '../utils/workplan';
 
@@ -272,6 +273,13 @@ export function TeamModal({
     const target = members.find((m) => m.id === memberId);
     if (!target || target.isAdmin) return; // Admin has all permissions automatically
 
+    if (
+      action === 'assign_assignee' &&
+      !moduleSupportsAssignAssignee(module)
+    ) {
+      return;
+    }
+
     const currentPerms =
       target.permissions || getDefaultMemberPermissions();
     const currentModulePerm =
@@ -314,7 +322,7 @@ export function TeamModal({
       presetLabel = 'Trưởng module (Toàn quyền tác nghiệp)';
       nextPerms = {
         ...getDefaultAdminPermissions(),
-        settings: { view: false, create: false, update: false, delete: false, export: false, add: false, edit: false },
+        settings: { view: false, create: false, update: false, assign_assignee: false, delete: false, export: false, add: false, edit: false },
       };
     } else {
       presetLabel = 'Kỹ sư tiêu chuẩn';
@@ -889,6 +897,9 @@ export function TeamModal({
                         <th scope="col" className="py-2.5 px-3 text-center w-20">
                           Sửa (Edit)
                         </th>
+                        <th scope="col" className="py-2.5 px-3 text-center w-28">
+                          Sửa người đảm nhận (Assign)
+                        </th>
                         <th scope="col" className="py-2.5 px-3 text-center w-20">
                           Xóa (Delete)
                         </th>
@@ -902,6 +913,7 @@ export function TeamModal({
                         const perms =
                           selectedPermMember?.permissions?.[modKey] ||
                           getDefaultMemberPermissions()[modKey];
+                        const supportsAssign = moduleSupportsAssignAssignee(modKey);
 
                         return (
                           <tr key={modKey} className="hover:bg-slate-50/60">
@@ -909,14 +921,21 @@ export function TeamModal({
                               {MODULE_NAMES[modKey]}
                             </td>
 
-                            {(['view', 'add', 'edit', 'delete'] as const).map((action) => {
+                            {(['view', 'add', 'edit', 'assign_assignee', 'delete'] as const).map((action) => {
+                              if (action === 'assign_assignee' && !supportsAssign) {
+                                return (
+                                  <td key={action} className="py-2.5 px-3 text-center text-slate-300 font-semibold">
+                                    —
+                                  </td>
+                                );
+                              }
                               const checked = Boolean(perms[action]);
                               return (
                                 <td key={action} className="py-2.5 px-3 text-center">
                                   <input
                                     type="checkbox"
                                     checked={checked}
-                                    disabled={!isAdmin}
+                                    disabled={!isAdmin || modKey === 'settings'}
                                     onChange={() =>
                                       selectedPermMember &&
                                       handleTogglePermission(

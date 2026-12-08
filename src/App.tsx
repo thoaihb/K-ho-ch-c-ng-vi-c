@@ -143,6 +143,7 @@ import {
 } from './utils/workplan';
 import {
   ACTIVE_USER_STORAGE_KEY,
+  canAssignAssignee,
   canDeleteTask,
   canEditTask,
   hasPermission,
@@ -1019,13 +1020,22 @@ export default function App() {
         return;
       }
     }
+    const canAssignWorkplan = canAssignAssignee(currentUser, 'workplan');
     const machine = machines.find(
       (m) => m.id === taskData.machineId || m.name === taskData.mainContent
     );
     try {
       if (existingId) {
         const previous = tasks.find((t) => t.id === existingId);
-        const updated: WorkTask = { ...taskData, id: existingId };
+        const safeTaskData: Omit<WorkTask, 'id'> =
+          !canAssignWorkplan && previous
+            ? {
+                ...taskData,
+                assigneeId: previous.assigneeId,
+                assigneeIds: previous.assigneeIds,
+              }
+            : taskData;
+        const updated: WorkTask = { ...safeTaskData, id: existingId };
         await syncUpsertTask(updated);
         setTasks((prev) =>
           prev.map((item) => (item.id === existingId ? updated : item))
@@ -1044,7 +1054,7 @@ export default function App() {
             diffs.push(`Kế hoạch: ${previous.targetDate} -> ${taskData.targetDate}`);
           }
           const prevAssignees = previous.assigneeIds || (previous.assigneeId ? [previous.assigneeId] : []);
-          const nextAssignees = taskData.assigneeIds || (taskData.assigneeId ? [taskData.assigneeId] : []);
+          const nextAssignees = safeTaskData.assigneeIds || (safeTaskData.assigneeId ? [safeTaskData.assigneeId] : []);
           if (JSON.stringify(prevAssignees) !== JSON.stringify(nextAssignees)) {
             diffs.push(`Phân công: ${nextAssignees.length} thành viên phụ trách`);
           }
@@ -1064,8 +1074,16 @@ export default function App() {
           machine?.name
         );
       } else {
+        const safeNewTaskData: Omit<WorkTask, 'id'> =
+          !canAssignWorkplan && currentUser
+            ? {
+                ...taskData,
+                assigneeId: currentUser.id,
+                assigneeIds: [currentUser.id],
+              }
+            : taskData;
         const created: WorkTask = {
-          ...taskData,
+          ...safeNewTaskData,
           id: createTaskId(),
         };
         await syncUpsertTask(created);
@@ -2409,13 +2427,19 @@ export default function App() {
       });
       return;
     }
+    const canAssignIncident = canAssignAssignee(currentUser, 'incidents');
     const machine = machines.find(
       (m) => m.id === data.machineId || m.name === data.machineName
     );
     const machineName = machine?.name || data.machineName || undefined;
     try {
       if (existingId) {
-        const updated: IncidentEntry = { ...data, id: existingId };
+        const previous = incidents.find((entry) => entry.id === existingId);
+        const safeIncidentData: Omit<IncidentEntry, 'id'> =
+          !canAssignIncident && previous
+            ? { ...data, assigneeId: previous.assigneeId }
+            : data;
+        const updated: IncidentEntry = { ...safeIncidentData, id: existingId };
         await syncUpsertIncident(updated);
         setIncidents((prev) =>
           prev.map((entry) => (entry.id === existingId ? updated : entry))
@@ -2431,8 +2455,12 @@ export default function App() {
           machineName
         );
       } else {
+        const safeNewIncidentData: Omit<IncidentEntry, 'id'> =
+          !canAssignIncident && currentUser
+            ? { ...data, assigneeId: currentUser.id }
+            : data;
         const created: IncidentEntry = {
-          ...data,
+          ...safeNewIncidentData,
           id: createIncidentId(),
         };
         await syncUpsertIncident(created);
