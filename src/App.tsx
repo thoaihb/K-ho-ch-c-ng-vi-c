@@ -52,6 +52,7 @@ import {
 import {
   AuditLogErrorState,
   fetchAuditLogsFromSupabase,
+  fetchMembersFromSupabase,
   fetchWorkspaceFromSupabase,
   insertAuditLogToSupabase,
   pushWorkspaceToSupabase,
@@ -66,6 +67,7 @@ import {
   syncNormalizeMaterialsPcsBatch,
   syncOverwriteMaterialLinksBatch,
   syncSaveAllMembers,
+  syncUpdateMemberPassword,
   syncUpsertIncident,
   syncUpsertMachine,
   syncUpsertMaterial,
@@ -136,6 +138,7 @@ import {
 } from './utils/overtime';
 import {
   DEFAULT_TEAM_MEMBERS,
+  MEMBERS_STORAGE_KEY,
   clampProgress,
   computeSummaryStats,
   createTaskId,
@@ -253,16 +256,22 @@ export default function App() {
   const AUTH_SESSION_KEY = 'automation_auth_session_user_id_v2';
 
   const [currentUser, setCurrentUser] = useState<TeamMember | null>(() => {
-    const loaded = loadMembersFromStorage(window.localStorage);
     try {
       const sessionUserId =
         window.sessionStorage.getItem(AUTH_SESSION_KEY) ||
         window.localStorage.getItem(AUTH_SESSION_KEY);
-      if (sessionUserId) {
-        const found = loaded.find((m) => m.id === sessionUserId);
-        if (found && !found.isLocked) {
-          return found;
-        }
+      if (!sessionUserId) {
+        return null;
+      }
+      if (configured) {
+        // Khi có Supabase: chỉ dùng cache nếu đã từng đồng bộ từ Supabase, không ghi đè bằng mật khẩu mặc định
+        const cachedRaw = window.localStorage.getItem(MEMBERS_STORAGE_KEY);
+        if (!cachedRaw) return null;
+      }
+      const loaded = loadMembersFromStorage(window.localStorage);
+      const found = loaded.find((m) => m.id === sessionUserId);
+      if (found && !found.isLocked) {
+        return found;
       }
     } catch {
       // ignore
@@ -505,12 +514,14 @@ export default function App() {
       setIsSupabaseConnected(true);
       setSupabaseError(null);
 
-      // Cập nhật members
+      // Cập nhật members trực tiếp từ Supabase (không ghi đè bằng mật khẩu mặc định)
       let resolvedMembers = membersRef.current;
       if (res.data.members.length > 0) {
         const uniqueMembers = deduplicateMembersById(res.data.members);
         resolvedMembers = uniqueMembers;
+        membersRef.current = uniqueMembers;
         setMembers(uniqueMembers);
+        saveToStorage(window.localStorage, MEMBERS_STORAGE_KEY, uniqueMembers);
         // Đồng bộ session user hiện tại
         try {
           const sessionUserId =
@@ -527,7 +538,7 @@ export default function App() {
           // ignore
         }
       } else {
-        // Nếu DB chưa có user nào, khởi tạo default để Admin đăng nhập
+        // Nếu DB chưa có user nào, dùng danh sách mặc định để có thể khởi tạo đăng nhập lần đầu
         resolvedMembers =
           membersRef.current.length > 0 ? membersRef.current : DEFAULT_TEAM_MEMBERS;
         setMembers((prev) => (prev.length > 0 ? prev : DEFAULT_TEAM_MEMBERS));
@@ -1253,14 +1264,87 @@ export default function App() {
     }
   };
 
+  const handleRefreshMembersForLogin = async (): Promise<TeamMember[]> => {
+    const remoteMembers = await fetchMembersFromSupabase();
+    if (remoteMembers && remoteMembers.length > 0) {
+      const uniqueMembers = deduplicateMembersById(remoteMembers);
+      membersRef.current = uniqueMembers;
+      setMembers(uniqueMembers);
+      saveToStorage(window.localStorage, MEMBERS_STORAGE_KEY, uniqueMembers);
+      return uniqueMembers;
+    }
+    return membersRef.current.length > 0
+      ? membersRef.current
+      : DEFAULT_TEAM_MEMBERS;
+  };
+
+  const handleUpdateMemberPassword = async (
+    targetMember: TeamMember,
+    newPassword: string
+  ): Promise<boolean> => {
+    const cleanPwd = newPassword.trim();
+    if (!cleanPwd) return false;
+
+    const previousMembers = membersRef.current;
+    const nowIso = new Date().toISOString();
+    const updatedList = deduplicateMembersById(
+      previousMembers.map((m) =>
+        m.id === targetMember.id
+          ? { ...m, password: cleanPwd, updatedAt: nowIso }
+          : m
+      )
+    );
+    membersRef.current = updatedList;
+    setMembers(updatedList);
+    saveToStorage(window.localStorage, MEMBERS_STORAGE_KEY, updatedList);
+
+    const activeUser = currentUserRef.current;
+    if (activeUser && activeUser.id === targetMember.id) {
+      const updatedSelf = updatedList.find((m) => m.id === activeUser.id);
+      if (updatedSelf) {
+        currentUserRef.current = updatedSelf;
+        setCurrentUser(updatedSelf);
+      }
+    }
+
+    try {
+      await syncUpdateMemberPassword(targetMember, cleanPwd);
+      setSupabaseError(null);
+      logAudit(
+        'update',
+        'member',
+        targetMember.id,
+        targetMember.name,
+        `Đổi mật khẩu mới cho tài khoản "${targetMember.name}" (@${targetMember.username}) và đồng bộ lên Supabase`
+      );
+      return true;
+    } catch (err) {
+      membersRef.current = previousMembers;
+      setMembers(previousMembers);
+      saveToStorage(window.localStorage, MEMBERS_STORAGE_KEY, previousMembers);
+      if (activeUser && activeUser.id === targetMember.id) {
+        const revertedSelf = previousMembers.find((m) => m.id === activeUser.id);
+        if (revertedSelf) {
+          currentUserRef.current = revertedSelf;
+          setCurrentUser(revertedSelf);
+        }
+      }
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi cập nhật mật khẩu mới lên Supabase')
+      );
+      return false;
+    }
+  };
+
   const handleUpdateMembers = async (
     nextMembers: TeamMember[],
     logInfo?: { action: 'create' | 'update' | 'delete'; details: string }
-  ) => {
+  ): Promise<boolean> => {
     const previousMembers = membersRef.current;
     const deduplicated = deduplicateMembersById(nextMembers);
     membersRef.current = deduplicated;
     setMembers(deduplicated);
+    saveToStorage(window.localStorage, MEMBERS_STORAGE_KEY, deduplicated);
 
     const activeUser = currentUserRef.current;
     if (activeUser) {
@@ -1286,12 +1370,15 @@ export default function App() {
       if (filter.assigneeId !== 'all' && !validIds.has(filter.assigneeId)) {
         setFilter((prev) => ({ ...prev, assigneeId: 'all' }));
       }
+      return true;
     } catch (err) {
       membersRef.current = previousMembers;
       setMembers(previousMembers);
+      saveToStorage(window.localStorage, MEMBERS_STORAGE_KEY, previousMembers);
       setSupabaseError(
         formatSupabaseError(err, 'Lỗi cập nhật danh sách thành viên trên Supabase')
       );
+      return false;
     }
   };
 
@@ -2654,7 +2741,13 @@ export default function App() {
   const activeMemberList = members.length > 0 ? members : DEFAULT_TEAM_MEMBERS;
 
   if (!currentUser) {
-    return <LoginView members={activeMemberList} onLogin={handleLoginSuccess} />;
+    return (
+      <LoginView
+        members={activeMemberList}
+        onRefreshMembers={handleRefreshMembersForLogin}
+        onLogin={handleLoginSuccess}
+      />
+    );
   }
 
   return (
@@ -2999,6 +3092,7 @@ export default function App() {
               onRefreshWorkspace={() => refreshWorkspace(false)}
               onPushWorkspace={handlePushSupabase}
               onUpdateMembers={handleUpdateMembers}
+              onUpdatePassword={handleUpdateMemberPassword}
               onRefreshAuditLogs={() => void refreshAuditLogs()}
               onAuditLog={(action, targetType, targetId, targetName, details) => {
                 logAudit(
@@ -3120,6 +3214,7 @@ export default function App() {
         members={members}
         onClose={() => setIsTeamModalOpen(false)}
         onUpdateMembers={handleUpdateMembers}
+        onUpdatePassword={handleUpdateMemberPassword}
       />
 
       <DeleteConfirmModal

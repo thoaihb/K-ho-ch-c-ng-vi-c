@@ -47,7 +47,13 @@ import {
   DEFAULT_TEAM_MEMBERS,
   DEFAULT_WORK_TASKS,
 } from '../utils/workplan';
-import { getDefaultMemberPermissions } from '../utils/rbac';
+import {
+  attachMemberPermMeta,
+  encodeMemberRoleWithMeta,
+  extractMemberPermMeta,
+  getDefaultMemberPermissions,
+  parseMemberRoleAndMeta,
+} from '../utils/rbac';
 
 test('URL sanitizers accept safe http/https/data URLs and reject javascript schemes', () => {
   assert.equal(
@@ -903,5 +909,55 @@ test('extractMissingMemberColumn parses PostgREST PGRST204 and Postgres 42703 mi
   );
 });
 
+test('mapMemberFromRow restores custom passwords from native column, permissions metadata, and role metadata cleanly', () => {
+  const perms = getDefaultMemberPermissions();
+  perms.workplan.update = true;
 
+  // 1. Native password column present
+  const nativeMapped = mapMemberFromRow({
+    id: 'mem-pwd-1',
+    name: 'Bùi Văn Thoại',
+    role: 'Quản lý dự án (PM)',
+    username: 'admin',
+    password: 'MyStrongPassword!2026',
+    is_admin: true,
+    permissions: perms,
+  });
+  assert.equal(nativeMapped.password, 'MyStrongPassword!2026');
+  assert.equal(nativeMapped.role, 'Quản lý dự án (PM)');
+  assert.equal(nativeMapped.permissions?.workplan?.update, true);
 
+  // 2. Fallback inside permissions.__memberMeta when password column is absent from DB schema
+  const permsWithMeta = attachMemberPermMeta(perms, {
+    password: 'SavedInPermissions#99',
+    username: 'thoai.admin',
+    isAdmin: true,
+  });
+  const permMetaMapped = mapMemberFromRow({
+    id: 'mem-pwd-2',
+    name: 'Bùi Văn Thoại',
+    role: 'Quản lý dự án (PM)',
+    permissions: permsWithMeta,
+  });
+  assert.equal(permMetaMapped.password, 'SavedInPermissions#99');
+  assert.equal(permMetaMapped.username, 'thoai.admin');
+  assert.equal(permMetaMapped.isAdmin, true);
+  assert.equal(permMetaMapped.permissions?.workplan?.update, true);
+  assert.deepEqual(extractMemberPermMeta(permMetaMapped.permissions).meta, {});
+
+  // 3. Fallback inside role <!--MEM_META:...--> when both password and permissions columns are absent
+  const encodedRole = encodeMemberRoleWithMeta('Kỹ sư Tự động hóa', {
+    password: 'RoleMetaPwd@88',
+    username: 'kysu.a',
+    isLocked: false,
+  });
+  const roleMetaMapped = mapMemberFromRow({
+    id: 'mem-pwd-3',
+    name: 'Kỹ sư A',
+    role: encodedRole,
+  });
+  assert.equal(roleMetaMapped.password, 'RoleMetaPwd@88');
+  assert.equal(roleMetaMapped.username, 'kysu.a');
+  assert.equal(roleMetaMapped.role, 'Kỹ sư Tự động hóa');
+  assert.equal(parseMemberRoleAndMeta(encodedRole).role, 'Kỹ sư Tự động hóa');
+});

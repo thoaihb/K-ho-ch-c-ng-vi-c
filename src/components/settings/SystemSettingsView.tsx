@@ -106,7 +106,11 @@ interface SystemSettingsViewProps {
   onUpdateMembers: (
     nextMembers: TeamMember[],
     logInfo?: { action: 'create' | 'update' | 'delete'; details: string }
-  ) => void;
+  ) => Promise<boolean> | void;
+  onUpdatePassword?: (
+    member: TeamMember,
+    newPassword: string
+  ) => Promise<boolean>;
   onRefreshAuditLogs?: () => void;
   onAuditLog?: (
     action: string,
@@ -174,6 +178,7 @@ export function SystemSettingsView({
   onRefreshWorkspace,
   onPushWorkspace,
   onUpdateMembers,
+  onUpdatePassword,
   onRefreshAuditLogs,
   onAuditLog,
 }: SystemSettingsViewProps) {
@@ -229,6 +234,9 @@ export function SystemSettingsView({
   // Reset Password Modal
   const [resetPwdMember, setResetPwdMember] = useState<TeamMember | null>(null);
   const [newPasswordVal, setNewPasswordVal] = useState('');
+  const [showResetPwd, setShowResetPwd] = useState(false);
+  const [isSavingResetPwd, setIsSavingResetPwd] = useState(false);
+  const [isSavingAccount, setIsSavingAccount] = useState(false);
   const [resetError, setResetError] = useState('');
 
   // Delete Member Modal
@@ -371,7 +379,7 @@ export function SystemSettingsView({
     }
   };
 
-  const handleSaveAccount = (e: FormEvent) => {
+  const handleSaveAccount = async (e: FormEvent) => {
     e.preventDefault();
     const trimmedName = formName.trim();
     const trimmedCode = formCode.trim();
@@ -408,12 +416,55 @@ export function SystemSettingsView({
       return;
     }
 
-    if (editingMember) {
-      // Edit existing
-      const updatedMembers = members.map((m) => {
-        if (m.id !== editingMember.id) return m;
-        return {
-          ...m,
+    setIsSavingAccount(true);
+    setFormError('');
+    try {
+      if (editingMember) {
+        const nextPwd = formPassword.trim() || '123';
+        const updatedMembers = members.map((m) => {
+          if (m.id !== editingMember.id) return m;
+          return {
+            ...m,
+            name: trimmedName,
+            employeeCode: trimmedCode,
+            role: formRole.trim() || 'Kỹ sư Tự động hóa',
+            username: trimmedUser,
+            password: nextPwd,
+            email: formEmail.trim() || `${trimmedUser}@automation.vn`,
+            phone: formPhone.trim(),
+            address: formAddress.trim(),
+            avatarUrl: formAvatarUrl.trim() || undefined,
+            status: formStatus,
+            isAdmin: formIsAdmin,
+            updatedAt: new Date().toISOString(),
+            permissions: formIsAdmin ? getDefaultAdminPermissions() : m.permissions,
+          };
+        });
+
+        const res = await onUpdateMembers(updatedMembers, {
+          action: 'update',
+          details: `Cập nhật thông tin tài khoản "${trimmedName}" (${trimmedCode}) - Vai trò: ${formIsAdmin ? 'Admin' : 'Thành viên'}`,
+        });
+        if (res === false) {
+          setFormError('Không thể lưu thông tin tài khoản lên Supabase. Vui lòng thử lại.');
+          return;
+        }
+        if (onUpdatePassword && nextPwd !== (editingMember.password || '123')) {
+          const updatedTarget = updatedMembers.find((m) => m.id === editingMember.id);
+          if (updatedTarget) {
+            await onUpdatePassword(updatedTarget, nextPwd);
+          }
+        }
+
+        showToast(
+          nextPwd !== (editingMember.password || '123')
+            ? 'Đã lưu mật khẩu mới lên hệ thống!'
+            : `Đã cập nhật thông tin tài khoản "${trimmedName}" thành công!`
+        );
+      } else {
+        const newId = `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const newMember: TeamMember = {
+          id: newId,
           name: trimmedName,
           employeeCode: trimmedCode,
           role: formRole.trim() || 'Kỹ sư Tự động hóa',
@@ -425,48 +476,28 @@ export function SystemSettingsView({
           avatarUrl: formAvatarUrl.trim() || undefined,
           status: formStatus,
           isAdmin: formIsAdmin,
+          isLocked: false,
+          createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
-          permissions: formIsAdmin ? getDefaultAdminPermissions() : m.permissions,
+          permissions: formIsAdmin ? getDefaultAdminPermissions() : getDefaultMemberPermissions(),
         };
-      });
 
-      onUpdateMembers(updatedMembers, {
-        action: 'update',
-        details: `Cập nhật thông tin tài khoản "${trimmedName}" (${trimmedCode}) - Vai trò: ${formIsAdmin ? 'Admin' : 'Thành viên'}`,
-      });
+        const res = await onUpdateMembers([...members, newMember], {
+          action: 'create',
+          details: `Thêm tài khoản mới "${trimmedName}" (${trimmedCode}) - Vai trò: ${formIsAdmin ? 'Admin' : 'Thành viên'}`,
+        });
+        if (res === false) {
+          setFormError('Không thể tạo tài khoản mới trên Supabase. Vui lòng thử lại.');
+          return;
+        }
 
-      showToast(`Đã cập nhật thông tin tài khoản "${trimmedName}" thành công!`);
-    } else {
-      // Create new member
-      const newId = `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const newMember: TeamMember = {
-        id: newId,
-        name: trimmedName,
-        employeeCode: trimmedCode,
-        role: formRole.trim() || 'Kỹ sư Tự động hóa',
-        username: trimmedUser,
-        password: formPassword.trim() || '123',
-        email: formEmail.trim() || `${trimmedUser}@automation.vn`,
-        phone: formPhone.trim(),
-        address: formAddress.trim(),
-        avatarUrl: formAvatarUrl.trim() || undefined,
-        status: formStatus,
-        isAdmin: formIsAdmin,
-        isLocked: false,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        permissions: formIsAdmin ? getDefaultAdminPermissions() : getDefaultMemberPermissions(),
-      };
+        showToast(`Đã thêm tài khoản "${trimmedName}" thành công!`);
+      }
 
-      onUpdateMembers([...members, newMember], {
-        action: 'create',
-        details: `Thêm tài khoản mới "${trimmedName}" (${trimmedCode}) - Vai trò: ${formIsAdmin ? 'Admin' : 'Thành viên'}`,
-      });
-
-      showToast(`Đã thêm tài khoản "${trimmedName}" thành công!`);
+      setIsAccountModalOpen(false);
+    } finally {
+      setIsSavingAccount(false);
     }
-
-    setIsAccountModalOpen(false);
   };
 
   const handleToggleLock = (member: TeamMember) => {
@@ -513,7 +544,7 @@ export function SystemSettingsView({
     showToast(`Đã chuyển vai trò tài khoản "${member.name}" sang ${willAdmin ? 'Quản trị viên (Admin)' : 'Thành viên'}.`);
   };
 
-  const handleSaveResetPassword = () => {
+  const handleSaveResetPassword = async () => {
     if (!resetPwdMember) return;
     const pwd = newPasswordVal.trim();
     if (!pwd) {
@@ -521,19 +552,38 @@ export function SystemSettingsView({
       return;
     }
 
-    const updated = members.map((m) =>
-      m.id === resetPwdMember.id ? { ...m, password: pwd, updatedAt: new Date().toISOString() } : m
-    );
-
-    onUpdateMembers(updated, {
-      action: 'update',
-      details: `Đặt lại mật khẩu cho tài khoản "${resetPwdMember.name}" (@${resetPwdMember.username})`,
-    });
-
-    showToast(`Đã đặt lại mật khẩu cho "${resetPwdMember.name}" thành công!`);
-    setResetPwdMember(null);
-    setNewPasswordVal('');
+    setIsSavingResetPwd(true);
     setResetError('');
+    try {
+      let ok = true;
+      if (onUpdatePassword) {
+        ok = await onUpdatePassword(resetPwdMember, pwd);
+      } else {
+        const updated = members.map((m) =>
+          m.id === resetPwdMember.id
+            ? { ...m, password: pwd, updatedAt: new Date().toISOString() }
+            : m
+        );
+        const res = await onUpdateMembers(updated, {
+          action: 'update',
+          details: `Đặt lại mật khẩu cho tài khoản "${resetPwdMember.name}" (@${resetPwdMember.username})`,
+        });
+        ok = res !== false;
+      }
+
+      if (!ok) {
+        setResetError('Không thể lưu mật khẩu mới lên Supabase. Vui lòng kiểm tra kết nối và thử lại.');
+        return;
+      }
+
+      showToast('Đã lưu mật khẩu mới lên hệ thống!');
+      setResetPwdMember(null);
+      setNewPasswordVal('');
+      setShowResetPwd(false);
+      setResetError('');
+    } finally {
+      setIsSavingResetPwd(false);
+    }
   };
 
   const handleDeleteMemberConfirm = () => {
@@ -1335,12 +1385,14 @@ export function SystemSettingsView({
                             onClick={() => {
                               setResetPwdMember(member);
                               setNewPasswordVal('');
+                              setShowResetPwd(false);
                               setResetError('');
                             }}
-                            title="Đặt lại mật khẩu"
-                            className="p-1.5 text-amber-700 hover:text-amber-950 hover:bg-amber-100 rounded-lg transition-colors cursor-pointer"
+                            title="Đổi mật khẩu tài khoản"
+                            className="px-2 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1"
                           >
-                            <Lock className="w-4 h-4" />
+                            <Lock className="w-3 h-3" />
+                            <span>Đổi MK</span>
                           </button>
 
                           <button
@@ -2459,16 +2511,25 @@ export function SystemSettingsView({
               <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
+                  disabled={isSavingAccount}
                   onClick={() => setIsAccountModalOpen(false)}
-                  className="h-9 px-4 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                  className="h-9 px-4 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   Hủy bỏ
                 </button>
                 <button
                   type="submit"
-                  className="h-9 px-5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 transition-all shadow-sm cursor-pointer"
+                  disabled={isSavingAccount}
+                  className="h-9 px-5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 transition-all shadow-sm cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-60"
                 >
-                  {editingMember ? 'Lưu thay đổi' : 'Tạo tài khoản'}
+                  {isSavingAccount && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>
+                    {isSavingAccount
+                      ? 'Đang lưu...'
+                      : editingMember
+                      ? 'Lưu thay đổi'
+                      : 'Tạo tài khoản'}
+                  </span>
                 </button>
               </div>
             </form>
@@ -2477,7 +2538,7 @@ export function SystemSettingsView({
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL: ĐẶT LẠI MẬT KHẨU (RESET PASSWORD MODAL) */}
+      {/* MODAL: ĐỔI MẬT KHẨU (RESET PASSWORD MODAL) */}
       {/* ========================================================================= */}
       {resetPwdMember && (
         <div
@@ -2486,21 +2547,28 @@ export function SystemSettingsView({
           aria-modal="true"
         >
           <div className="bg-white border border-sky-200 rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-150">
-            <div className="px-5 py-4 bg-gradient-to-r from-amber-500 to-orange-600 text-white flex items-center justify-between">
+            <div className="px-5 py-4 bg-gradient-to-r from-emerald-600 to-teal-700 text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Lock className="w-4 h-4" />
-                <h3 className="text-sm font-bold">Đặt lại mật khẩu</h3>
+                <h3 className="text-sm font-bold">Đổi mật khẩu tài khoản</h3>
               </div>
               <button
                 type="button"
+                disabled={isSavingResetPwd}
                 onClick={() => setResetPwdMember(null)}
-                className="p-1 rounded-md text-white/80 hover:text-white"
+                className="p-1 rounded-md text-white/80 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4 text-xs">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSaveResetPassword();
+              }}
+              className="p-5 space-y-4 text-xs"
+            >
               <p className="text-slate-600">
                 Nhập mật khẩu mới cho tài khoản{' '}
                 <b className="text-slate-900">{resetPwdMember.name}</b> (@{resetPwdMember.username}):
@@ -2514,32 +2582,53 @@ export function SystemSettingsView({
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Mật khẩu mới</label>
-                <input
-                  type="text"
-                  value={newPasswordVal}
-                  onChange={(e) => setNewPasswordVal(e.target.value)}
-                  placeholder="Nhập mật khẩu mới..."
-                  className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
-                />
+                <div className="relative">
+                  <input
+                    type={showResetPwd ? 'text' : 'password'}
+                    value={newPasswordVal}
+                    onChange={(e) => setNewPasswordVal(e.target.value)}
+                    placeholder="Nhập mật khẩu mới..."
+                    autoFocus
+                    className="w-full h-9 pl-3 pr-9 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowResetPwd((prev) => !prev)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    title={showResetPwd ? 'Ẩn mật khẩu' : 'Xem trước mật khẩu'}
+                  >
+                    {showResetPwd ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
                 <button
                   type="button"
+                  disabled={isSavingResetPwd}
                   onClick={() => setResetPwdMember(null)}
-                  className="px-3 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 font-semibold cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg text-slate-600 bg-slate-100 hover:bg-slate-200 font-semibold cursor-pointer disabled:opacity-50"
                 >
                   Hủy
                 </button>
                 <button
-                  type="button"
-                  onClick={handleSaveResetPassword}
-                  className="px-4 py-1.5 rounded-lg text-white font-bold bg-amber-600 hover:bg-amber-700 transition-colors shadow-xs cursor-pointer"
+                  type="submit"
+                  disabled={isSavingResetPwd}
+                  className="px-4 py-1.5 rounded-lg text-white font-bold bg-emerald-600 hover:bg-emerald-700 transition-colors shadow-xs cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-60"
                 >
-                  Cập nhật mật khẩu
+                  {isSavingResetPwd ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isSavingResetPwd ? 'Đang lưu...' : 'Lưu MK'}</span>
                 </button>
               </div>
-            </div>
+            </form>
           </div>
         </div>
       )}

@@ -32,8 +32,13 @@ import {
 } from '../utils/machines';
 import { normalizeIncidentSeverity } from '../utils/operations';
 import {
+  MemberRoleMetaPayload,
+  attachMemberPermMeta,
+  encodeMemberRoleWithMeta,
+  extractMemberPermMeta,
   getDefaultMemberPermissions,
   normalizeTeamMember,
+  parseMemberRoleAndMeta,
   slugifyUsername,
 } from '../utils/rbac';
 import {
@@ -215,10 +220,13 @@ export function mapMemberFromRow(row: TeamMemberRow, index = 0): TeamMember {
 }
 
 export function mapMemberToRow(member: TeamMember): TeamMemberRow {
+  const cleanRole =
+    parseMemberRoleAndMeta(member.role).role || 'Kỹ sư Tự động hóa';
+  const { cleanPermissions } = extractMemberPermMeta(member.permissions);
   return {
     id: member.id,
     name: member.name.trim(),
-    role: member.role.trim() || 'Kỹ sư Tự động hóa',
+    role: cleanRole,
     employee_code: member.employeeCode || undefined,
     username: member.username || undefined,
     password: member.password || '123',
@@ -230,7 +238,7 @@ export function mapMemberToRow(member: TeamMember): TeamMemberRow {
     status: member.status || 'Đang làm việc',
     is_admin: Boolean(member.isAdmin),
     is_locked: Boolean(member.isLocked),
-    permissions: member.permissions || {},
+    permissions: cleanPermissions || {},
     updated_at: new Date().toISOString(),
   };
 }
@@ -658,6 +666,22 @@ export function assembleWorkspaceFromRows(rows: {
       incidents,
     },
   };
+}
+
+export async function fetchMembersFromSupabase(): Promise<TeamMember[] | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  const { data, error } = await client.from('team_members').select('*');
+  if (error) {
+    throw new Error(
+      formatSupabaseError(error, 'Không thể tải danh sách tài khoản từ Supabase')
+    );
+  }
+  const rows = (data ?? []) as TeamMemberRow[];
+  return deduplicateMembersById(
+    rows.map((row, index) => mapMemberFromRow(row, index))
+  );
 }
 
 export async function fetchWorkspaceFromSupabase(): Promise<SupabaseFetchResult | null> {
@@ -1150,13 +1174,13 @@ export async function pushWorkspaceToSupabase(
 
   const prepared = prepareNormalizedSupabaseRows(snapshot);
 
-  if (prepared.members.length > 0) {
-    const { error } = await client
-      .from('team_members')
-      .upsert(prepared.members, { onConflict: 'id' });
-    if (error) {
-      throw new Error(formatSupabaseError(error, 'Lỗi đồng bộ thành viên nhóm'));
-    }
+  if (snapshot.members.length > 0) {
+    const uniqueMembers = deduplicateMembersById(snapshot.members);
+    await upsertMemberRowsResilient(
+      client,
+      uniqueMembers,
+      'Lỗi đồng bộ thành viên nhóm'
+    );
   }
 
   if (prepared.machines.length > 0) {
@@ -1270,6 +1294,117 @@ export function extractMissingMemberColumn(err: unknown): string | null {
   return null;
 }
 
+export function buildMemberFallbackMeta(
+  member: TeamMember,
+  skippedCols: Set<string>,
+  includePermissions: boolean
+): MemberRoleMetaPayload {
+  const meta: MemberRoleMetaPayload = {};
+  if (skippedCols.has('password')) meta.password = member.password || '123';
+  if (skippedCols.has('username')) meta.username = member.username;
+  if (skippedCols.has('employee_code')) meta.employeeCode = member.employeeCode;
+  if (skippedCols.has('is_admin')) meta.isAdmin = Boolean(member.isAdmin);
+  if (skippedCols.has('is_locked')) meta.isLocked = Boolean(member.isLocked);
+  if (skippedCols.has('status')) meta.status = member.status;
+  if (skippedCols.has('email')) meta.email = member.email;
+  if (skippedCols.has('phone')) meta.phone = member.phone;
+  if (skippedCols.has('address')) meta.address = member.address;
+  if (skippedCols.has('avatar_url')) meta.avatarUrl = member.avatarUrl;
+  if (skippedCols.has('avatar_color')) meta.avatarColor = member.avatarColor;
+  if (includePermissions && skippedCols.has('permissions')) {
+    meta.permissions = member.permissions;
+  }
+  return meta;
+}
+
+async function upsertMemberRowsResilient(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  members: TeamMember[],
+  errorContext: string
+): Promise<void> {
+  if (members.length === 0) return;
+
+  const skippedCols = new Set<string>();
+  let lastError: unknown = null;
+
+  const buildRowsForSkipped = (): Array<Record<string, unknown>> => {
+    const permsSkipped = skippedCols.has('permissions');
+    return members.map((member) => {
+      const baseRow: Record<string, unknown> = { ...mapMemberToRow(member) };
+      for (const col of skippedCols) {
+        delete baseRow[col];
+      }
+      const cleanRole =
+        parseMemberRoleAndMeta(member.role).role || 'Kỹ sư Tự động hóa';
+      if (!permsSkipped) {
+        const permMeta = buildMemberFallbackMeta(member, skippedCols, false);
+        baseRow.role = cleanRole;
+        baseRow.permissions = attachMemberPermMeta(
+          member.permissions,
+          permMeta
+        );
+      } else {
+        const roleMeta = buildMemberFallbackMeta(member, skippedCols, true);
+        baseRow.role = encodeMemberRoleWithMeta(cleanRole, roleMeta);
+      }
+      return baseRow;
+    });
+  };
+
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const payloadRows = buildRowsForSkipped();
+    const { error } = await client
+      .from('team_members')
+      .upsert(payloadRows, { onConflict: 'id' });
+    if (!error) {
+      return;
+    }
+    lastError = error;
+    const missingCol = extractMissingMemberColumn(error);
+    if (
+      missingCol &&
+      !skippedCols.has(missingCol) &&
+      !['id', 'name', 'role'].includes(missingCol)
+    ) {
+      skippedCols.add(missingCol);
+      continue;
+    }
+    break;
+  }
+
+  // Final guaranteed minimal-table fallback (id, name, role with full metadata marker)
+  const fallbackSkipped = new Set<string>([
+    'password',
+    'username',
+    'employee_code',
+    'is_admin',
+    'is_locked',
+    'status',
+    'email',
+    'phone',
+    'address',
+    'avatar_url',
+    'avatar_color',
+    'permissions',
+  ]);
+  const baseRows = members.map((m) => ({
+    id: m.id,
+    name: m.name.trim(),
+    role: encodeMemberRoleWithMeta(
+      m.role,
+      buildMemberFallbackMeta(m, fallbackSkipped, true)
+    ),
+  }));
+  const { error: fallbackErr } = await client
+    .from('team_members')
+    .upsert(baseRows, { onConflict: 'id' });
+  if (fallbackErr) {
+    throw new Error(
+      formatSupabaseError(fallbackErr || lastError, errorContext)
+    );
+  }
+}
+
 export async function syncSaveAllMembers(
   nextMembers: TeamMember[],
   previousMembers: TeamMember[]
@@ -1278,55 +1413,11 @@ export async function syncSaveAllMembers(
   if (!client) return;
 
   if (nextMembers.length > 0) {
-    let payloadRows: Array<Record<string, unknown>> = nextMembers.map((m) => ({
-      ...mapMemberToRow(m),
-    }));
-    const skippedCols = new Set<string>();
-    let lastError: unknown = null;
-
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const { error } = await client
-        .from('team_members')
-        .upsert(payloadRows, { onConflict: 'id' });
-      if (!error) {
-        lastError = null;
-        break;
-      }
-      lastError = error;
-      const missingCol = extractMissingMemberColumn(error);
-      if (missingCol && !skippedCols.has(missingCol) && !['id', 'name', 'role'].includes(missingCol)) {
-        skippedCols.add(missingCol);
-        payloadRows = payloadRows.map((row) => {
-          const clone = { ...row };
-          delete clone[missingCol];
-          return clone;
-        });
-        continue;
-      }
-      break;
-    }
-
-    if (lastError) {
-      const errMsg =
-        lastError && typeof lastError === 'object' && 'message' in lastError
-          ? String((lastError as { message: unknown }).message)
-          : String(lastError);
-      console.warn(
-        '[Supabase Sync] Upsert full member rows failed, attempting fallback to base columns:',
-        errMsg
-      );
-      const baseRows = nextMembers.map((m) => ({
-        id: m.id,
-        name: m.name.trim(),
-        role: m.role.trim() || 'Kỹ sư Tự động hóa',
-      }));
-      const { error: fallbackErr } = await client
-        .from('team_members')
-        .upsert(baseRows, { onConflict: 'id' });
-      if (fallbackErr) {
-        throw new Error(formatSupabaseError(fallbackErr, 'Lỗi lưu thành viên lên Supabase'));
-      }
-    }
+    await upsertMemberRowsResilient(
+      client,
+      nextMembers,
+      'Lỗi lưu thành viên lên Supabase'
+    );
   }
 
   const nextIds = new Set(nextMembers.map((m) => m.id));
@@ -1348,51 +1439,120 @@ export async function syncSaveAllMembers(
 export async function syncSaveSingleMember(member: TeamMember): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
+  await upsertMemberRowsResilient(
+    client,
+    [member],
+    'Lỗi cập nhật thành viên lên Supabase'
+  );
+}
 
-  let payloadRow: Record<string, unknown> = { ...mapMemberToRow(member) };
+export async function syncUpdateMemberPassword(
+  member: TeamMember,
+  nextPassword: string
+): Promise<'column' | 'permissions_meta' | 'role_meta' | 'upserted' | 'local'> {
+  const client = getSupabaseClient();
+  if (!client) return 'local';
+
+  const cleanPwd = nextPassword.trim();
+  const cleanRole =
+    parseMemberRoleAndMeta(member.role).role || 'Kỹ sư Tự động hóa';
+  const { cleanPermissions } = extractMemberPermMeta(member.permissions);
+  const nowIso = new Date().toISOString();
+
+  let updatePayload: Record<string, unknown> = {
+    password: cleanPwd,
+    role: cleanRole,
+    permissions: cleanPermissions ?? {},
+    updated_at: nowIso,
+  };
   const skippedCols = new Set<string>();
-  let lastError: unknown = null;
 
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const { error } = await client
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const { data, error } = await client
       .from('team_members')
-      .upsert(payloadRow, { onConflict: 'id' });
+      .update(updatePayload)
+      .eq('id', member.id)
+      .select('id');
+
     if (!error) {
-      lastError = null;
-      break;
+      if (Array.isArray(data) && data.length > 0) {
+        if (!skippedCols.has('password')) return 'column';
+        return skippedCols.has('permissions')
+          ? 'role_meta'
+          : 'permissions_meta';
+      }
+      // Member row didn't exist in Supabase yet -> upsert full record with new password
+      await upsertMemberRowsResilient(
+        client,
+        [{ ...member, role: cleanRole, password: cleanPwd, updatedAt: nowIso }],
+        'Lỗi cập nhật mật khẩu lên Supabase'
+      );
+      return 'upserted';
     }
-    lastError = error;
+
     const missingCol = extractMissingMemberColumn(error);
-    if (missingCol && !skippedCols.has(missingCol) && !['id', 'name', 'role'].includes(missingCol)) {
-      skippedCols.add(missingCol);
-      const clone = { ...payloadRow };
-      delete clone[missingCol];
-      payloadRow = clone;
-      continue;
+    if (
+      !missingCol ||
+      skippedCols.has(missingCol) ||
+      ['id', 'name', 'role'].includes(missingCol)
+    ) {
+      throw new Error(
+        formatSupabaseError(error, 'Lỗi cập nhật mật khẩu lên Supabase')
+      );
     }
-    break;
+
+    skippedCols.add(missingCol);
+    const nextPayload: Record<string, unknown> = { ...updatePayload };
+    delete nextPayload[missingCol];
+
+    if (skippedCols.has('password')) {
+      if (!skippedCols.has('permissions')) {
+        nextPayload.role = cleanRole;
+        nextPayload.permissions = attachMemberPermMeta(cleanPermissions, {
+          password: cleanPwd,
+        });
+      } else {
+        nextPayload.role = encodeMemberRoleWithMeta(cleanRole, {
+          password: cleanPwd,
+          username: member.username,
+          employeeCode: member.employeeCode,
+          isAdmin: member.isAdmin,
+          isLocked: member.isLocked,
+          status: member.status,
+        });
+      }
+    }
+    updatePayload = nextPayload;
   }
 
-  if (lastError) {
-    const errMsg =
-      lastError && typeof lastError === 'object' && 'message' in lastError
-        ? String((lastError as { message: unknown }).message)
-        : String(lastError);
-    console.warn('[Supabase Sync] Upsert full member row failed, fallback to base:', errMsg);
-    const { error: fallbackErr } = await client
-      .from('team_members')
-      .upsert(
-        {
-          id: member.id,
-          name: member.name.trim(),
-          role: member.role.trim() || 'Kỹ sư Tự động hóa',
-        },
-        { onConflict: 'id' }
-      );
-    if (fallbackErr) {
-      throw new Error(formatSupabaseError(fallbackErr, 'Lỗi cập nhật thành viên lên Supabase'));
-    }
+  // Final guaranteed fallback via role column
+  const encodedRole = encodeMemberRoleWithMeta(cleanRole, {
+    password: cleanPwd,
+    username: member.username,
+    employeeCode: member.employeeCode,
+    isAdmin: member.isAdmin,
+    isLocked: member.isLocked,
+    status: member.status,
+  });
+  const { data: finalData, error: finalErr } = await client
+    .from('team_members')
+    .update({ role: encodedRole })
+    .eq('id', member.id)
+    .select('id');
+  if (finalErr) {
+    throw new Error(
+      formatSupabaseError(finalErr, 'Lỗi cập nhật mật khẩu lên Supabase')
+    );
   }
+  if (!finalData || finalData.length === 0) {
+    await upsertMemberRowsResilient(
+      client,
+      [{ ...member, role: cleanRole, password: cleanPwd, updatedAt: nowIso }],
+      'Lỗi cập nhật mật khẩu lên Supabase'
+    );
+    return 'upserted';
+  }
+  return 'role_meta';
 }
 
 export async function syncUpsertMachine(machine: MachineProject): Promise<void> {

@@ -1,9 +1,10 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import {
   AlertCircle,
   Cpu,
   Eye,
   EyeOff,
+  Loader2,
   Lock,
   LogIn,
   Shield,
@@ -11,22 +12,37 @@ import {
 } from 'lucide-react';
 import { TeamMember } from '../types/workplan';
 import { getInitials } from '../utils/rbac';
+import { isSupabaseConfigured } from '../services/supabaseClient';
 
 interface LoginViewProps {
   members: TeamMember[];
+  onRefreshMembers?: () => Promise<TeamMember[]>;
   onLogin: (user: TeamMember, rememberMe: boolean) => void;
 }
 
-export function LoginView({ members, onLogin }: LoginViewProps) {
+export function LoginView({
+  members,
+  onRefreshMembers,
+  onLogin,
+}: LoginViewProps) {
   const [usernameInput, setUsernameInput] = useState(
     members.find((m) => m.isAdmin)?.username || members[0]?.username || 'admin'
   );
   const [passwordInput, setPasswordInput] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
+  const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = (e: FormEvent) => {
+  // Luôn tải danh sách tài khoản & mật khẩu mới nhất từ Supabase khi mở màn hình Đăng nhập
+  useEffect(() => {
+    if (!isSupabaseConfigured() || !onRefreshMembers) return;
+    void onRefreshMembers().catch(() => {
+      // Lỗi kết nối sẽ hiển thị rõ khi người dùng bấm Đăng nhập
+    });
+  }, []);
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const query = usernameInput.trim().toLowerCase();
     if (!query) {
@@ -34,33 +50,56 @@ export function LoginView({ members, onLogin }: LoginViewProps) {
       return;
     }
 
-    const matched = members.find(
-      (m) =>
-        m.username?.toLowerCase() === query ||
-        m.email?.toLowerCase() === query ||
-        m.name.trim().toLowerCase() === query
-    );
-
-    if (!matched) {
-      setError('Không tìm thấy tài khoản phù hợp trong nhóm.');
-      return;
-    }
-
-    if (matched.isLocked) {
-      setError(
-        `Tài khoản "${matched.name}" đang bị khóa. Vui lòng liên hệ Quản trị viên.`
-      );
-      return;
-    }
-
-    const expectedPassword = matched.password || '123';
-    if (passwordInput !== expectedPassword) {
-      setError('Mật khẩu không chính xác. Vui lòng thử lại.');
-      return;
-    }
-
     setError('');
-    onLogin(matched, rememberMe);
+    setIsAuthenticating(true);
+    try {
+      let latestMembers = members;
+      if (isSupabaseConfigured() && onRefreshMembers) {
+        try {
+          const remoteMembers = await onRefreshMembers();
+          if (remoteMembers.length > 0) {
+            latestMembers = remoteMembers;
+          }
+        } catch (err) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Không thể tải danh sách tài khoản từ Supabase để xác thực.'
+          );
+          return;
+        }
+      }
+
+      const matched = latestMembers.find(
+        (m) =>
+          m.username?.toLowerCase() === query ||
+          m.email?.toLowerCase() === query ||
+          m.name.trim().toLowerCase() === query
+      );
+
+      if (!matched) {
+        setError('Không tìm thấy tài khoản phù hợp trong nhóm.');
+        return;
+      }
+
+      if (matched.isLocked) {
+        setError(
+          `Tài khoản "${matched.name}" đang bị khóa. Vui lòng liên hệ Quản trị viên.`
+        );
+        return;
+      }
+
+      const expectedPassword = matched.password || '123';
+      if (passwordInput !== expectedPassword) {
+        setError('Mật khẩu không chính xác. Vui lòng thử lại.');
+        return;
+      }
+
+      setError('');
+      onLogin(matched, rememberMe);
+    } finally {
+      setIsAuthenticating(false);
+    }
   };
 
   return (
@@ -78,7 +117,7 @@ export function LoginView({ members, onLogin }: LoginViewProps) {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4">
           {error && (
             <div
               role="alert"
@@ -125,7 +164,7 @@ export function LoginView({ members, onLogin }: LoginViewProps) {
                 autoComplete="current-password"
                 value={passwordInput}
                 onChange={(e) => setPasswordInput(e.target.value)}
-                placeholder="Nhập mật khẩu (mặc định: 123)"
+                placeholder="Nhập mật khẩu tài khoản..."
                 className="w-full h-10 pl-9 pr-10 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
               />
               <button
@@ -153,17 +192,23 @@ export function LoginView({ members, onLogin }: LoginViewProps) {
               />
               <span>Ghi nhớ phiên đăng nhập</span>
             </label>
-            <span className="text-[11px] font-mono text-slate-400">
-              Mặc định: 123
-            </span>
           </div>
 
           <button
             type="submit"
-            className="w-full h-10 inline-flex items-center justify-center gap-2 px-4 text-sm font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg transition-colors shadow-xs cursor-pointer"
+            disabled={isAuthenticating}
+            className="w-full h-10 inline-flex items-center justify-center gap-2 px-4 text-sm font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg transition-colors shadow-xs cursor-pointer disabled:opacity-60"
           >
-            <LogIn className="w-4 h-4" aria-hidden="true" />
-            <span>Đăng nhập hệ thống</span>
+            {isAuthenticating ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <LogIn className="w-4 h-4" aria-hidden="true" />
+            )}
+            <span>
+              {isAuthenticating
+                ? 'Đang xác thực tài khoản...'
+                : 'Đăng nhập hệ thống'}
+            </span>
           </button>
 
           {members.length > 0 && (

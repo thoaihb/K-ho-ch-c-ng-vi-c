@@ -254,6 +254,101 @@ export function mergePermissions(
   return merged;
 }
 
+export interface MemberRoleMetaPayload {
+  password?: string;
+  username?: string;
+  employeeCode?: string;
+  isAdmin?: boolean;
+  isLocked?: boolean;
+  status?: EmployeeStatus;
+  email?: string;
+  phone?: string;
+  address?: string;
+  avatarUrl?: string;
+  avatarColor?: string;
+  permissions?: Partial<UserPermissions>;
+}
+
+const MEM_ROLE_META_REGEX = /\s*<!--MEM_META:([\s\S]*?)-->\s*$/;
+
+export function parseMemberRoleAndMeta(rawRole: unknown): {
+  role: string;
+  meta: MemberRoleMetaPayload;
+} {
+  const text = typeof rawRole === 'string' ? rawRole : '';
+  const match = MEM_ROLE_META_REGEX.exec(text);
+  const cleanRole = (match ? text.slice(0, match.index) : text).trim();
+  if (!match?.[1]) {
+    return { role: cleanRole, meta: {} };
+  }
+  try {
+    const parsed = JSON.parse(match[1]);
+    if (parsed && typeof parsed === 'object') {
+      return { role: cleanRole, meta: parsed as MemberRoleMetaPayload };
+    }
+  } catch {
+    // Ignore malformed metadata marker gracefully
+  }
+  return { role: cleanRole, meta: {} };
+}
+
+export function encodeMemberRoleWithMeta(
+  rawRole: unknown,
+  meta: MemberRoleMetaPayload
+): string {
+  const cleanRole =
+    parseMemberRoleAndMeta(rawRole).role || 'Kỹ sư Tự động hóa';
+  const cleanedEntries = Object.entries(meta).filter(
+    ([, val]) => val !== undefined
+  );
+  if (cleanedEntries.length === 0) {
+    return cleanRole;
+  }
+  const compactMeta = Object.fromEntries(cleanedEntries);
+  return `${cleanRole}\n<!--MEM_META:${JSON.stringify(compactMeta)}-->`;
+}
+
+export function extractMemberPermMeta(rawPerms: unknown): {
+  cleanPermissions: unknown;
+  meta: MemberRoleMetaPayload;
+} {
+  if (!rawPerms || typeof rawPerms !== 'object' || Array.isArray(rawPerms)) {
+    return { cleanPermissions: rawPerms, meta: {} };
+  }
+  const record = rawPerms as Record<string, unknown>;
+  const rawMeta = record.__memberMeta;
+  const meta: MemberRoleMetaPayload =
+    rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)
+      ? (rawMeta as MemberRoleMetaPayload)
+      : {};
+  if (!Object.prototype.hasOwnProperty.call(record, '__memberMeta')) {
+    return { cleanPermissions: rawPerms, meta };
+  }
+  const clone = { ...record };
+  delete clone.__memberMeta;
+  return { cleanPermissions: clone, meta };
+}
+
+export function attachMemberPermMeta(
+  rawPerms: unknown,
+  meta: MemberRoleMetaPayload
+): Record<string, unknown> {
+  const { cleanPermissions } = extractMemberPermMeta(rawPerms);
+  const base =
+    cleanPermissions &&
+    typeof cleanPermissions === 'object' &&
+    !Array.isArray(cleanPermissions)
+      ? { ...(cleanPermissions as Record<string, unknown>) }
+      : {};
+  const cleanedEntries = Object.entries(meta).filter(
+    ([, val]) => val !== undefined
+  );
+  if (cleanedEntries.length > 0) {
+    base.__memberMeta = Object.fromEntries(cleanedEntries);
+  }
+  return base;
+}
+
 export function normalizeTeamMember(
   item: unknown,
   index = 0
@@ -271,39 +366,65 @@ export function normalizeTeamMember(
 
   const id = candidate.id.trim();
   const name = candidate.name.trim();
-  const role =
-    typeof candidate.role === 'string' && candidate.role.trim()
-      ? candidate.role.trim()
-      : 'Kỹ sư Tự động hóa';
+  const { role: parsedRole, meta: roleMeta } = parseMemberRoleAndMeta(
+    candidate.role
+  );
+  const role = parsedRole || 'Kỹ sư Tự động hóa';
+
+  const rawPermsInput = candidate.permissions || candidate.user_permissions;
+  const { cleanPermissions, meta: permMeta } =
+    extractMemberPermMeta(rawPermsInput);
+  const fallbackMeta: MemberRoleMetaPayload = {
+    ...roleMeta,
+    ...permMeta,
+  };
+
+  const resolvedUsernameRaw =
+    typeof candidate.username === 'string' && candidate.username.trim()
+      ? candidate.username.trim()
+      : typeof fallbackMeta.username === 'string' && fallbackMeta.username.trim()
+      ? fallbackMeta.username.trim()
+      : undefined;
 
   const normalizedAscii = stripVietnameseAccents(name).toLowerCase();
   const isThoaiAdmin =
     normalizedAscii.includes('bui van thoai') ||
-    (typeof candidate.username === 'string' &&
-      candidate.username.trim().toLowerCase() === 'admin');
+    Boolean(
+      resolvedUsernameRaw && resolvedUsernameRaw.toLowerCase() === 'admin'
+    );
 
   const isAdmin =
     typeof candidate.isAdmin === 'boolean'
       ? candidate.isAdmin
       : typeof candidate.is_admin === 'boolean'
       ? candidate.is_admin
+      : typeof fallbackMeta.isAdmin === 'boolean'
+      ? fallbackMeta.isAdmin
       : isThoaiAdmin;
 
-  const username =
-    typeof candidate.username === 'string' && candidate.username.trim()
-      ? candidate.username.trim().toLowerCase()
-      : isThoaiAdmin
-      ? 'admin'
-      : slugifyUsername(name, id);
+  const username = resolvedUsernameRaw
+    ? resolvedUsernameRaw.toLowerCase()
+    : isThoaiAdmin
+    ? 'admin'
+    : slugifyUsername(name, id);
 
-  const password =
+  const metaPwd =
+    typeof permMeta.password === 'string' && permMeta.password.length > 0
+      ? permMeta.password
+      : typeof roleMeta.password === 'string' && roleMeta.password.length > 0
+      ? roleMeta.password
+      : undefined;
+  const rawColPwd =
     typeof candidate.password === 'string' && candidate.password.length > 0
       ? candidate.password
-      : '123';
+      : undefined;
+  const password = metaPwd ?? rawColPwd ?? '123';
 
   const email =
     typeof candidate.email === 'string' && candidate.email.trim()
       ? candidate.email.trim()
+      : typeof fallbackMeta.email === 'string' && fallbackMeta.email.trim()
+      ? fallbackMeta.email.trim()
       : isThoaiAdmin
       ? 'thoaihb@gmail.com'
       : `${username}@automation.vn`;
@@ -313,20 +434,32 @@ export function normalizeTeamMember(
       ? candidate.phone.trim()
       : typeof candidate.phone_number === 'string'
       ? candidate.phone_number.trim()
+      : typeof fallbackMeta.phone === 'string'
+      ? fallbackMeta.phone.trim()
       : '';
 
   const address =
-    typeof candidate.address === 'string' ? candidate.address.trim() : '';
+    typeof candidate.address === 'string'
+      ? candidate.address.trim()
+      : typeof fallbackMeta.address === 'string'
+      ? fallbackMeta.address.trim()
+      : '';
 
   const avatarUrl =
     typeof candidate.avatarUrl === 'string' && candidate.avatarUrl.trim()
       ? candidate.avatarUrl.trim()
       : typeof candidate.avatar_url === 'string' && candidate.avatar_url.trim()
       ? candidate.avatar_url.trim()
+      : typeof fallbackMeta.avatarUrl === 'string' && fallbackMeta.avatarUrl.trim()
+      ? fallbackMeta.avatarUrl.trim()
       : undefined;
 
   const statusRaw =
-    typeof candidate.status === 'string' ? candidate.status.trim() : '';
+    typeof candidate.status === 'string' && candidate.status.trim()
+      ? candidate.status.trim()
+      : typeof fallbackMeta.status === 'string'
+      ? fallbackMeta.status.trim()
+      : '';
   const status: EmployeeStatus =
     statusRaw === 'Nghỉ phép' ||
     statusRaw === 'Tạm nghỉ' ||
@@ -339,6 +472,9 @@ export function normalizeTeamMember(
       ? candidate.employeeCode.trim()
       : typeof candidate.employee_code === 'string' && candidate.employee_code.trim()
       ? candidate.employee_code.trim()
+      : typeof fallbackMeta.employeeCode === 'string' &&
+        fallbackMeta.employeeCode.trim()
+      ? fallbackMeta.employeeCode.trim()
       : `AT-${String(index + 1).padStart(3, '0')}`;
 
   const avatarColor =
@@ -346,6 +482,9 @@ export function normalizeTeamMember(
       ? candidate.avatarColor.trim()
       : typeof candidate.avatar_color === 'string' && candidate.avatar_color.trim()
       ? candidate.avatar_color.trim()
+      : typeof fallbackMeta.avatarColor === 'string' &&
+        fallbackMeta.avatarColor.trim()
+      ? fallbackMeta.avatarColor.trim()
       : AVATAR_PALETTE[index % AVATAR_PALETTE.length];
 
   const isLocked =
@@ -353,6 +492,8 @@ export function normalizeTeamMember(
       ? candidate.isLocked
       : typeof candidate.is_locked === 'boolean'
       ? candidate.is_locked
+      : typeof fallbackMeta.isLocked === 'boolean'
+      ? fallbackMeta.isLocked
       : false;
 
   const createdAt =
@@ -369,7 +510,7 @@ export function normalizeTeamMember(
       ? candidate.updated_at
       : undefined;
 
-  const perms = candidate.permissions || candidate.user_permissions;
+  const perms = fallbackMeta.permissions || cleanPermissions;
 
   return {
     id,
