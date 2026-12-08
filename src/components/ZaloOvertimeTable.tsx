@@ -139,10 +139,8 @@ export function ZaloOvertimeTable({ report, dayMeta }: ZaloOvertimeTableProps) {
             </th>
             <th style={thStyle()}></th>
             <th style={thStyle()}></th>
-            <th style={thStyle()}></th>
-            <th style={thStyle()}></th>
-            <th style={thStyle()}></th>
-            <th style={thStyle()}></th>
+            <th colSpan={2} style={thStyle()}></th>
+            <th colSpan={2} style={thStyle()}></th>
           </tr>
 
           {/* Hàng 3 */}
@@ -159,8 +157,9 @@ export function ZaloOvertimeTable({ report, dayMeta }: ZaloOvertimeTableProps) {
             <th style={thStyle()}>{dayMeta.lunarDateVi || dayMeta.lunarDateStr}</th>
             <th style={thStyle()}>{dayMeta.weekdayVi}</th>
             <th style={thStyle()}>{dayMeta.weeknum}</th>
-            <th style={thStyle()}>{dayMeta.paydayCountdown}</th>
-            <th style={thStyle()}></th>
+            <th colSpan={2} style={thStyle()}>
+              {dayMeta.paydayCountdown}
+            </th>
             <th colSpan={2} style={thStyle()}>
               {dayMeta.tetCountdown}
             </th>
