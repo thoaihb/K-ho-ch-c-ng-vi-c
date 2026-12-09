@@ -9,6 +9,7 @@ import {
   Clock,
   Cpu,
   History,
+  LayoutDashboard,
   LogOut,
   Package,
   ShieldCheck,
@@ -39,6 +40,7 @@ const NAV_ITEMS: Array<{
   icon: typeof ClipboardList;
   adminOnly?: boolean;
 }> = [
+  { id: 'dashboard', label: 'Tổng quan (Dashboard)', icon: LayoutDashboard },
   { id: 'machines', label: 'Danh mục Máy / Dự án', icon: Boxes },
   { id: 'workplan', label: 'Kế hoạch công việc', icon: ClipboardList },
   { id: 'overtime', label: 'Báo giờ tăng ca', icon: Clock },
@@ -83,6 +85,7 @@ export function Sidebar({
 
   const visibleNavItems = useMemo(() => {
     return NAV_ITEMS.filter((item) => {
+      if (item.id === 'dashboard') return true;
       if (item.adminOnly && !currentIsAdmin) return false;
       return hasPermission(currentUser, item.id as ModuleKey, 'view');
     });

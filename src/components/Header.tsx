@@ -11,6 +11,7 @@ interface HeaderProps {
 }
 
 const SECTION_TITLES: Record<AppSection, string> = {
+  dashboard: 'Tổng quan (Dashboard)',
   machines: 'Danh mục Máy / Dự án',
   workplan: 'Kế hoạch công việc',
   overtime: 'Báo giờ tăng ca',
@@ -30,11 +31,15 @@ export function Header({
   onOpenMobileMenu,
   onQuickAdd,
 }: HeaderProps) {
-  const canAddCurrentModule = currentUser
-    ? hasPermission(currentUser, activeSection as ModuleKey, 'create')
-    : true;
+  const canAddCurrentModule =
+    activeSection === 'dashboard'
+      ? false
+      : currentUser
+      ? hasPermission(currentUser, activeSection as ModuleKey, 'create')
+      : true;
 
   const showQuickAdd =
+    activeSection !== 'dashboard' &&
     activeSection !== 'summary' &&
     activeSection !== 'audit' &&
     activeSection !== 'settings' &&

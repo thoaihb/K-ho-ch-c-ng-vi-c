@@ -3,6 +3,7 @@ import { User } from 'firebase/auth';
 import { AlertTriangle, CheckCircle2, RefreshCw, X } from 'lucide-react';
 import { AttachmentPreviewModal } from './components/AttachmentPreviewModal';
 import { AuditLogView } from './components/AuditLogView';
+import { DashboardView } from './components/DashboardView';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { DriveView } from './components/DriveView';
 import { FilterToolbar } from './components/FilterToolbar';
@@ -172,7 +173,7 @@ const INITIAL_FILTER: TaskFilter = {
 };
 
 export default function App() {
-  const [activeSection, setActiveSection] = useState<AppSection>('machines');
+  const [activeSection, setActiveSection] = useState<AppSection>('dashboard');
   const COMPACT_SIDEBAR_BREAKPOINT = 1280;
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -330,25 +331,13 @@ export default function App() {
   useEffect(() => {
     if (!currentUser) return;
     const isAllowed =
-      activeSection === 'settings'
+      activeSection === 'dashboard'
+        ? true
+        : activeSection === 'settings'
         ? isUserAdmin(currentUser)
         : hasPermission(currentUser, activeSection as ModuleKey, 'view');
     if (!isAllowed) {
-      const candidateModules: ModuleKey[] = [
-        'machines',
-        'workplan',
-        'overtime',
-        'materials',
-        'spare-parts',
-        'incidents',
-        'summary',
-        'audit',
-        'drive',
-      ];
-      const allowedFallback = candidateModules.find((mod) =>
-        hasPermission(currentUser, mod, 'view')
-      );
-      setActiveSection((allowedFallback as AppSection) || 'workplan');
+      setActiveSection('dashboard');
     }
   }, [currentUser, activeSection]);
 
@@ -452,6 +441,7 @@ export default function App() {
   const handleLoginSuccess = (user: TeamMember, rememberMe: boolean) => {
     currentUserRef.current = user;
     setCurrentUser(user);
+    setActiveSection('dashboard');
     try {
       if (rememberMe) {
         window.localStorage.setItem(AUTH_SESSION_KEY, user.id);
@@ -2900,6 +2890,37 @@ export default function App() {
                 </button>
               </div>
             </div>
+          )}
+
+          {activeSection === 'dashboard' && (
+            <DashboardView
+              currentUser={currentUser}
+              members={members}
+              machines={machines}
+              tasks={tasks}
+              incidents={incidents}
+              purchaseMaterials={purchaseMaterials}
+              sparePartMaterials={sparePartMaterials}
+              overtimeEntries={overtimeEntries}
+              auditLogs={auditLogs}
+              onNavigate={setActiveSection}
+              onOpenAddTask={() => handleOpenAddModal()}
+              onOpenAddIncident={() => {
+                setEditingIncident(null);
+                setIncidentDefaultMachineId(undefined);
+                setIsIncidentModalOpen(true);
+              }}
+              onEditTask={handleOpenEditModal}
+              onQuickCompleteTask={(task) => {
+                void handleInlineStatusChange(task.id, 'Hoàn thành');
+              }}
+              onEditIncident={(entry) => {
+                setEditingIncident(entry);
+                setIncidentDefaultMachineId(undefined);
+                setIsIncidentModalOpen(true);
+              }}
+              onOpenMachineDetail={(machine) => setDetailMachineId(machine.id)}
+            />
           )}
 
           {activeSection === 'machines' && (
