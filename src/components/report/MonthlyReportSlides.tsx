@@ -18,7 +18,8 @@ import {
   StageKey,
   StageState,
 } from '../../utils/monthlyReport';
-import { clampProgress, formatDateVi } from '../../utils/workplan';
+import { clampProgress } from '../../utils/workplan';
+import { formatDisplayDate } from '../../utils/dateFormat';
 
 interface MonthlyReportSlidesProps {
   report: MonthlyReportData;
@@ -172,7 +173,7 @@ export function MonthlyReportSlides({
             )}
             {node.joinDate && (
               <p className="text-slate-500 font-mono">
-                입사일: {formatDateVi(node.joinDate)}
+                입사일: {formatDisplayDate(node.joinDate)}
               </p>
             )}
           </div>
@@ -206,10 +207,10 @@ export function MonthlyReportSlides({
               </div>
               <div className="text-xs text-blue-100 space-y-0.5 font-mono md:text-right">
                 <div>
-                  Kỳ báo cáo: {formatDateVi(report.metadata.periodStart)} ~{' '}
-                  {formatDateVi(report.metadata.periodEnd)}
+                  Kỳ báo cáo: {formatDisplayDate(report.metadata.periodStart)} ~{' '}
+                  {formatDisplayDate(report.metadata.periodEnd)}
                 </div>
-                <div>Ngày lập: {formatDateVi(report.metadata.preparedDate)}</div>
+                <div>Ngày lập: {formatDisplayDate(report.metadata.preparedDate)}</div>
               </div>
             </div>
 
@@ -932,7 +933,7 @@ export function MonthlyReportSlides({
                                 : 'text-slate-700'
                             }`}
                           >
-                            {formatDateVi(row.targetDate)}
+                            {formatDisplayDate(row.targetDate)}
                           </td>
                           <td className="py-2 px-3 text-center">
                             <span
@@ -1146,7 +1147,7 @@ export function MonthlyReportSlides({
                                   }
                                   className="text-[11px] text-slate-700 hover:text-blue-700"
                                 >
-                                  {formatDateVi(row.targetDate)}
+                                  {formatDisplayDate(row.targetDate)}
                                 </button>
                               )}
                             </td>
@@ -1376,7 +1377,7 @@ export function MonthlyReportSlides({
                         </div>
 
                         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-600 font-mono">
-                          <span>Mục tiêu: {formatDateVi(row.targetDate)}</span>
+                          <span>Mục tiêu: {formatDisplayDate(row.targetDate)}</span>
                           <span className="font-sans font-semibold text-slate-700">
                             {row.machine.status}
                           </span>
@@ -1588,7 +1589,7 @@ export function MonthlyReportSlides({
                 <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono text-[#0D9488] font-semibold">
                   <span>Người lập: {report.metadata.reporterName}</span>
                   <span>
-                    Ngày: {formatDateVi(report.metadata.preparedDate)}
+                    Ngày: {formatDisplayDate(report.metadata.preparedDate)}
                   </span>
                 </div>
               </div>

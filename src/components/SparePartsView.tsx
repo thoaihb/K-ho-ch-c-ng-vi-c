@@ -72,7 +72,8 @@ import {
   parseSparePartsExcelBufferWithImages,
   toSparePartViewItem,
 } from '../utils/spareParts';
-import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
+import { getTodayIsoDate } from '../utils/workplan';
+import { formatDisplayDate } from '../utils/dateFormat';
 import { downloadSparePartsInventoryExcel } from '../utils/excelExports';
 import { hasPermission } from '../utils/rbac';
 import { SparePartExcelImportModal } from './SparePartExcelImportModal';
@@ -1252,7 +1253,7 @@ export function SparePartsView({
                         )}
                         {item.updatedAt && (
                           <div className="mt-1 text-[11px] font-mono text-slate-400">
-                            Cập nhật: {formatDateVi(item.updatedAt)}
+                            Cập nhật: {formatDisplayDate(item.updatedAt)}
                           </div>
                         )}
                       </td>
@@ -1640,6 +1641,11 @@ export function SparePartsView({
                         {item.specCode && (
                           <p className="text-xs font-mono text-slate-600 mt-1 whitespace-pre-line break-words">
                             {item.specCode}
+                          </p>
+                        )}
+                        {item.updatedAt && (
+                          <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+                            Cập nhật: {formatDisplayDate(item.updatedAt)}
                           </p>
                         )}
                       </div>

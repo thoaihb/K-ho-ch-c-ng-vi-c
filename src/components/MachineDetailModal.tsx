@@ -47,7 +47,12 @@ import {
 import { normalizeMaterialUnit, sanitizeSafeHttpUrl } from '../utils/materialExcel';
 import { SIX_STAGE_DEFS } from '../utils/monthlyReport';
 import { getIncidentSeverity } from '../utils/operations';
-import { clampProgress, formatDateVi, formatFileSize } from '../utils/workplan';
+import { clampProgress, formatFileSize } from '../utils/workplan';
+import {
+  formatDisplayDate,
+  formatDisplayDateTime,
+  formatDisplayTimeRangeText,
+} from '../utils/dateFormat';
 import {
   BomPickerSourceTab,
   MachineMaterialPickerModal,
@@ -264,8 +269,13 @@ export function MachineDetailModal({
                 {machine.status}
               </span>
               <span className="text-xs font-mono text-slate-500">
-                Bắt đầu: {formatDateVi(machine.startDate)}
+                Bắt đầu: {formatDisplayDate(machine.startDate)}
               </span>
+              {machine.updatedAt && (
+                <span className="text-xs font-mono text-slate-400">
+                  · Cập nhật: {formatDisplayDate(machine.updatedAt)}
+                </span>
+              )}
             </div>
             <h2
               id="machine-detail-title"
@@ -661,7 +671,7 @@ export function MachineDetailModal({
                             {assignee ? assignee.name : 'Chưa phân công'}
                           </td>
                           <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
-                            {formatDateVi(task.targetDate)}
+                            {formatDisplayDate(task.targetDate)}
                           </td>
                           <td className="py-2.5 px-3 whitespace-nowrap">
                             <span
@@ -940,10 +950,12 @@ export function MachineDetailModal({
                               isCritical ? 'border-l-4 border-l-[#DC2626]' : ''
                             }`}
                           >
-                            {formatDateVi(inc.occurredAt)}
+                            {formatDisplayDateTime(inc.occurredAt)}
                           </td>
                           <td className="py-2.5 px-3 font-mono text-slate-800 whitespace-nowrap">
-                            {inc.repairTime || '—'}
+                            {inc.repairTime
+                              ? formatDisplayTimeRangeText(inc.repairTime)
+                              : '-'}
                           </td>
                           <td className="py-2.5 px-3 text-slate-800 leading-relaxed whitespace-pre-line">
                             {inc.description}
@@ -1054,7 +1066,7 @@ export function MachineDetailModal({
                     {machineLogs.map((log) => (
                       <tr key={log.id} className="hover:bg-slate-50/70">
                         <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
-                          {log.formattedTime}
+                          {formatDisplayDateTime(log.timestamp || log.formattedTime)}
                         </td>
                         <td className="py-2.5 px-3 font-medium text-slate-800">
                           {log.userName}

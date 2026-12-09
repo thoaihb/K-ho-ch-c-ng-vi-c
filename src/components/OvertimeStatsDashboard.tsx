@@ -10,7 +10,7 @@ import {
   getMonthKey,
   roundHours,
 } from '../utils/overtime';
-import { formatDateVi } from '../utils/workplan';
+import { formatDisplayDate } from '../utils/dateFormat';
 
 interface OvertimeStatsDashboardProps {
   members: TeamMember[];
@@ -219,7 +219,7 @@ export function OvertimeStatsDashboard({
                   >
                     <div>
                       <div className="font-mono font-bold text-slate-900">
-                        {formatDateVi(d)}
+                        {formatDisplayDate(d)}
                       </div>
                       <div className="text-[11px] text-slate-500 truncate max-w-[220px]">
                         {reports[d]?.reason ||

@@ -14,11 +14,11 @@ import {
   DRIVE_FOLDER_MIME,
   DriveApiError,
   DriveFile,
-  formatDriveDateTimeVi,
   formatDriveFileSize,
   getDriveMimeLabel,
   listDriveFiles,
 } from '../services/googleDrive';
+import { formatDisplayDateTime } from '../utils/dateFormat';
 import { getTodayIsoDate } from '../utils/workplan';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
@@ -303,7 +303,7 @@ export function DrivePickerModal({
                             <span className="block text-[11px] font-mono text-slate-500">
                               {getDriveMimeLabel(file.mimeType, file.name)} ·{' '}
                               {formatDriveFileSize(file.size)} ·{' '}
-                              {formatDriveDateTimeVi(file.modifiedTime)}
+                              {formatDisplayDateTime(file.modifiedTime)}
                             </span>
                           </span>
                         </button>

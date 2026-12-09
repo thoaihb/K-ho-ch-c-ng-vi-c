@@ -27,7 +27,6 @@ import {
 } from '../types/workplan';
 import {
   computeDashboardMetrics,
-  formatVietnameseTodayLabel,
   getLowStockSpareParts,
   getMyPrioritizedTasks,
   getPrioritizedOpenIncidents,
@@ -36,7 +35,12 @@ import {
 import { computeMachineProfile, findMachineForRecord } from '../utils/machines';
 import { getIncidentSeverity } from '../utils/operations';
 import { canEditTask, hasPermission, isUserAdmin } from '../utils/rbac';
-import { clampProgress, formatDateVi, getTodayIsoDate } from '../utils/workplan';
+import { clampProgress, getTodayIsoDate } from '../utils/workplan';
+import {
+  formatDisplayDate,
+  formatDisplayDateTime,
+  formatDisplayWeekdayDate,
+} from '../utils/dateFormat';
 import {
   buildDashboardZaloReportText,
   copyTextToClipboard,
@@ -106,7 +110,7 @@ export function DashboardView({
   const [copiedZaloReport, setCopiedZaloReport] = useState(false);
 
   const todayIso = getTodayIsoDate();
-  const todayLabel = useMemo(() => formatVietnameseTodayLabel(), []);
+  const todayLabel = formatDisplayWeekdayDate(new Date());
   const currentIsAdmin = isUserAdmin(currentUser);
 
   const canCreateTask = hasPermission(currentUser, 'workplan', 'create');
@@ -568,7 +572,7 @@ export function DashboardView({
 
                         <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <span className="font-mono tabular-nums text-slate-700">
-                            Hạn: {formatDateVi(task.targetDate)}
+                            Hạn: {formatDisplayDate(task.targetDate)}
                           </span>
                           <span aria-hidden="true">·</span>
                           <span>{task.status}</span>
@@ -717,7 +721,7 @@ export function DashboardView({
                           {entry.description}
                         </p>
                         <p className="mt-1 text-[11px] text-slate-500 font-mono tabular-nums">
-                          {formatDateVi(entry.occurredAt)} ·{' '}
+                          {formatDisplayDateTime(entry.occurredAt)} ·{' '}
                           {assignee ? assignee.name : 'Chưa phân công'}
                         </p>
                       </button>
@@ -942,7 +946,7 @@ export function DashboardView({
                         {log.userName}
                       </span>
                       <span className="font-mono tabular-nums text-[11px] text-slate-400 whitespace-nowrap shrink-0">
-                        {log.formattedTime}
+                        {formatDisplayDateTime(log.timestamp || log.formattedTime)}
                       </span>
                     </div>
                     <p className="mt-0.5 text-slate-600 truncate">

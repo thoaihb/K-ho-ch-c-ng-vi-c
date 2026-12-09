@@ -2,7 +2,9 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Check, Circle, X } from 'lucide-react';
 import {
   AttachmentItem,
+  AuditLogEntry,
   DriveAuthProps,
+  IncidentEntry,
   MachineProject,
   TASK_STATUSES,
   TaskStatus,
@@ -32,6 +34,9 @@ interface TaskFormModalProps {
   defaultMachineId?: string;
   members: TeamMember[];
   machines: MachineProject[];
+  tasks?: WorkTask[];
+  incidents?: IncidentEntry[];
+  auditLogs?: AuditLogEntry[];
   currentUser?: TeamMember | null;
   driveAuth?: DriveAuthProps;
   onClose: () => void;
@@ -48,6 +53,9 @@ export function TaskFormModal({
   defaultMachineId,
   members,
   machines,
+  tasks = [],
+  incidents = [],
+  auditLogs = [],
   currentUser,
   driveAuth,
   onClose,
@@ -274,6 +282,10 @@ export function TaskFormModal({
             selectedMachineId={machineId}
             legacyFallbackName={mainContent}
             error={errors.mainContent}
+            currentUser={currentUser}
+            tasks={tasks}
+            incidents={incidents}
+            auditLogs={auditLogs}
             onChange={(sel) => {
               setMachineId(sel.machineId);
               setMainContent(sel.machineName);

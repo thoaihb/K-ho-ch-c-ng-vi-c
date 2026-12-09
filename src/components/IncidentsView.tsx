@@ -40,7 +40,12 @@ import {
   filterIncidents,
   getIncidentSeverity,
 } from '../utils/operations';
-import { formatDateVi, formatFileSize } from '../utils/workplan';
+import { formatFileSize } from '../utils/workplan';
+import {
+  formatDisplayDate,
+  formatDisplayDateTime,
+  formatDisplayTimeRangeText,
+} from '../utils/dateFormat';
 import { formatUsedSparePartLabel } from '../utils/incidentSpareParts';
 import { isImageFile } from '../utils/imageCompressor';
 import { hasPermission } from '../utils/rbac';
@@ -633,15 +638,15 @@ export function IncidentsView({
                         {desktopPage.offset + idx + 1}
                       </td>
                       <td className="py-3 px-2.5 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
-                        {formatDateVi(entry.occurredAt)}
+                        {formatDisplayDateTime(entry.occurredAt)}
                       </td>
                       <td className="py-3 px-2.5 font-mono tabular-nums text-xs whitespace-nowrap">
                         {entry.repairTime ? (
                           <span className="text-slate-800 font-medium">
-                            {entry.repairTime}
+                            {formatDisplayTimeRangeText(entry.repairTime)}
                           </span>
                         ) : (
-                          <span className="text-slate-400">—</span>
+                          <span className="text-slate-400">-</span>
                         )}
                       </td>
                       <td className="py-3 px-2.5 font-semibold leading-snug text-[13px] max-w-[180px] whitespace-normal break-words">
@@ -923,7 +928,7 @@ export function IncidentsView({
                           </span>
                         )}
                         <span className="text-[11px] font-mono tabular-nums text-slate-500">
-                          {formatDateVi(entry.occurredAt)}
+                          {formatDisplayDateTime(entry.occurredAt)}
                         </span>
                       </div>
 
@@ -1084,7 +1089,11 @@ export function IncidentsView({
                       </span>
                       <span className="inline-flex items-center gap-1 font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
                         <Clock className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
-                        <span>{entry.repairTime || '—'}</span>
+                        <span>
+                          {entry.repairTime
+                            ? formatDisplayTimeRangeText(entry.repairTime)
+                            : '-'}
+                        </span>
                       </span>
                     </div>
                   </div>
@@ -1223,7 +1232,7 @@ export function IncidentsView({
                 Bạn có chắc chắn muốn xóa bản ghi sự cố này không?
               </p>
               <p className="text-sm font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-                {formatDateVi(deletingEntry.occurredAt)} —{' '}
+                {formatDisplayDate(deletingEntry.occurredAt)} —{' '}
                 {deletingEntry.machineName}
               </p>
             </div>

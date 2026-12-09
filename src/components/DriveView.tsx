@@ -44,7 +44,6 @@ import {
   downloadDriveFileText,
   findFileInFolderByName,
   findOrCreateAppDriveFolder,
-  formatDriveDateTimeVi,
   formatDriveFileSize,
   getDriveMimeLabel,
   listDriveFiles,
@@ -52,6 +51,7 @@ import {
   updateDriveFileContent,
   uploadFileToDrive,
 } from '../services/googleDrive';
+import { formatDisplayDateTime } from '../utils/dateFormat';
 import {
   buildBackupJson,
   buildWorkplanCsv,
@@ -902,7 +902,7 @@ export function DriveView({
                         {isFolder ? '—' : formatDriveFileSize(file.size)}
                       </td>
                       <td className="py-3 px-3 font-mono tabular-nums text-xs text-slate-500 whitespace-nowrap">
-                        {formatDriveDateTimeVi(file.modifiedTime)}
+                        {formatDisplayDateTime(file.modifiedTime)}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1">
@@ -1018,7 +1018,7 @@ export function DriveView({
                         <p className="text-xs text-slate-500 mt-0.5 font-mono">
                           {getDriveMimeLabel(file.mimeType, file.name)} ·{' '}
                           {isFolder ? 'Thư mục' : formatDriveFileSize(file.size)}{' '}
-                          · {formatDriveDateTimeVi(file.modifiedTime)}
+                          · {formatDisplayDateTime(file.modifiedTime)}
                         </p>
                       </div>
                     </div>

@@ -12,6 +12,7 @@ import {
   formatMonthVi,
   roundHours,
 } from '../utils/overtime';
+import { formatDisplayDate } from '../utils/dateFormat';
 
 interface OvertimeCalendarMatrixProps {
   members: TeamMember[];
@@ -148,7 +149,7 @@ export function OvertimeCalendarMatrix({
                 <th
                   key={iso}
                   onClick={() => handleOpenDay(iso)}
-                  title={`${formatDateViSafe(iso)} (${meta.weekdayVi})`}
+                  title={`${formatDisplayDate(iso)} (${meta.weekdayVi})`}
                   className={`py-2 px-1.5 text-center min-w-[34px] border-r border-slate-100 cursor-pointer hover:bg-blue-100/70 ${
                     iso === currentDate
                       ? 'bg-blue-600 text-white'
@@ -225,7 +226,4 @@ export function OvertimeCalendarMatrix({
   );
 }
 
-function formatDateViSafe(iso: string): string {
-  const [y, m, d] = iso.split('-');
-  return `${d}/${m}/${y}`;
-}
+

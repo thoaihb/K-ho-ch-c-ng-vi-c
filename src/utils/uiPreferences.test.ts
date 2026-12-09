@@ -134,7 +134,7 @@ test('Date, Time, and Live Clock formatting obey user preferences', () => {
   );
 });
 
-test('Per-user localStorage isolation prevents User A theme from leaking to User B', () => {
+test('Per-user localStorage isolation prevents User A theme from leaking to User B and preserves pendingSync on reload', () => {
   const storage = createMemoryStorage();
   const userAPrefs: UiPreferences = {
     ...DEFAULT_UI_PREFERENCES,
@@ -142,15 +142,36 @@ test('Per-user localStorage isolation prevents User A theme from leaking to User
     themeMode: 'dark',
     density: 'compact',
   };
-  saveUserUiPreferences(storage, 'user-a', userAPrefs);
+  saveUserUiPreferences(storage, 'user-a', userAPrefs, { pendingSync: true });
 
+  // Stored under exact ui_prefs_${userId} key
+  assert.ok(storage.getItem('ui_prefs_user-a'));
   assert.deepEqual(loadUserUiPreferences(storage, 'user-a'), userAPrefs);
   assert.equal(loadUserUiPreferences(storage, 'user-b'), null);
 
+  // Even if remote member has older preferences, pendingSync local edits win on reload
   assert.deepEqual(
-    resolveMemberUiPreferences({ id: 'user-a' }, storage),
+    resolveMemberUiPreferences(
+      { id: 'user-a', uiPreferences: DEFAULT_UI_PREFERENCES },
+      storage
+    ),
     userAPrefs
   );
+
+  // Once synced (pendingSync cleared), remote preferences take precedence for cross-device sync
+  saveUserUiPreferences(storage, 'user-a', userAPrefs, { pendingSync: false });
+  const remoteUpdated: UiPreferences = {
+    ...DEFAULT_UI_PREFERENCES,
+    accentColor: 'orange',
+  };
+  assert.deepEqual(
+    resolveMemberUiPreferences(
+      { id: 'user-a', uiPreferences: remoteUpdated },
+      storage
+    ),
+    remoteUpdated
+  );
+
   assert.deepEqual(
     resolveMemberUiPreferences({ id: 'user-b' }, storage),
     DEFAULT_UI_PREFERENCES

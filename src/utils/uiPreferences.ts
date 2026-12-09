@@ -355,33 +355,55 @@ export function formatLiveClockWithPrefs(
 }
 
 export function getUiPreferencesStorageKey(userId: string): string {
+  return `ui_prefs_${userId.trim() || 'guest'}`;
+}
+
+function getLegacyUiPreferencesStorageKey(userId: string): string {
   return `auto1_ui_prefs_v1_${userId.trim() || 'guest'}`;
+}
+
+function readStoredUiPrefsRecord(
+  storage: Pick<Storage, 'getItem'> | null | undefined,
+  userId: string | null | undefined
+): { prefs: UiPreferences; pendingSync: boolean } | null {
+  if (!storage || !userId) return null;
+  try {
+    const raw =
+      storage.getItem(getUiPreferencesStorageKey(userId)) ??
+      storage.getItem(getLegacyUiPreferencesStorageKey(userId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      prefs: normalizeUiPreferences(parsed),
+      pendingSync: Boolean(parsed && parsed.__pendingSync === true),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function loadUserUiPreferences(
   storage: Pick<Storage, 'getItem'> | null | undefined,
   userId: string | null | undefined
 ): UiPreferences | null {
-  if (!storage || !userId) return null;
-  try {
-    const raw = storage.getItem(getUiPreferencesStorageKey(userId));
-    if (!raw) return null;
-    return normalizeUiPreferences(JSON.parse(raw));
-  } catch {
-    return null;
-  }
+  return readStoredUiPrefsRecord(storage, userId)?.prefs ?? null;
 }
 
 export function saveUserUiPreferences(
   storage: Pick<Storage, 'setItem'> | null | undefined,
   userId: string | null | undefined,
-  prefs: UiPreferences
+  prefs: UiPreferences,
+  options?: { pendingSync?: boolean }
 ): void {
   if (!storage || !userId) return;
   try {
+    const payload = {
+      ...normalizeUiPreferences(prefs),
+      ...(options?.pendingSync ? { __pendingSync: true } : {}),
+    };
     storage.setItem(
       getUiPreferencesStorageKey(userId),
-      JSON.stringify(normalizeUiPreferences(prefs))
+      JSON.stringify(payload)
     );
   } catch {
     // Ignore storage quota errors gracefully
@@ -395,12 +417,15 @@ export function resolveMemberUiPreferences(
   if (!member) {
     return { ...DEFAULT_UI_PREFERENCES };
   }
+  const localRecord = readStoredUiPrefsRecord(storage, member.id);
+  if (localRecord?.pendingSync) {
+    return localRecord.prefs;
+  }
   if (member.uiPreferences) {
     return normalizeUiPreferences(member.uiPreferences);
   }
-  const cached = loadUserUiPreferences(storage, member.id);
-  if (cached) {
-    return cached;
+  if (localRecord) {
+    return localRecord.prefs;
   }
   return { ...DEFAULT_UI_PREFERENCES };
 }
@@ -409,9 +434,9 @@ export function applyUiPreferencesToDocument(
   prefs: UiPreferences,
   doc: Document | null = typeof document !== 'undefined' ? document : null
 ): void {
+  const normalized = normalizeUiPreferences(prefs);
   if (!doc) return;
   const root = doc.documentElement;
-  const normalized = normalizeUiPreferences(prefs);
   const accent = getAccentOption(normalized.accentColor);
   const fontCss = getFontCssValue(normalized.fontFamily);
   const prefersDark =

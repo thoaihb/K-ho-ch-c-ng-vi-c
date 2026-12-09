@@ -48,7 +48,8 @@ import {
   getOvertimeMultiplier,
   roundHours,
 } from '../utils/overtime';
-import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
+import { getTodayIsoDate } from '../utils/workplan';
+import { formatDisplayDate } from '../utils/dateFormat';
 import { calculateElapsedHours, computeDayReportMeta } from '../utils/lunarDate';
 import { canManageOvertime, isUserAdmin } from '../utils/rbac';
 import { DailyOvertimeSheetView } from './DailyOvertimeSheetView';
@@ -223,7 +224,7 @@ export function OvertimeView({
       .join(', ');
     const reasonText = report.reason?.trim() ? ` — Lý do: ${report.reason.trim()}` : '';
     const detailSummary = [
-      `Lưu chấm công tăng ca ngày ${formatDateVi(report.date)}: ${activeMembers.length} người tăng ca (tổng ${totalHours}h), ${leaveMembers.length} người nghỉ`,
+      `Lưu chấm công tăng ca ngày ${formatDisplayDate(report.date)}: ${activeMembers.length} người tăng ca (tổng ${totalHours}h), ${leaveMembers.length} người nghỉ`,
       memberSummary ? `Chi tiết: ${memberSummary}` : '',
     ]
       .filter(Boolean)
@@ -233,7 +234,7 @@ export function OvertimeView({
       'update',
       'overtime',
       report.date,
-      `Báo cáo tăng ca ngày ${formatDateVi(report.date)}`,
+      `Báo cáo tăng ca ngày ${formatDisplayDate(report.date)}`,
       detailSummary
     );
   };
@@ -914,7 +915,7 @@ export function OvertimeView({
                             {idx + 1}
                           </td>
                           <td className="py-3.5 px-3 font-mono tabular-nums text-xs text-slate-700 whitespace-nowrap">
-                            {formatDateVi(entry.date)}
+                            {formatDisplayDate(entry.date)}
                           </td>
                           <td className="py-3.5 px-3">
                             {member ? (
@@ -1020,7 +1021,7 @@ export function OvertimeView({
                     Bạn có chắc chắn muốn xóa bản ghi giờ tăng ca này không?
                   </p>
                   <p className="text-sm font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-                    {formatDateVi(deletingEntry.date)} —{' '}
+                    {formatDisplayDate(deletingEntry.date)} —{' '}
                     {formatHours(deletingEntry.hours)} ({deletingEntry.content})
                   </p>
                 </div>

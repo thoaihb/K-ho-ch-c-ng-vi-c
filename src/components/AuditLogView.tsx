@@ -29,6 +29,7 @@ import {
 } from '../utils/auditLog';
 import { escapeCsvCell, triggerTextDownload } from '../utils/overtime';
 import { getTodayIsoDate } from '../utils/workplan';
+import { formatDisplayDateTime } from '../utils/dateFormat';
 import {
   DEFAULT_PAGE_SIZE,
   DEFAULT_TIME_RANGE,
@@ -295,7 +296,7 @@ export function AuditLogView({
       'Chi tiết thay đổi',
     ];
     const rows = filteredLogs.map((l) => [
-      l.formattedTime,
+      formatDisplayDateTime(l.timestamp || l.formattedTime),
       l.userName,
       l.userRole || '',
       AUDIT_ACTION_LABELS[l.action] ?? l.action,
@@ -640,7 +641,7 @@ export function AuditLogView({
                 {desktopPage.items.map((log) => (
                   <tr key={log.id} className="align-top hover:bg-slate-50/70">
                     <td className="py-3 px-3 font-mono text-slate-600 whitespace-nowrap">
-                      {log.formattedTime}
+                      {formatDisplayDateTime(log.timestamp || log.formattedTime)}
                     </td>
                     <td className="py-3 px-3">
                       <div className="font-semibold text-slate-900">
@@ -721,7 +722,7 @@ export function AuditLogView({
                     </span>
                   </div>
                   <span className="text-[11px] font-mono text-slate-500">
-                    {log.formattedTime}
+                    {formatDisplayDateTime(log.timestamp || log.formattedTime)}
                   </span>
                 </div>
 

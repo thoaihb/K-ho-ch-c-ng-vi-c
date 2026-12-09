@@ -70,6 +70,7 @@ import {
   resolveMemberUiPreferences,
   saveUserUiPreferences,
 } from './utils/uiPreferences';
+import { setActiveUiDateTimePreferences } from './utils/dateFormat';
 import {
   clearAccessToken,
   googleSignIn,
@@ -387,6 +388,9 @@ export default function App() {
   const [driveUploadTrigger, setDriveUploadTrigger] = useState(0);
   const [spareQuickAddTrigger, setSpareQuickAddTrigger] = useState(0);
 
+  // Đồng bộ định dạng ngày/giờ dùng chung ngay trong quá trình render để mọi bảng/thẻ luôn nhận giá trị mới nhất
+  setActiveUiDateTimePreferences(uiPreferences);
+
   // Reset sync banner only when switching accounts
   useEffect(() => {
     setUiPrefsSyncStatus(null);
@@ -398,12 +402,14 @@ export default function App() {
       currentUser,
       window.localStorage
     );
+    setActiveUiDateTimePreferences(resolved);
     setUiPreferences(resolved);
     applyUiPreferencesToDocument(resolved);
   }, [currentUser?.id, currentUser?.uiPreferences]);
 
   // Apply UI preferences live to document and listen to OS theme changes in 'system' mode
   useEffect(() => {
+    setActiveUiDateTimePreferences(uiPreferences);
     applyUiPreferencesToDocument(uiPreferences);
     if (
       uiPreferences.themeMode !== 'system' ||
@@ -419,13 +425,16 @@ export default function App() {
 
   const handleUpdateUiPreferences = (nextRaw: UiPreferences) => {
     const normalized = normalizeUiPreferences(nextRaw);
+    setActiveUiDateTimePreferences(normalized);
     setUiPreferences(normalized);
     applyUiPreferencesToDocument(normalized);
 
     const activeUser = currentUserRef.current;
     if (!activeUser) return;
 
-    saveUserUiPreferences(window.localStorage, activeUser.id, normalized);
+    saveUserUiPreferences(window.localStorage, activeUser.id, normalized, {
+      pendingSync: true,
+    });
 
     const updatedUser: TeamMember = {
       ...activeUser,
@@ -446,13 +455,16 @@ export default function App() {
     setUiPrefsSyncStatus('Đang đồng bộ lên Supabase...');
     void syncUpdateMemberUiPreferences(updatedUser, normalized)
       .then(() => {
+        saveUserUiPreferences(window.localStorage, activeUser.id, normalized, {
+          pendingSync: false,
+        });
         if (uiPrefsSyncCounterRef.current === reqId) {
           setUiPrefsSyncStatus('Đã đồng bộ Cloud (Supabase)');
         }
       })
       .catch(() => {
         if (uiPrefsSyncCounterRef.current === reqId) {
-          setUiPrefsSyncStatus('Đã lưu trên trình duyệt (chờ đồng bộ Cloud)');
+          setUiPrefsSyncStatus('Đã lưu riêng trên trình duyệt');
         }
       })
       .finally(() => {
@@ -3760,6 +3772,9 @@ export default function App() {
         defaultMachineId={taskDefaultMachineId}
         members={members}
         machines={machines}
+        tasks={tasks}
+        incidents={incidents}
+        auditLogs={auditLogs}
         driveAuth={driveAuth}
         currentUser={currentUser}
         onClose={() => {
@@ -3779,6 +3794,10 @@ export default function App() {
         editingItem={editingMaterial}
         defaultMachineId={materialDefaultMachineId}
         machines={machines}
+        currentUser={currentUser}
+        tasks={tasks}
+        incidents={incidents}
+        auditLogs={auditLogs}
         onClose={() => {
           setIsMaterialModalOpen(false);
           setEditingMaterial(null);
@@ -3797,6 +3816,9 @@ export default function App() {
         defaultMachineId={incidentDefaultMachineId}
         members={members}
         machines={machines}
+        tasks={tasks}
+        incidents={incidents}
+        auditLogs={auditLogs}
         sparePartMaterials={sparePartMaterials}
         driveAuth={driveAuth}
         currentUser={currentUser}

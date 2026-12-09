@@ -27,7 +27,8 @@ import {
   WorkTask,
 } from '../types/workplan';
 import { findMachineForRecord } from '../utils/machines';
-import { formatDateVi, formatFileSize, isTaskOverdue } from '../utils/workplan';
+import { formatFileSize, isTaskOverdue } from '../utils/workplan';
+import { formatDisplayDate } from '../utils/dateFormat';
 import {
   canDeleteTask,
   canEditTask,
@@ -261,7 +262,7 @@ export function WorkplanTable({
                   </td>
 
                   <td className="py-3 px-2.5 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
-                    {formatDateVi(task.createdAt)}
+                    {formatDisplayDate(task.createdAt)}
                   </td>
 
                   <td className="py-3 px-2.5 text-[13px] font-semibold leading-snug max-w-[190px] whitespace-normal break-words">
@@ -296,7 +297,7 @@ export function WorkplanTable({
 
                   <td className="py-3 px-2 whitespace-nowrap">
                     <div className="font-mono tabular-nums text-xs text-slate-800">
-                      {formatDateVi(task.targetDate)}
+                      {formatDisplayDate(task.targetDate)}
                     </div>
                     {overdue && (
                       <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-red-700">
@@ -775,8 +776,13 @@ export function WorkplanTable({
                     }`}
                   >
                     <Calendar className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>{formatDateVi(task.targetDate)}</span>
+                    <span>{formatDisplayDate(task.targetDate)}</span>
                   </div>
+                  {task.createdAt && (
+                    <div className="mt-0.5 text-[10px] font-mono tabular-nums text-slate-400">
+                      Bắt đầu: {formatDisplayDate(task.createdAt)}
+                    </div>
+                  )}
                 </div>
               </div>
 

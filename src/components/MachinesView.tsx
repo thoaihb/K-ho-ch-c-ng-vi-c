@@ -31,7 +31,7 @@ import {
   computeMachineStats,
   filterMachines,
 } from '../utils/machines';
-import { formatDateVi } from '../utils/workplan';
+import { formatDisplayDate } from '../utils/dateFormat';
 import { hasPermission } from '../utils/rbac';
 import {
   ResponsiveTableScrollContainer,
@@ -360,7 +360,7 @@ export function MachinesView({
                         {machine.description || '—'}
                       </td>
                       <td className="py-3 px-2.5 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
-                        {formatDateVi(machine.startDate)}
+                        {formatDisplayDate(machine.startDate)}
                       </td>
                       <td className="py-3.5 px-4">
                         <div
@@ -492,7 +492,7 @@ export function MachinesView({
                           {machine.code}
                         </span>
                         <span className="tabular-nums text-[11px]">
-                          {formatDateVi(machine.startDate)}
+                          {formatDisplayDate(machine.startDate)}
                         </span>
                       </div>
                       <button

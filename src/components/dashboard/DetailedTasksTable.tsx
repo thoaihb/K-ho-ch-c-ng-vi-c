@@ -1,6 +1,7 @@
 import { MachineProject, TeamMember, WorkTask } from '../../types/workplan';
 import { getTaskAssignees } from '../../utils/rbac';
-import { clampProgress, formatDateVi } from '../../utils/workplan';
+import { clampProgress } from '../../utils/workplan';
+import { formatDisplayDate } from '../../utils/dateFormat';
 
 interface DetailedTasksTableProps {
   tasks: WorkTask[];
@@ -78,7 +79,7 @@ export function DetailedTasksTable({
                       {idx + 1}
                     </td>
                     <td className="py-2 px-2.5 border-r border-slate-200 whitespace-nowrap">
-                      {formatDateVi(task.createdAt)}
+                      {formatDisplayDate(task.createdAt)}
                     </td>
                     <td className="py-2 px-2.5 border-r border-slate-200 font-bold text-slate-900">
                       {machine ? `${machine.code} — ${machine.name}` : task.mainContent}
@@ -90,7 +91,7 @@ export function DetailedTasksTable({
                       {assignees || 'Chưa phân công'}
                     </td>
                     <td className="py-2 px-2.5 border-r border-slate-200 whitespace-nowrap">
-                      {formatDateVi(task.targetDate)}
+                      {formatDisplayDate(task.targetDate)}
                     </td>
                     <td className="py-2 px-2.5 border-r border-slate-200 whitespace-nowrap font-semibold">
                       {task.status}

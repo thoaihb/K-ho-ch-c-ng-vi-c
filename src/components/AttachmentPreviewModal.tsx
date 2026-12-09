@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { Download, FileText, X } from 'lucide-react';
 import { AttachmentItem } from '../types/workplan';
-import { formatDateVi, formatFileSize } from '../utils/workplan';
+import { formatFileSize } from '../utils/workplan';
+import { formatDisplayDateTime } from '../utils/dateFormat';
 
 interface AttachmentPreviewModalProps {
   attachment: AttachmentItem | null;
@@ -65,7 +66,7 @@ export function AttachmentPreviewModal({
               </p>
               <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
                 Dung lượng: {formatFileSize(attachment.size)} · Ngày gắn:{' '}
-                {formatDateVi(attachment.addedAt)}
+                {formatDisplayDateTime(attachment.addedAt)}
               </p>
             </div>
           </div>

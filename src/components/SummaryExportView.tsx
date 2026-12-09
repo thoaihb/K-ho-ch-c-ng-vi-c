@@ -48,7 +48,8 @@ import {
   triggerTextDownload,
 } from '../utils/overtime';
 import { buildMachinesCsv } from '../utils/machines';
-import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
+import { getTodayIsoDate } from '../utils/workplan';
+import { formatDisplayDate } from '../utils/dateFormat';
 import {
   DateFilterBasis,
   PeriodRange,
@@ -985,8 +986,9 @@ export function SummaryExportView({
                     <strong className="text-slate-900 font-bold">
                       {period.label}
                     </strong>{' '}
-                    ({period.subLabel}) · Cập nhật:{' '}
-                    {formatDateVi(getTodayIsoDate())}
+                    ({formatDisplayDate(period.startIso)} –{' '}
+                    {formatDisplayDate(period.endIso)}) · Cập nhật:{' '}
+                    {formatDisplayDate(getTodayIsoDate())}
                   </p>
                 </div>
                 <span className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded text-xs font-mono font-medium self-start sm:self-auto">

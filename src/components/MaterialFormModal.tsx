@@ -31,10 +31,14 @@ import {
   uploadMaterialImageToDrive,
 } from '../services/googleDriveWebhook';
 import {
+  AuditLogEntry,
+  IncidentEntry,
   MATERIAL_STATUSES,
   MachineProject,
   MaterialItem,
   MaterialStatus,
+  TeamMember,
+  WorkTask,
 } from '../types/workplan';
 import { isImageFile } from '../utils/imageCompressor';
 import { findMachineForRecord } from '../utils/machines';
@@ -53,6 +57,10 @@ interface MaterialFormModalProps {
   editingItem: MaterialItem | null;
   defaultMachineId?: string;
   machines: MachineProject[];
+  currentUser?: TeamMember | null;
+  tasks?: WorkTask[];
+  incidents?: IncidentEntry[];
+  auditLogs?: AuditLogEntry[];
   onClose: () => void;
   onQuickCreateMachine: (data: QuickAddMachineInput) => MachineProject;
   onSave: (
@@ -69,6 +77,10 @@ export function MaterialFormModal({
   editingItem,
   defaultMachineId,
   machines,
+  currentUser = null,
+  tasks = [],
+  incidents = [],
+  auditLogs = [],
   onClose,
   onQuickCreateMachine,
   onSave,
@@ -689,6 +701,10 @@ export function MaterialFormModal({
             selectedMachineId={machineId}
             legacyFallbackName={projectName}
             error={errors.projectName}
+            currentUser={currentUser}
+            tasks={tasks}
+            incidents={incidents}
+            auditLogs={auditLogs}
             onChange={(sel) => {
               setMachineId(sel.machineId);
               setProjectName(sel.machineName);

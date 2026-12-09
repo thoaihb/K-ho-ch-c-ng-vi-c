@@ -79,6 +79,7 @@ import {
   moduleSupportsAssignAssignee,
 } from '../../utils/rbac';
 import { RBAC_SYSTEM_SETUP_SQL } from '../../utils/rbacSql';
+import { formatDisplayDateTime } from '../../utils/dateFormat';
 import { uploadFileToDrive } from '../../services/googleDrive';
 import {
   DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL,
@@ -304,10 +305,10 @@ export function SystemSettingsView({
   }, []);
 
   useEffect(() => {
-    if (!currentIsAdmin && activeTab !== 'appearance') {
+    if (!currentIsAdmin) {
       setActiveTab('appearance');
     }
-  }, [currentIsAdmin, activeTab]);
+  }, [currentUser.id, currentIsAdmin]);
 
   useEffect(() => {
     onActiveTabChange?.(currentIsAdmin ? activeTab : 'appearance');
@@ -315,10 +316,10 @@ export function SystemSettingsView({
 
   useEffect(() => {
     if (requestedTab) {
-      setActiveTab(currentIsAdmin ? requestedTab : 'appearance');
+      setActiveTab(requestedTab);
       onConsumeRequestedTab?.();
     }
-  }, [requestedTab, currentIsAdmin, onConsumeRequestedTab]);
+  }, [requestedTab, onConsumeRequestedTab]);
 
   // Filters for Accounts Tab
   const [searchTerm, setSearchTerm] = useState('');
@@ -502,7 +503,7 @@ export function SystemSettingsView({
         auditLogs,
         exportedBy: `${currentUser.name} (@${currentUser.username})`,
       });
-      const timeLabel = new Date().toLocaleString('vi-VN');
+      const timeLabel = formatDisplayDateTime(new Date());
       setLastBackupInfo({
         filename,
         totalRecords: payload.counts.totalRecords,
@@ -1195,24 +1196,6 @@ export function SystemSettingsView({
     }
   };
 
-  if (!isUserAdmin(currentUser)) {
-    return (
-      <div className="p-6 max-w-xl mx-auto">
-        <div className="bg-white border border-rose-200 rounded-2xl p-6 text-center space-y-3 shadow-sm">
-          <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto border border-rose-200">
-            <ShieldAlert className="w-6 h-6" />
-          </div>
-          <h2 className="text-base font-bold text-slate-900">
-            Khu vực dành riêng cho Quản trị viên (Admin)
-          </h2>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Bạn không có quyền truy cập vào Cài đặt hệ thống, Phân quyền (RBAC) và cấu hình kết nối Supabase / Google Drive Webhook.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="p-4 md:p-6 max-w-7xl mx-auto space-y-6">
       {/* Toast Alert */}
@@ -1311,112 +1294,110 @@ export function SystemSettingsView({
           )}
         </div>
 
-        {/* Tab Navigation */}
-        <div
-          role="tablist"
-          aria-label="Danh mục cài đặt"
-          className="flex flex-wrap items-center gap-1.5 mt-5 border-t border-white/15 pt-4"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'appearance'}
-            onClick={() => setActiveTab('appearance')}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === 'appearance'
-                ? 'bg-white text-[#143A66] shadow-sm'
-                : 'text-sky-100 hover:bg-white/15 hover:text-white'
-            }`}
+        {/* Tab Navigation — hiển thị thanh chuyển tab cho Quản trị viên */}
+        {currentIsAdmin && (
+          <div
+            role="tablist"
+            aria-label="Danh mục cài đặt"
+            className="flex flex-wrap items-center gap-1.5 mt-5 border-t border-white/15 pt-4"
           >
-            <Palette className="w-3.5 h-3.5" />
-            <span>Giao diện &amp; Hiển thị</span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'appearance'}
+              onClick={() => setActiveTab('appearance')}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'appearance'
+                  ? 'bg-white/95 text-[#143A66] shadow-sm'
+                  : 'text-sky-100 hover:bg-white/15 hover:text-white'
+              }`}
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span>Giao diện &amp; Hiển thị</span>
+            </button>
 
-          {currentIsAdmin && (
-            <>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'accounts'}
-                onClick={() => setActiveTab('accounts')}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                  activeTab === 'accounts'
-                    ? 'bg-white text-[#143A66] shadow-sm'
-                    : 'text-sky-100 hover:bg-white/15 hover:text-white'
-                }`}
-              >
-                <Users className="w-3.5 h-3.5" />
-                <span>Tài khoản ({members.length})</span>
-              </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'accounts'}
+              onClick={() => setActiveTab('accounts')}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'accounts'
+                  ? 'bg-white/95 text-[#143A66] shadow-sm'
+                  : 'text-sky-100 hover:bg-white/15 hover:text-white'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Tài khoản ({members.length})</span>
+            </button>
 
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'permissions'}
-                onClick={() => setActiveTab('permissions')}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                  activeTab === 'permissions'
-                    ? 'bg-white text-[#143A66] shadow-sm'
-                    : 'text-sky-100 hover:bg-white/15 hover:text-white'
-                }`}
-              >
-                <KeyRound className="w-3.5 h-3.5" />
-                <span>Phân quyền (RBAC)</span>
-              </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'permissions'}
+              onClick={() => setActiveTab('permissions')}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'permissions'
+                  ? 'bg-white/95 text-[#143A66] shadow-sm'
+                  : 'text-sky-100 hover:bg-white/15 hover:text-white'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>Phân quyền (RBAC)</span>
+            </button>
 
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'modules'}
-                onClick={() => setActiveTab('modules')}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                  activeTab === 'modules'
-                    ? 'bg-white text-[#143A66] shadow-sm'
-                    : 'text-sky-100 hover:bg-white/15 hover:text-white'
-                }`}
-              >
-                <Boxes className="w-3.5 h-3.5" />
-                <span>Module (10)</span>
-              </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'modules'}
+              onClick={() => setActiveTab('modules')}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'modules'
+                  ? 'bg-white/95 text-[#143A66] shadow-sm'
+                  : 'text-sky-100 hover:bg-white/15 hover:text-white'
+              }`}
+            >
+              <Boxes className="w-3.5 h-3.5" />
+              <span>Module (10)</span>
+            </button>
 
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'audit_sql'}
-                onClick={() => setActiveTab('audit_sql')}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                  activeTab === 'audit_sql'
-                    ? 'bg-white text-[#143A66] shadow-sm'
-                    : 'text-sky-100 hover:bg-white/15 hover:text-white'
-                }`}
-              >
-                <History className="w-3.5 h-3.5" />
-                <span>Nhật ký &amp; SQL</span>
-              </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'audit_sql'}
+              onClick={() => setActiveTab('audit_sql')}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'audit_sql'
+                  ? 'bg-white/95 text-[#143A66] shadow-sm'
+                  : 'text-sky-100 hover:bg-white/15 hover:text-white'
+              }`}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>Nhật ký &amp; SQL</span>
+            </button>
 
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'connections'}
-                onClick={() => setActiveTab('connections')}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                  activeTab === 'connections'
-                    ? 'bg-white text-[#143A66] shadow-sm'
-                    : 'text-sky-100 hover:bg-white/15 hover:text-white'
-                }`}
-              >
-                <Database className="w-3.5 h-3.5" />
-                <span>Supabase, Drive &amp; Sao lưu</span>
-              </button>
-            </>
-          )}
-        </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'connections'}
+              onClick={() => setActiveTab('connections')}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'connections'
+                  ? 'bg-white/95 text-[#143A66] shadow-sm'
+                  : 'text-sky-100 hover:bg-white/15 hover:text-white'
+              }`}
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>Supabase, Drive &amp; Sao lưu</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* ========================================================================= */}
       {/* TAB 0: GIAO DIỆN & HIỂN THỊ (OPEN FOR ALL AUTHENTICATED USERS) */}
       {/* ========================================================================= */}
-      {(activeTab === 'appearance' || !currentIsAdmin) && (
+      {activeTab === 'appearance' && (
         <AppearanceSettingsPanel
           currentUser={currentUser}
           preferences={uiPreferences}
@@ -1425,6 +1406,35 @@ export function SystemSettingsView({
           onChangePreferences={(next) => onUpdateUiPreferences?.(next)}
           onResetDefaults={() => onResetUiPreferences?.()}
         />
+      )}
+
+      {/* ========================================================================= */}
+      {/* ADMIN-ONLY GUARD: ONLY WHEN NON-ADMIN ATTEMPTS TO OPEN SYSTEM ADMIN TABS */}
+      {/* ========================================================================= */}
+      {!currentIsAdmin && activeTab !== 'appearance' && (
+        <div className="p-4 sm:p-6 max-w-xl mx-auto">
+          <div className="bg-white dark:bg-[#111827] border border-rose-200 dark:border-rose-900/70 rounded-2xl p-6 text-center space-y-3 shadow-sm">
+            <div className="w-12 h-12 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto border border-rose-200 dark:border-rose-800/70">
+              <ShieldAlert className="w-6 h-6" />
+            </div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+              Khu vực dành riêng cho Quản trị viên (Admin)
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Bạn không có quyền truy cập vào Cài đặt hệ thống, Phân quyền (RBAC), cấu hình Supabase / Google Drive Webhook hoặc Sao lưu dữ liệu.
+            </p>
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setActiveTab('appearance')}
+                className="btn-accent h-9 inline-flex items-center gap-1.5 px-4 text-xs font-semibold rounded-lg cursor-pointer transition-colors"
+              >
+                <Palette className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Quay lại Giao diện &amp; Hiển thị</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ========================================================================= */}
@@ -2235,7 +2245,7 @@ export function SystemSettingsView({
                     .map((log) => (
                       <tr key={log.id} className="hover:bg-sky-50/30">
                         <td className="py-2.5 px-3 whitespace-nowrap font-mono text-slate-500 text-[11px]">
-                          {new Date(log.timestamp).toLocaleString('vi-VN')}
+                          {formatDisplayDateTime(log.timestamp || log.formattedTime)}
                         </td>
                         <td className="py-2.5 px-3 whitespace-nowrap font-semibold text-slate-800">
                           {log.userName}

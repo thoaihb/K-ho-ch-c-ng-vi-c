@@ -71,7 +71,8 @@ import {
   normalizeSparePartCategory,
   toSparePartViewItem,
 } from '../utils/spareParts';
-import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
+import { getTodayIsoDate } from '../utils/workplan';
+import { formatDisplayDate } from '../utils/dateFormat';
 import { MaterialPurchaseRequestModal } from './MaterialPurchaseRequestModal';
 import {
   MaterialExcelImportMode,
@@ -1147,7 +1148,7 @@ export function MaterialsView({
                         )}
                         {item.updatedAt && (
                           <div className="mt-1 text-[11px] font-mono text-slate-400">
-                            Cập nhật: {formatDateVi(item.updatedAt)}
+                            Cập nhật: {formatDisplayDate(item.updatedAt)}
                           </div>
                         )}
                       </td>
@@ -1510,7 +1511,7 @@ export function MaterialsView({
                           {item.updatedAt && (
                             <>
                               <span>·</span>
-                              <span>{formatDateVi(item.updatedAt)}</span>
+                              <span>{formatDisplayDate(item.updatedAt)}</span>
                             </>
                           )}
                         </div>

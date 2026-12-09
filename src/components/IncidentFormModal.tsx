@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   AttachmentItem,
+  AuditLogEntry,
   DriveAuthProps,
   INCIDENT_SEVERITIES,
   INCIDENT_SEVERITY_LABELS,
@@ -28,6 +29,7 @@ import {
   MachineProject,
   MaterialItem,
   TeamMember,
+  WorkTask,
 } from '../types/workplan';
 import { findMachineForRecord } from '../utils/machines';
 import { normalizeIncidentSeverity } from '../utils/operations';
@@ -54,6 +56,9 @@ interface IncidentFormModalProps {
   defaultMachineId?: string;
   members: TeamMember[];
   machines: MachineProject[];
+  tasks?: WorkTask[];
+  incidents?: IncidentEntry[];
+  auditLogs?: AuditLogEntry[];
   sparePartMaterials?: MaterialItem[];
   currentUser?: TeamMember | null;
   driveAuth?: DriveAuthProps;
@@ -72,6 +77,9 @@ export function IncidentFormModal({
   defaultMachineId,
   members,
   machines,
+  tasks = [],
+  incidents = [],
+  auditLogs = [],
   sparePartMaterials = [],
   currentUser,
   driveAuth,
@@ -489,6 +497,10 @@ export function IncidentFormModal({
             selectedMachineId={machineId}
             legacyFallbackName={machineName}
             error={errors.machineName}
+            currentUser={currentUser}
+            tasks={tasks}
+            incidents={incidents}
+            auditLogs={auditLogs}
             onChange={(sel) => {
               setMachineId(sel.machineId);
               setMachineName(sel.machineName);

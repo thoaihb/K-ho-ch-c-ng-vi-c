@@ -34,7 +34,8 @@ import {
 import { calculateElapsedHours, computeDayReportMeta } from '../utils/lunarDate';
 import { downloadOvertimeExcel } from '../utils/excelExports';
 import { renderOvertimeElementToCanvas } from '../utils/overtimeExport';
-import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
+import { getTodayIsoDate } from '../utils/workplan';
+import { formatDisplayDate } from '../utils/dateFormat';
 import { canManageOvertime } from '../utils/rbac';
 import { ZaloOvertimeTable } from './ZaloOvertimeTable';
 import { ClipboardFallbackModal } from './ClipboardFallbackModal';
@@ -335,7 +336,7 @@ export function DailyOvertimeSheetView({
       });
       setFeedback({
         type: 'success',
-        message: `Đã lưu bảng chấm công tăng ca ngày ${formatDateVi(
+        message: `Đã lưu bảng chấm công tăng ca ngày ${formatDisplayDate(
           currentDate
         )} (${summary.attendingCount} người tăng ca, tổng ${summary.totalHours}h).`,
       });
@@ -636,7 +637,7 @@ export function DailyOvertimeSheetView({
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-blue-600" />
               <h3 className="text-base font-bold text-slate-900 uppercase">
-                BẢNG CHẤM CÔNG TĂNG CA NGÀY {formatDateVi(currentDate)}
+                BẢNG CHẤM CÔNG TĂNG CA NGÀY {formatDisplayDate(currentDate)}
               </h3>
             </div>
             <p className="text-xs text-slate-500">
