@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { AppSection, ModuleKey, TeamMember } from '../types/workplan';
 import { getInitials, hasPermission, isUserAdmin } from '../utils/rbac';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
   activeSection: AppSection;
@@ -180,37 +181,46 @@ export function Sidebar({
         </nav>
 
         <div className="p-3 border-t border-sky-200/80 shrink-0 space-y-2">
-          {currentUser && (
-            <button
-              type="button"
-              onClick={onOpenUserSwitchModal}
-              title={
-                isCollapsed
-                  ? `${currentUser.name} (${currentUser.isAdmin ? 'Admin' : 'Thành viên'}) - Bấm để đổi tài khoản`
-                  : 'Bấm để đổi tài khoản / đăng nhập'
-              }
-              className={`w-full flex items-center gap-2.5 rounded-xl text-xs font-medium bg-white/85 backdrop-blur-sm hover:bg-white text-slate-800 border border-sky-200 shadow-sm transition-all cursor-pointer whitespace-nowrap ${
-                isCollapsed ? 'justify-center p-2' : 'px-3 py-2.5'
+          {currentUser ? (
+            <div
+              className={`flex items-center gap-1.5 ${
+                isCollapsed ? 'flex-col' : ''
               }`}
             >
-              <span
-                className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0 shadow-xs"
-                style={{ backgroundColor: currentUser.avatarColor || '#0ea5e9' }}
+              <button
+                type="button"
+                onClick={onOpenUserSwitchModal}
+                title={
+                  isCollapsed
+                    ? `${currentUser.name} (${currentUser.isAdmin ? 'Admin' : 'Thành viên'}) - Bấm để đổi tài khoản`
+                    : 'Bấm để đổi tài khoản / đăng nhập'
+                }
+                className={`flex items-center gap-2 rounded-xl text-xs font-medium bg-white/85 backdrop-blur-sm hover:bg-white text-slate-800 border border-sky-200 shadow-sm transition-all cursor-pointer whitespace-nowrap min-w-0 ${
+                  isCollapsed ? 'w-full justify-center p-2' : 'flex-1 px-2.5 py-2'
+                }`}
               >
-                {getInitials(currentUser.name)}
-              </span>
-              {!isCollapsed && (
-                <div className="flex-1 text-left min-w-0">
-                  <div className="font-semibold text-sky-950 truncate text-xs">
-                    {currentUser.name}
+                <span
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0 shadow-xs"
+                  style={{ backgroundColor: currentUser.avatarColor || '#0ea5e9' }}
+                >
+                  {getInitials(currentUser.name)}
+                </span>
+                {!isCollapsed && (
+                  <div className="flex-1 text-left min-w-0">
+                    <div className="font-semibold text-sky-950 truncate text-xs">
+                      {currentUser.name}
+                    </div>
+                    <div className="text-[10px] text-sky-700 font-semibold truncate inline-flex items-center gap-1 mt-0.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-sky-500 inline-block"></span>
+                      {currentIsAdmin ? 'Admin' : `@${currentUser.username || 'member'}`}
+                    </div>
                   </div>
-                  <div className="text-[10px] text-sky-700 font-semibold truncate inline-flex items-center gap-1 mt-0.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-sky-500 inline-block"></span>
-                    {currentIsAdmin ? 'Admin cấp cao' : `@${currentUser.username || 'member'}`}
-                  </div>
-                </div>
-              )}
-            </button>
+                )}
+              </button>
+              <PWAInstallButton isCollapsed={isCollapsed} compact />
+            </div>
+          ) : (
+            <PWAInstallButton isCollapsed={isCollapsed} />
           )}
 
           <button
@@ -325,32 +335,37 @@ export function Sidebar({
               })}
             </nav>
 
-            <div className="p-3 border-t border-sky-200/80 space-y-2">
-              {currentUser && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onCloseMobile();
-                    onOpenUserSwitchModal?.();
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs font-medium text-slate-800 bg-white/85 backdrop-blur-sm hover:bg-white rounded-xl border border-sky-200 cursor-pointer shadow-sm transition-all"
-                >
-                  <span
-                    className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0 shadow-xs"
-                    style={{ backgroundColor: currentUser.avatarColor || '#0ea5e9' }}
+            <div className="p-3 border-t border-sky-200/80 space-y-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+              {currentUser ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCloseMobile();
+                      onOpenUserSwitchModal?.();
+                    }}
+                    className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-2 text-xs font-medium text-slate-800 bg-white/85 backdrop-blur-sm hover:bg-white rounded-xl border border-sky-200 cursor-pointer shadow-sm transition-all"
                   >
-                    {getInitials(currentUser.name)}
-                  </span>
-                  <div className="flex-1 text-left min-w-0">
-                    <div className="font-semibold text-sky-950 truncate text-xs">
-                      {currentUser.name}
+                    <span
+                      className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0 shadow-xs"
+                      style={{ backgroundColor: currentUser.avatarColor || '#0ea5e9' }}
+                    >
+                      {getInitials(currentUser.name)}
+                    </span>
+                    <div className="flex-1 text-left min-w-0">
+                      <div className="font-semibold text-sky-950 truncate text-xs">
+                        {currentUser.name}
+                      </div>
+                      <div className="text-[10px] text-sky-700 font-semibold truncate inline-flex items-center gap-1 mt-0.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-sky-500 inline-block"></span>
+                        {currentIsAdmin ? 'Admin' : `@${currentUser.username || 'member'}`}
+                      </div>
                     </div>
-                    <div className="text-[10px] text-sky-700 font-semibold truncate inline-flex items-center gap-1 mt-0.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-sky-500 inline-block"></span>
-                      {currentIsAdmin ? 'Admin cấp cao' : `@${currentUser.username || 'member'}`}
-                    </div>
-                  </div>
-                </button>
+                  </button>
+                  <PWAInstallButton compact onTriggerComplete={onCloseMobile} />
+                </div>
+              ) : (
+                <PWAInstallButton onTriggerComplete={onCloseMobile} />
               )}
 
               <button

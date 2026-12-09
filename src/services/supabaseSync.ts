@@ -54,11 +54,22 @@ import {
   getGoogleDriveDownloadUrl,
 } from './googleDriveWebhook';
 import {
+  DEFAULT_SUPABASE_ANON_KEY,
+  DEFAULT_SUPABASE_URL,
   SupabaseRawErrorInfo,
   extractSupabaseErrorInfo,
   formatSupabaseError,
   getSupabaseClient,
+  isUsingDefaultSupabaseConfig,
+  restoreDefaultSupabaseConfig,
 } from './supabaseClient';
+
+export {
+  DEFAULT_SUPABASE_ANON_KEY,
+  DEFAULT_SUPABASE_URL,
+  isUsingDefaultSupabaseConfig,
+  restoreDefaultSupabaseConfig,
+};
 import {
   DailyOvertimeReport,
   createEmptyDailyReport,

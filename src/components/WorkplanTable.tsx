@@ -1,18 +1,22 @@
 import { useState } from 'react';
 import {
   AlertCircle,
+  Calendar,
   Check,
+  CheckCircle2,
   Circle,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
-  HardDrive,
   Image as ImageIcon,
   Layers,
   Paperclip,
   Pencil,
   Plus,
+  RotateCcw,
+  SlidersHorizontal,
   Trash2,
-  ExternalLink,
+  X,
 } from 'lucide-react';
 import {
   AttachmentItem,
@@ -95,7 +99,20 @@ export function WorkplanTable({
   const [openProgressTaskId, setOpenProgressTaskId] = useState<string | null>(
     null
   );
-  const memberMap = new Map(members.map((m) => [m.id, m]));
+  const [mobileProgressTask, setMobileProgressTask] =
+    useState<WorkTask | null>(null);
+  const [mobileDraftProgress, setMobileDraftProgress] = useState<number>(0);
+
+  const openMobileProgressSheet = (task: WorkTask) => {
+    setMobileProgressTask(task);
+    setMobileDraftProgress(task.progress);
+  };
+
+  const handleSaveMobileProgress = () => {
+    if (!mobileProgressTask) return;
+    onProgressChange(mobileProgressTask.id, mobileDraftProgress);
+    setMobileProgressTask(null);
+  };
 
   if (tasks.length === 0) {
     const isFilteredEmpty = totalTaskCount > 0;
@@ -136,7 +153,7 @@ export function WorkplanTable({
   }
 
   return (
-    <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
+    <div className="md:bg-white md:border md:border-slate-200/80 md:rounded-xl md:shadow-sm md:overflow-hidden">
       {/* Desktop & Tablet Table View */}
       <ResponsiveTableScrollContainer>
         <table className="w-full border-collapse text-left text-sm">
@@ -555,8 +572,8 @@ export function WorkplanTable({
         </table>
       </ResponsiveTableScrollContainer>
 
-      {/* Mobile List View (< 768px) */}
-      <div className="md:hidden divide-y divide-slate-200">
+      {/* Mobile Card View (< 768px) */}
+      <div className="md:hidden space-y-3">
         {tasks.map((task, index) => {
           const assignees = getTaskAssignees(task, members);
           const canEdit = canEditTask(currentUser, task);
@@ -568,46 +585,85 @@ export function WorkplanTable({
           );
           const overdue = isTaskOverdue(task);
           const rowNumber = index + 1;
+          const isCompleted = task.status === 'Hoàn thành';
+
+          const progressBarColor =
+            isCompleted || task.progress >= 100
+              ? 'bg-emerald-500'
+              : task.progress > 0
+              ? 'bg-blue-600'
+              : 'bg-amber-400';
+
+          const statusBadgeClass =
+            task.status === 'Hoàn thành'
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : task.status === 'Đang thực hiện'
+              ? 'bg-blue-50 text-blue-800 border-blue-200'
+              : 'bg-amber-50 text-amber-800 border-amber-200';
 
           return (
-            <article key={task.id} className="p-4 space-y-3">
+            <article
+              key={task.id}
+              data-testid={`task-card-${task.id}`}
+              className={`rounded-2xl bg-white border shadow-xs p-4 space-y-3 ${
+                overdue
+                  ? 'border-red-300 ring-1 ring-red-100'
+                  : 'border-slate-200/90'
+              }`}
+            >
+              {/* Header: Machine/Project & Status + Edit/Delete */}
               <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
-                    <span>STT #{rowNumber}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Tạo: {formatDateVi(task.createdAt)}</span>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-mono tabular-nums font-semibold text-slate-500">
+                      #{rowNumber}
+                    </span>
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 text-[11px] font-semibold rounded-md border ${statusBadgeClass}`}
+                    >
+                      {task.status}
+                    </span>
+                    {overdue && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-md bg-red-50 text-red-700 border border-red-200">
+                        <AlertCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span>Quá hạn</span>
+                      </span>
+                    )}
                   </div>
-                  <h3 className="mt-1 text-sm font-semibold text-slate-900">
-                    {linkedMachine ? (
+
+                  {linkedMachine ? (
+                    <div className="space-y-0.5">
                       <button
                         type="button"
                         onClick={() => onOpenMachineDetail(linkedMachine)}
-                        className="text-left text-[#2563EB] underline"
+                        className="text-left text-[15px] font-bold text-[#2563EB] hover:underline leading-snug cursor-pointer break-words"
                       >
                         {linkedMachine.name}
                       </button>
-                    ) : (
-                      task.mainContent
-                    )}
-                  </h3>
+                      {task.mainContent &&
+                        task.mainContent.trim() !== linkedMachine.name.trim() && (
+                          <p className="text-sm font-semibold text-slate-900 leading-snug break-words">
+                            {task.mainContent}
+                          </p>
+                        )}
+                    </div>
+                  ) : (
+                    <h3 className="text-[15px] font-bold text-slate-900 leading-snug break-words">
+                      {task.mainContent}
+                    </h3>
+                  )}
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-1">
                   <button
                     type="button"
                     disabled={!canEdit}
                     onClick={() => canEdit && onEditTask(task)}
-                    title={
-                      !canEdit
-                        ? 'Chỉ thành viên được phân công hoặc Quản trị viên mới có quyền sửa'
-                        : `Sửa "${task.mainContent}"`
-                    }
                     aria-label={`Sửa "${task.mainContent}"`}
-                    className={`p-2 rounded-md ${
+                    className={`min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl transition-colors ${
                       !canEdit
                         ? 'text-slate-300 cursor-not-allowed'
-                        : 'text-slate-600 hover:text-blue-700 hover:bg-blue-50 cursor-pointer'
+                        : 'text-slate-500 hover:text-blue-700 hover:bg-blue-50 cursor-pointer'
                     }`}
                   >
                     <Pencil className="w-4 h-4" aria-hidden="true" />
@@ -616,16 +672,11 @@ export function WorkplanTable({
                     type="button"
                     disabled={!canDelete}
                     onClick={() => canDelete && onDeleteTask(task)}
-                    title={
-                      !canDelete
-                        ? 'Chỉ thành viên được phân công hoặc Quản trị viên mới có quyền xóa'
-                        : `Xóa "${task.mainContent}"`
-                    }
                     aria-label={`Xóa "${task.mainContent}"`}
-                    className={`p-2 rounded-md ${
+                    className={`min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl transition-colors ${
                       !canDelete
                         ? 'text-slate-300 cursor-not-allowed'
-                        : 'text-slate-600 hover:text-red-700 hover:bg-red-50 cursor-pointer'
+                        : 'text-slate-500 hover:text-red-700 hover:bg-red-50 cursor-pointer'
                     }`}
                   >
                     <Trash2 className="w-4 h-4" aria-hidden="true" />
@@ -633,192 +684,265 @@ export function WorkplanTable({
                 </div>
               </div>
 
+              {/* Detail Content */}
               {task.detailContent && (
-                <p className="text-xs text-slate-600 leading-relaxed">
+                <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-line break-words">
                   {task.detailContent}
                 </p>
               )}
 
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div>
-                  <span className="text-slate-500 block">Kế hoạch hoàn thành</span>
-                  <span className="font-mono tabular-nums font-medium text-slate-900">
-                    {formatDateVi(task.targetDate)}
+              {/* Assignee & Deadline */}
+              <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 text-xs">
+                <div className="min-w-0">
+                  <span className="text-[11px] text-slate-500 block mb-1">
+                    Người đảm nhận
                   </span>
-                  {overdue && (
-                    <span className="ml-1.5 text-red-700 font-medium">
-                      (Quá hạn)
-                    </span>
-                  )}
-                </div>
-                <div>
-                  <span className="text-slate-500 block">Người đảm nhận</span>
                   {assignees.length === 0 ? (
                     <span className="text-slate-400">Chưa phân công</span>
-                  ) : assignees.length === 1 ? (
-                    <span className="font-medium text-slate-900">
-                      {assignees[0].name}
-                    </span>
                   ) : (
-                    <div className="min-w-0">
-                      <span className="font-medium text-slate-900 truncate block">
-                        {assignees.map((m) => m.name).join(', ')}
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
+                        style={{
+                          backgroundColor: assignees[0].avatarColor || '#2563EB',
+                        }}
+                      >
+                        {getInitials(assignees[0].name)}
                       </span>
-                      <span className="text-[10px] text-blue-600 font-medium">
-                        ({assignees.length} người)
+                      <span className="font-semibold text-slate-900 truncate">
+                        {assignees.length === 1
+                          ? assignees[0].name
+                          : `${assignees[0].name} +${assignees.length - 1}`}
                       </span>
                     </div>
                   )}
                 </div>
-              </div>
 
-              <div>
-                <span className="text-xs text-slate-500 block mb-1.5">
-                  Trạng thái
-                </span>
-                <div
-                  role="radiogroup"
-                  aria-label={`Trạng thái của ${task.mainContent}`}
-                  className="flex flex-wrap gap-1.5"
-                >
-                  {TASK_STATUSES.map((status) => {
-                    const selected = task.status === status;
-                    return (
-                      <button
-                        key={status}
-                        type="button"
-                        role="radio"
-                        disabled={!canEdit}
-                        aria-checked={selected}
-                        title={
-                          !canEdit
-                            ? 'Chỉ thành viên được phân công hoặc Quản trị viên mới được đổi trạng thái'
-                            : undefined
-                        }
-                        onClick={() => canEdit && onStatusChange(task.id, status)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs rounded border transition-colors whitespace-nowrap ${
-                          !canEdit ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
-                        } ${getStatusOptionStyle(status, selected)}`}
-                      >
-                        {selected ? (
-                          <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <Circle className="w-3.5 h-3.5 shrink-0 text-slate-300" aria-hidden="true" />
-                        )}
-                        <span>{status}</span>
-                      </button>
-                    );
-                  })}
+                <div className="min-w-0">
+                  <span className="text-[11px] text-slate-500 block mb-1">
+                    Hạn hoàn thành
+                  </span>
+                  <div
+                    className={`inline-flex items-center gap-1 font-mono tabular-nums font-semibold ${
+                      overdue ? 'text-red-700' : 'text-slate-900'
+                    }`}
+                  >
+                    <Calendar className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>{formatDateVi(task.targetDate)}</span>
+                  </div>
                 </div>
               </div>
 
-              <div>
-                <span className="text-xs text-slate-500 block mb-1.5">
-                  Tiến độ (%)
-                </span>
-                <ProgressControl
-                  taskId={task.id}
-                  taskName={task.mainContent}
-                  status={task.status}
-                  progress={task.progress}
-                  disabled={!canEdit}
-                  isOpen={openProgressTaskId === `mobile-${task.id}`}
-                  onToggleOpen={(id) =>
-                    setOpenProgressTaskId(id ? `mobile-${id}` : null)
-                  }
-                  onChangeProgress={onProgressChange}
-                />
+              {/* Progress Bar */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-slate-600">Tiến độ thực hiện</span>
+                  <span className="font-mono tabular-nums font-bold text-slate-900">
+                    {task.progress}%
+                  </span>
+                </div>
+                <div className="h-2.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-200 ${progressBarColor}`}
+                    style={{ width: `${Math.min(100, Math.max(0, task.progress))}%` }}
+                  />
+                </div>
               </div>
 
+              {/* Attachments */}
               {task.attachments.length > 0 && (
-                <div className="space-y-1.5 pt-1 border-t border-slate-100">
-                  <span className="text-xs font-semibold text-slate-600 flex items-center gap-1">
-                    <Paperclip className="w-3 h-3" />
-                    <span>File đính kèm ({task.attachments.length})</span>
-                  </span>
-                  <div className="flex flex-wrap gap-2">
-                    {task.attachments.map((att) => {
-                      const isImg = isImageFile(att.name, att.mimeType);
-                      const isDrive = isDriveAttachment(att);
-                      const driveLink = att.externalUrl || att.viewUrl;
-                      const imgList = task.attachments.filter((a) =>
-                        isImageFile(a.name, a.mimeType)
-                      );
-                      const imgIdx = imgList.findIndex((a) => a.id === att.id);
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {task.attachments.map((att) => {
+                    const isImg = isImageFile(att.name, att.mimeType);
+                    const driveLink = att.externalUrl || att.viewUrl;
+                    const imgList = task.attachments.filter((a) =>
+                      isImageFile(a.name, a.mimeType)
+                    );
+                    const imgIdx = imgList.findIndex((a) => a.id === att.id);
 
-                      if (isImg) {
-                        return (
-                          <button
-                            key={att.id}
-                            type="button"
-                            onClick={() =>
-                              onPreviewImageGroup
-                                ? onPreviewImageGroup(imgList, Math.max(0, imgIdx))
-                                : onPreviewAttachment(att)
-                            }
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50 border border-blue-200 text-blue-800 rounded-lg text-xs hover:bg-blue-100 transition-colors cursor-pointer"
-                          >
-                            <ImageIcon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                            <span className="truncate max-w-[120px] font-medium">
-                              {att.name}
-                            </span>
-                            <span className="text-[10px] text-blue-600 font-mono">
-                              ({formatFileSize(att.size)})
-                            </span>
-                            {isDrive ? (
-                              <span className="text-[9px] px-1 py-0.2 bg-emerald-100 text-emerald-800 font-semibold rounded border border-emerald-200">
-                                ✓ Drive
-                              </span>
-                            ) : (
-                              <span className="text-[9px] px-1 py-0.2 bg-amber-100 text-amber-800 font-semibold rounded border border-amber-200">
-                                ⚠ Tạm
-                              </span>
-                            )}
-                          </button>
-                        );
-                      }
-
+                    if (isImg) {
                       return (
-                        <a
+                        <button
                           key={att.id}
-                          href={driveLink || '#'}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 border border-slate-200 text-slate-800 rounded-lg text-xs hover:bg-slate-200 transition-colors cursor-pointer"
+                          type="button"
+                          onClick={() =>
+                            onPreviewImageGroup
+                              ? onPreviewImageGroup(imgList, Math.max(0, imgIdx))
+                              : onPreviewAttachment(att)
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50 border border-blue-200 text-blue-800 rounded-lg text-xs cursor-pointer"
                         >
-                          <ExternalLink className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                          <span className="truncate max-w-[120px] font-medium">
+                          <ImageIcon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                          <span className="truncate max-w-[130px] font-medium">
                             {att.name}
                           </span>
-                          <span className="text-[10px] text-slate-500 font-mono">
-                            ({formatFileSize(att.size)})
-                          </span>
-                          {isDrive ? (
-                            <span className="text-[9px] px-1 py-0.2 bg-emerald-100 text-emerald-800 font-semibold rounded border border-emerald-200">
-                              ✓ Drive
-                            </span>
-                          ) : (
-                            <span className="text-[9px] px-1 py-0.2 bg-amber-100 text-amber-800 font-semibold rounded border border-amber-200">
-                              ⚠ Tạm
-                            </span>
-                          )}
-                        </a>
+                        </button>
                       );
-                    })}
-                  </div>
+                    }
+
+                    return (
+                      <a
+                        key={att.id}
+                        href={driveLink || '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        <span className="truncate max-w-[130px] font-medium">
+                          {att.name}
+                        </span>
+                      </a>
+                    );
+                  })}
                 </div>
               )}
 
               {task.notes && (
-                <div className="text-xs text-slate-600 pt-1 border-t border-slate-100">
-                  <span className="font-medium text-slate-700">Ghi chú: </span>
+                <p className="text-xs text-slate-500 bg-slate-50 rounded-lg px-2.5 py-2 leading-relaxed">
+                  <span className="font-semibold text-slate-700">Ghi chú: </span>
                   {task.notes}
-                </div>
+                </p>
               )}
+
+              {/* Thumb-Friendly Primary Action Bar */}
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={!canEdit}
+                  onClick={() => canEdit && openMobileProgressSheet(task)}
+                  className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 active:bg-blue-200/70 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <SlidersHorizontal className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Cập nhật %</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!canEdit}
+                  onClick={() =>
+                    canEdit &&
+                    onStatusChange(
+                      task.id,
+                      isCompleted ? 'Đang thực hiện' : 'Hoàn thành'
+                    )
+                  }
+                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                    isCompleted
+                      ? 'bg-slate-100 text-slate-700 border border-slate-300 hover:bg-slate-200'
+                      : 'bg-emerald-600 text-white hover:bg-emerald-700 active:bg-emerald-800 shadow-xs'
+                  }`}
+                >
+                  {isCompleted ? (
+                    <>
+                      <RotateCcw className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Mở lại</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Hoàn thành</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </article>
           );
         })}
       </div>
+
+      {/* Mobile Progress Quick Sheet */}
+      {mobileProgressTask && (
+        <div
+          className="md:hidden fixed inset-0 z-50 flex flex-col justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mobile-progress-title"
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px]"
+            onClick={() => setMobileProgressTask(null)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 bg-white rounded-t-2xl border-t border-slate-200 shadow-2xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3
+                  id="mobile-progress-title"
+                  className="text-base font-bold text-slate-900"
+                >
+                  Cập nhật tiến độ công việc
+                </h3>
+                <p className="text-xs text-slate-500 truncate mt-0.5">
+                  {mobileProgressTask.mainContent}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileProgressTask(null)}
+                aria-label="Đóng cập nhật tiến độ"
+                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl cursor-pointer"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-600">
+                  Mức hoàn thành hiện tại
+                </span>
+                <span className="text-2xl font-extrabold font-mono tabular-nums text-blue-700">
+                  {mobileDraftProgress}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={mobileDraftProgress}
+                onChange={(e) => setMobileDraftProgress(Number(e.target.value))}
+                aria-label="Thanh trượt tiến độ phần trăm"
+                className="w-full h-3 accent-blue-600 cursor-pointer"
+              />
+              <div className="grid grid-cols-5 gap-1.5">
+                {[0, 25, 50, 75, 100].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setMobileDraftProgress(preset)}
+                    className={`min-h-[44px] rounded-xl text-xs font-mono font-bold transition-colors cursor-pointer ${
+                      mobileDraftProgress === preset
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {preset}%
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setMobileProgressTask(null)}
+                className="min-h-[48px] rounded-xl text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveMobileProgress}
+                className="min-h-[48px] rounded-xl text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 shadow-xs cursor-pointer"
+              >
+                Lưu {mobileDraftProgress}%
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -79,7 +79,11 @@ import {
   setGoogleDriveWebhookUrl,
 } from '../../services/googleDriveWebhook';
 import {
+  DEFAULT_SUPABASE_ANON_KEY,
+  DEFAULT_SUPABASE_URL,
+  disconnectSupabase,
   getSupabaseConfig,
+  restoreDefaultSupabaseConfig,
   setSupabaseConfig,
   testSupabaseConnection,
 } from '../../services/supabaseClient';
@@ -200,6 +204,18 @@ export function SystemSettingsView({
   const [driveWebhookError, setDriveWebhookError] = useState('');
   const [showAppsScript, setShowAppsScript] = useState(false);
   const [copiedAppsScript, setCopiedAppsScript] = useState(false);
+
+  useEffect(() => {
+    const syncSbConfig = () => {
+      const cfg = getSupabaseConfig();
+      setSbUrl(cfg.url);
+      setSbAnonKey(cfg.anonKey);
+    };
+    window.addEventListener('supabase-config-changed', syncSbConfig);
+    return () => {
+      window.removeEventListener('supabase-config-changed', syncSbConfig);
+    };
+  }, []);
 
   useEffect(() => {
     if (requestedTab) {
@@ -922,12 +938,33 @@ export function SystemSettingsView({
   const handleDisconnectSupabase = () => {
     setSbUrl('');
     setSbAnonKey('');
-    setSupabaseConfig('', '');
+    disconnectSupabase();
     setSbTestResult({
       ok: false,
-      message: 'Đã ngắt kết nối Supabase cục bộ.',
+      message:
+        'Đã ngắt kết nối Supabase trên trình duyệt này. Bạn có thể bấm "Khôi phục mặc định" để kết nối lại ngay.',
     });
-    showToast('Đã xóa cấu hình Supabase khỏi trình duyệt.', 'error');
+    showToast('Đã ngắt kết nối Supabase cục bộ.', 'error');
+  };
+
+  const handleRestoreDefaultSupabase = () => {
+    const defaults = restoreDefaultSupabaseConfig();
+    setSbUrl(defaults.url);
+    setSbAnonKey(defaults.anonKey);
+    onSupabaseConfigSaved?.();
+    setSbTestResult({
+      ok: true,
+      message:
+        'Đã khôi phục cấu hình Supabase mặc định của hệ thống và kết nối lại đồng bộ Realtime.',
+    });
+    showToast('Đã khôi phục cấu hình Supabase mặc định của hệ thống.');
+    onAuditLog?.(
+      'update',
+      'system',
+      'supabase-config',
+      'Cấu hình Supabase',
+      'Admin khôi phục cấu hình kết nối Supabase về mặc định hệ thống'
+    );
   };
 
   const handleSaveDriveWebhook = (e: FormEvent) => {
@@ -1969,12 +2006,12 @@ export function SystemSettingsView({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Card 1: Supabase Connection & Auto-Sync */}
           <div className="bg-white rounded-2xl border border-sky-200/80 shadow-xs overflow-hidden flex flex-col">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/70">
-              <div className="flex items-center gap-3">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+              <div className="flex items-center gap-3 min-w-0">
                 <span className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
                   <Database className="w-4 h-4 text-emerald-700" />
                 </span>
-                <div>
+                <div className="min-w-0">
                   <h2 className="text-sm font-bold text-slate-900">
                     Cấu hình kết nối Supabase
                   </h2>
@@ -1983,20 +2020,32 @@ export function SystemSettingsView({
                   </p>
                 </div>
               </div>
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
-                  isSupabaseConnected
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border-amber-200'
-                }`}
-              >
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 <span
-                  className={`w-2 h-2 rounded-full ${
-                    isSupabaseConnected ? 'bg-emerald-500' : 'bg-amber-500'
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                    isSupabaseConnected
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
                   }`}
-                />
-                {isSupabaseConnected ? 'Đã kết nối · Realtime bật' : 'Chưa kết nối'}
-              </span>
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      isSupabaseConnected ? 'bg-emerald-500' : 'bg-amber-500'
+                    }`}
+                  />
+                  {isSupabaseConnected ? 'Đã kết nối · Realtime bật' : 'Chưa kết nối'}
+                </span>
+                {sbUrl.trim() === DEFAULT_SUPABASE_URL &&
+                sbAnonKey.trim() === DEFAULT_SUPABASE_ANON_KEY ? (
+                  <span className="inline-flex items-center px-2.5 py-1 text-[11px] font-medium rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 whitespace-nowrap">
+                    URL mặc định hệ thống
+                  </span>
+                ) : sbUrl.trim() || sbAnonKey.trim() ? (
+                  <span className="inline-flex items-center px-2.5 py-1 text-[11px] font-medium rounded-lg bg-blue-50 border border-blue-200 text-blue-800 whitespace-nowrap">
+                    URL tùy chỉnh
+                  </span>
+                ) : null}
+              </div>
             </div>
 
             <form onSubmit={handleSaveSupabase} className="p-5 space-y-4 flex-1 flex flex-col justify-between">
@@ -2020,7 +2069,7 @@ export function SystemSettingsView({
                     type="url"
                     value={sbUrl}
                     onChange={(e) => setSbUrl(e.target.value)}
-                    placeholder="https://xxxxxxxxxxxx.supabase.co"
+                    placeholder={DEFAULT_SUPABASE_URL}
                     className="w-full h-10 px-3 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                   />
                 </div>
@@ -2037,9 +2086,12 @@ export function SystemSettingsView({
                     rows={3}
                     value={sbAnonKey}
                     onChange={(e) => setSbAnonKey(e.target.value)}
-                    placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                    placeholder={DEFAULT_SUPABASE_ANON_KEY}
                     className="w-full p-3 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                   />
+                  <p className="mt-1.5 text-[11px] text-slate-500 leading-relaxed">
+                    Hệ thống đã tích hợp sẵn thông tin dự án Supabase mặc định (<span className="font-mono font-semibold text-slate-700">rwoqokaoxkqvxznrnriq.supabase.co</span>) để mọi thiết bị hoặc trình duyệt mới tự động kết nối và đồng bộ ngay. Chỉ thay đổi nếu bạn chuyển sang dự án Supabase riêng.
+                  </p>
                 </div>
 
                 {sbTestResult && (
@@ -2117,12 +2169,12 @@ export function SystemSettingsView({
               </div>
 
               <div className="pt-4 mt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     disabled={isTestingSb}
                     onClick={() => void handleTestSupabase()}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer disabled:opacity-50 whitespace-nowrap"
                   >
                     {isTestingSb ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2134,9 +2186,19 @@ export function SystemSettingsView({
 
                   <button
                     type="button"
+                    onClick={handleRestoreDefaultSupabase}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 hover:bg-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
+                    title="Khôi phục về dự án Supabase mặc định của hệ thống và kết nối lại ngay"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Khôi phục mặc định</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleDisconnectSupabase}
-                    className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
-                    title="Xóa cấu hình cục bộ"
+                    className="inline-flex items-center gap-1 px-2 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer whitespace-nowrap"
+                    title="Ngắt kết nối Supabase tạm thời trên trình duyệt này"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Ngắt kết nối</span>
@@ -2145,7 +2207,7 @@ export function SystemSettingsView({
 
                 <button
                   type="submit"
-                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer shadow-xs"
+                  className="ml-auto px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer shadow-xs whitespace-nowrap"
                 >
                   Lưu &amp; Kết nối
                 </button>
@@ -2169,7 +2231,7 @@ export function SystemSettingsView({
                   </p>
                 </div>
               </div>
-              <span className="inline-flex items-center px-2.5 py-1 text-[11px] font-medium rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800">
+              <span className="inline-flex items-center px-2.5 py-1 text-[11px] font-medium rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 whitespace-nowrap shrink-0">
                 {driveWebhookInput.trim() === DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL || !driveWebhookInput.trim()
                   ? 'URL mặc định hệ thống'
                   : 'URL tùy chỉnh'}

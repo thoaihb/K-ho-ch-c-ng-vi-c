@@ -18,11 +18,13 @@ import { QuickAddMachineInput } from './components/MachineSelectWithQuickAdd';
 import { MachinesView } from './components/MachinesView';
 import { LoginView } from './components/LoginView';
 import { MaterialFormModal } from './components/MaterialFormModal';
+import { MaterialQuantityAdjustmentPayload } from './components/MaterialStockModal';
 import { MaterialExcelImportMode } from './components/MaterialsExcelImportModal';
 import {
   AddToSparePartsInput,
   MaterialsView,
 } from './components/MaterialsView';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { OvertimeView } from './components/OvertimeView';
 import { Sidebar } from './components/Sidebar';
 import { StockAdjustmentPayload } from './components/SparePartStockModal';
@@ -566,18 +568,11 @@ export default function App() {
   useEffect(() => {
     void refreshWorkspace(false);
 
-    const handleConfigChange = () => {
-      setIsSupabaseConnected(isSupabaseConfigured());
-      setIsSupabaseLoading(isSupabaseConfigured());
-      void refreshWorkspace(false);
-    };
-
-    window.addEventListener('supabase-config-changed', handleConfigChange);
-
     // Lắng nghe thay đổi thời gian thực (Supabase Realtime) trên 8 bảng (gồm audit_logs)
     let workspaceDebounceTimer: ReturnType<typeof setTimeout> | null = null;
     let auditDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-    const unsubscribeRealtime = subscribeToSupabaseRealtime((table) => {
+
+    const handleRealtimeTableChange = (table: string) => {
       console.log(
         `[Supabase Realtime] Bảng "${table}" có thay đổi, tự động tải lại dữ liệu...`
       );
@@ -592,7 +587,24 @@ export default function App() {
       workspaceDebounceTimer = setTimeout(() => {
         void refreshWorkspace(true);
       }, 400);
-    });
+    };
+
+    let unsubscribeRealtime = subscribeToSupabaseRealtime(
+      handleRealtimeTableChange
+    );
+
+    const handleConfigChange = () => {
+      const configuredNow = isSupabaseConfigured();
+      setIsSupabaseConnected(configuredNow);
+      setIsSupabaseLoading(configuredNow);
+      unsubscribeRealtime();
+      unsubscribeRealtime = configuredNow
+        ? subscribeToSupabaseRealtime(handleRealtimeTableChange)
+        : () => {};
+      void refreshWorkspace(false);
+    };
+
+    window.addEventListener('supabase-config-changed', handleConfigChange);
 
     return () => {
       window.removeEventListener('supabase-config-changed', handleConfigChange);
@@ -2093,6 +2105,76 @@ export default function App() {
     }
   };
 
+  const handleAdjustMaterialQuantity = async (
+    payload: MaterialQuantityAdjustmentPayload
+  ) => {
+    if (!hasPermission(currentUser, 'materials', 'update')) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền điều chỉnh số lượng vật tư.',
+      });
+      return;
+    }
+
+    const { item, direction, deltaQuantity, reasonNote } = payload;
+    const today = getTodayIsoDate();
+    const prevQty = item.quantity;
+    const nextQty =
+      direction === 'in'
+        ? Math.round((prevQty + deltaQuantity) * 100) / 100
+        : Math.max(0, Math.round((prevQty - deltaQuantity) * 100) / 100);
+
+    const updated: MaterialItem = {
+      ...item,
+      quantity: nextQty,
+      updatedAt: today,
+    };
+
+    try {
+      await syncUpsertMaterial(updated);
+      setMaterials((prev) => prev.map((m) => (m.id === item.id ? updated : m)));
+      setMaterialError(null);
+      setSupabaseError(null);
+
+      const linkedMachine = machines.find(
+        (m) => m.id === item.machineId || m.name === item.projectName
+      );
+      const actionVerb = direction === 'in' ? 'Nhập vật tư' : 'Xuất vật tư';
+      const signedDelta =
+        direction === 'in' ? `+${deltaQuantity}` : `-${deltaQuantity}`;
+      const detailParts = [
+        `${actionVerb} "${item.name}": ${signedDelta} ${item.unit} (SL: ${prevQty} -> ${nextQty} ${item.unit})`,
+        reasonNote ? `Ghi chú: ${reasonNote}` : '',
+      ].filter(Boolean);
+
+      logAudit(
+        'update',
+        'material',
+        item.id,
+        item.name,
+        detailParts.join(' · '),
+        linkedMachine?.code,
+        linkedMachine?.name || item.projectName || undefined
+      );
+
+      setPushToast({
+        isError: false,
+        message: `${actionVerb} thành công "${item.name}": ${prevQty} → ${nextQty} ${item.unit}.`,
+      });
+    } catch (err) {
+      setMaterialError(
+        toMaterialErrorState(
+          err,
+          `Lỗi ${direction === 'in' ? 'nhập' : 'xuất'} số lượng vật tư trên Supabase (materials)`
+        )
+      );
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi cập nhật số lượng vật tư trên Supabase')
+      );
+      throw err;
+    }
+  };
+
   const handleImportSparePartsBatch = async (importedItems: MaterialItem[]) => {
     if (importedItems.length === 0) return;
     try {
@@ -2809,7 +2891,7 @@ export default function App() {
           onQuickAdd={handleQuickAdd}
         />
 
-        <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-6 space-y-5">
+        <main className="flex-1 w-full max-w-[1600px] mx-auto px-3 sm:px-6 py-4 md:py-6 pb-24 md:pb-6 space-y-4 md:space-y-5">
           {pushToast && (
             <div
               role="alert"
@@ -3019,6 +3101,7 @@ export default function App() {
                 setIsMaterialModalOpen(true);
               }}
               onStatusChange={handleMaterialStatusChange}
+              onAdjustQuantity={handleAdjustMaterialQuantity}
               onAddToSpareParts={handleMovePurchasedMaterialToSpareParts}
               onUpdateItemImage={handleUpdateMaterialImage}
               onDeleteItem={handleDeleteMaterial}
@@ -3352,6 +3435,11 @@ export default function App() {
             user
           );
         }}
+      />
+      <MobileBottomNav
+        activeSection={activeSection}
+        currentUser={currentUser}
+        onSelectSection={setActiveSection}
       />
     </div>
   );

@@ -1,0 +1,39 @@
+{
+  "id": "/",
+  "name": "TỰ ĐỘNG HOÁ - Quản lý Dự án & Công việc",
+  "short_name": "TỰ ĐỘNG HOÁ",
+  "description": "Ứng dụng quản lý kế hoạch công việc, danh mục máy/dự án, vật tư, tồn kho linh kiện dự phòng và nhật ký sự cố cho nhóm tự động hóa.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#ffffff",
+  "theme_color": "#2563EB",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

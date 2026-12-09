@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { ArrowDownCircle, ArrowUpCircle, Loader2, X } from 'lucide-react';
 import { MachineProject, TeamMember } from '../types/workplan';
+import { computeSteppedQuantity } from '../utils/pwa';
 import { SparePartViewItem } from '../utils/spareParts';
 
 export type StockAdjustDirection = 'in' | 'out';
@@ -115,12 +116,12 @@ export function SparePartStockModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="stock-adjust-title"
     >
-      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg overflow-hidden shadow-2xl">
+      <div className="bg-white border border-slate-200 rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto shadow-2xl pb-[env(safe-area-inset-bottom)]">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             {direction === 'in' ? (
@@ -197,11 +198,11 @@ export function SparePartStockModal({
             </div>
           </div>
 
-          {/* Số lượng nhập/xuất */}
-          <div>
+          {/* Số lượng nhập/xuất kèm nút cộng trừ nhanh */}
+          <div className="space-y-2">
             <label
               htmlFor="stock-delta-qty"
-              className="block text-xs font-semibold text-slate-700 mb-1.5"
+              className="block text-xs font-semibold text-slate-700"
             >
               {direction === 'in'
                 ? `Số lượng nhập thêm (${item.unit})`
@@ -217,8 +218,44 @@ export function SparePartStockModal({
               value={deltaQty}
               onChange={(e) => setDeltaQty(e.target.value)}
               autoFocus
-              className="w-full h-10 px-3 text-sm font-mono font-bold tabular-nums bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              className="w-full h-11 px-3 text-base font-mono font-bold tabular-nums text-center bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
             />
+            <div
+              role="group"
+              aria-label="Điều chỉnh nhanh số lượng"
+              className="grid grid-cols-4 gap-2"
+            >
+              {([-5, -1, 1, 5] as const).map((step) => {
+                const isPositive = step > 0;
+                return (
+                  <button
+                    key={step}
+                    type="button"
+                    onClick={() => {
+                      const next = computeSteppedQuantity(
+                        Number.isFinite(numericDelta) ? numericDelta : 0,
+                        step,
+                        {
+                          min: 1,
+                          max:
+                            direction === 'out'
+                              ? Math.max(1, item.quantity)
+                              : undefined,
+                        }
+                      );
+                      setDeltaQty(String(next));
+                    }}
+                    className={`min-h-[44px] rounded-xl font-mono text-sm font-bold border transition-colors cursor-pointer ${
+                      isPositive
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100 active:bg-emerald-200/70'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 active:bg-slate-200/70'
+                    }`}
+                  >
+                    {isPositive ? `+${step}` : String(step)}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Máy sử dụng / Nguồn nhập */}
@@ -314,19 +351,19 @@ export function SparePartStockModal({
             </div>
           )}
 
-          <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-2.5">
+          <div className="pt-2 border-t border-slate-200 grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2.5">
             <button
               type="button"
               onClick={onClose}
               disabled={isSaving}
-              className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              className="min-h-[44px] px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
             >
               Hủy
             </button>
             <button
               type="submit"
               disabled={isSaving || !validDelta || isInsufficient}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white rounded-lg cursor-pointer disabled:opacity-50 ${
+              className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white rounded-xl cursor-pointer disabled:opacity-50 ${
                 direction === 'in'
                   ? 'bg-emerald-700 hover:bg-emerald-800'
                   : 'bg-amber-600 hover:bg-amber-700'

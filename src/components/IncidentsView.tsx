@@ -4,7 +4,9 @@ import {
   Check,
   CheckCircle2,
   Circle,
+  Clock,
   Eye,
+  Image as ImageIcon,
   Info,
   Paperclip,
   Pencil,
@@ -16,6 +18,10 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import {
+  extractGoogleDriveFileId,
+  getGoogleDriveDirectImageUrl,
+} from '../services/googleDriveWebhook';
 import {
   AttachmentItem,
   INCIDENT_SEVERITY_LABELS,
@@ -33,6 +39,7 @@ import {
   getIncidentSeverity,
 } from '../utils/operations';
 import { formatDateVi, formatFileSize } from '../utils/workplan';
+import { isImageFile } from '../utils/imageCompressor';
 import { hasPermission } from '../utils/rbac';
 import {
   ResponsiveTableScrollContainer,
@@ -94,6 +101,7 @@ export function IncidentsView({
   const [deletingEntry, setDeletingEntry] = useState<IncidentEntry | null>(
     null
   );
+  const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
 
   const memberMap = useMemo(
     () => new Map(members.map((m) => [m.id, m])),
@@ -135,83 +143,101 @@ export function IncidentsView({
       {/* 5 Soft Gradient Tiered KPI Cards */}
       <section
         aria-label="Thống kê sự cố kỹ thuật"
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"
+        className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3.5"
       >
         {/* Thẻ 1 – Tổng số sự cố */}
-        <div className="bg-gradient-to-br from-slate-50 to-indigo-50/70 border border-indigo-200/70 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
-          <div>
-            <p className="text-xs font-semibold text-slate-600">Tổng số sự cố</p>
+        <div className="col-span-2 lg:col-span-1 bg-gradient-to-br from-slate-50 to-indigo-50/70 border border-indigo-200/70 rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-semibold text-slate-600 leading-tight">
+              Tổng số sự cố
+            </p>
             <p
               data-testid="incidents-total-count"
-              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900 leading-none"
             >
               {stats.total}
             </p>
-            <p className="mt-1.5 text-xs text-slate-500 font-medium">Đã ghi nhận trong nhật ký</p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500 font-medium">
+              Đã ghi nhận trong nhật ký
+            </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-indigo-100/80 border border-indigo-200/60 text-indigo-700 flex items-center justify-center shrink-0 shadow-xs">
-            <Wrench className="w-5 h-5" aria-hidden="true" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-indigo-100/80 border border-indigo-200/60 text-indigo-700 flex items-center justify-center shrink-0 shadow-xs">
+            <Wrench className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
         </div>
 
         {/* Thẻ 2 – Lỗi nghiêm trọng */}
-        <div className="bg-gradient-to-br from-rose-50 to-red-100/60 border border-red-300/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
-          <div>
-            <p className="text-xs font-semibold text-[#DC2626]">Lỗi nghiêm trọng</p>
+        <div className="bg-gradient-to-br from-rose-50 to-red-100/60 border border-red-300/80 rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-semibold text-[#DC2626] leading-tight">
+              Lỗi nghiêm trọng
+            </p>
             <p
               data-testid="incidents-critical-count"
-              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-[#DC2626]"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-[#DC2626] leading-none"
             >
               {stats.critical}
             </p>
-            <p className="mt-1.5 text-xs text-red-700/90 font-medium">
+            <p className="mt-1.5 text-[11px] sm:text-xs text-red-700/90 font-medium">
               Dừng chuyền / mất an toàn
             </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-            <ShieldAlert className="w-5 h-5" aria-hidden="true" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+            <ShieldAlert className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
         </div>
 
         {/* Thẻ 3 – Đang xử lý */}
-        <div className="bg-gradient-to-br from-red-50/90 to-rose-50/70 border border-red-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
-          <div>
-            <p className="text-xs font-semibold text-red-700">Đang xử lý</p>
-            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-red-700">
+        <div className="bg-gradient-to-br from-red-50/90 to-rose-50/70 border border-red-200/80 rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-semibold text-red-700 leading-tight">
+              Đang xử lý
+            </p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-red-700 leading-none">
               {stats.inProgress}
             </p>
-            <p className="mt-1.5 text-xs text-red-600/90 font-medium">Cần ưu tiên khắc phục</p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-red-600/90 font-medium">
+              Cần ưu tiên khắc phục
+            </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-red-100/80 border border-red-200/70 text-red-700 flex items-center justify-center shrink-0 shadow-xs">
-            <AlertTriangle className="w-5 h-5" aria-hidden="true" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-red-100/80 border border-red-200/70 text-red-700 flex items-center justify-center shrink-0 shadow-xs">
+            <AlertTriangle className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
         </div>
 
         {/* Thẻ 4 – Theo dõi thêm */}
-        <div className="bg-gradient-to-br from-amber-50/90 to-orange-50/70 border border-amber-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
-          <div>
-            <p className="text-xs font-semibold text-amber-700">Theo dõi thêm</p>
-            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-amber-700">
+        <div className="bg-gradient-to-br from-amber-50/90 to-orange-50/70 border border-amber-200/80 rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-semibold text-amber-700 leading-tight">
+              Theo dõi thêm
+            </p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-amber-700 leading-none">
               {stats.monitoring}
             </p>
-            <p className="mt-1.5 text-xs text-amber-600/90 font-medium">Kiểm tra độ ổn định</p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-amber-600/90 font-medium">
+              Kiểm tra độ ổn định
+            </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-amber-100/80 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0 shadow-xs">
-            <Eye className="w-5 h-5" aria-hidden="true" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-amber-100/80 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0 shadow-xs">
+            <Eye className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
         </div>
 
         {/* Thẻ 5 – Đã khắc phục */}
-        <div className="bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border border-emerald-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
-          <div>
-            <p className="text-xs font-semibold text-emerald-700">Đã khắc phục</p>
-            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-emerald-700">
+        <div className="bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border border-emerald-200/80 rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-semibold text-emerald-700 leading-tight">
+              Đã khắc phục
+            </p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-emerald-700 leading-none">
               {stats.resolved}
             </p>
-            <p className="mt-1.5 text-xs text-emerald-600/90 font-medium">Vận hành bình thường</p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-emerald-600/90 font-medium">
+              Vận hành bình thường
+            </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-100/80 border border-emerald-200/70 text-emerald-700 flex items-center justify-center shrink-0 shadow-xs">
-            <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-emerald-100/80 border border-emerald-200/70 text-emerald-700 flex items-center justify-center shrink-0 shadow-xs">
+            <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
         </div>
       </section>
@@ -438,7 +464,7 @@ export function IncidentsView({
           </div>
         </div>
       ) : (
-        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
+        <div className="md:bg-white md:border md:border-slate-200/80 md:rounded-xl md:shadow-sm md:overflow-hidden">
           {/* Desktop Table */}
           <ResponsiveTableScrollContainer>
             <table className="w-full border-collapse text-left text-sm">
@@ -712,8 +738,8 @@ export function IncidentsView({
             </table>
           </ResponsiveTableScrollContainer>
 
-          {/* Mobile Card List */}
-          <div className="md:hidden divide-y divide-slate-200">
+          {/* Mobile Card View (< 768px) */}
+          <div className="md:hidden space-y-3">
             {filteredEntries.map((entry, idx) => {
               const member = memberMap.get(entry.assigneeId);
               const linkedMachine = findMachineForRecord(
@@ -723,39 +749,53 @@ export function IncidentsView({
               );
               const severity = getIncidentSeverity(entry);
               const isCritical = severity === 'critical';
+              const attachments = entry.attachments ?? [];
+              const imageAttachments = attachments.filter((att) =>
+                isImageFile(att.name, att.mimeType)
+              );
+              const otherAttachments = attachments.filter(
+                (att) => !isImageFile(att.name, att.mimeType)
+              );
+
               return (
                 <article
                   key={entry.id}
-                  className={`p-4 space-y-2.5 ${
+                  data-testid={`incident-card-${entry.id}`}
+                  className={`rounded-2xl border shadow-xs p-4 space-y-3 ${
                     isCritical
-                      ? 'border-l-4 border-l-[#DC2626] bg-red-50/35'
-                      : ''
+                      ? 'bg-red-50/40 border-red-300 ring-1 ring-red-100'
+                      : 'bg-white border-slate-200/90'
                   }`}
                 >
+                  {/* Top Row: Severity Badge + Date + Delete */}
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-mono text-slate-500">
-                          STT #{idx + 1} · {formatDateVi(entry.occurredAt)}
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-mono tabular-nums font-semibold text-slate-500">
+                          #{idx + 1}
                         </span>
                         {isCritical ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded bg-[#DC2626] text-white">
-                            <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded-md bg-[#DC2626] text-white shadow-2xs">
+                            <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
                             <span>{INCIDENT_SEVERITY_LABELS.critical}</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded bg-slate-100 text-slate-700 border border-slate-200">
-                            <Info className="w-3 h-3 text-blue-600" aria-hidden="true" />
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                            <Info className="w-3 h-3 text-blue-600 shrink-0" aria-hidden="true" />
                             <span>{INCIDENT_SEVERITY_LABELS.normal}</span>
                           </span>
                         )}
+                        <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                          {formatDateVi(entry.occurredAt)}
+                        </span>
                       </div>
-                      <h3 className="mt-1 text-sm font-semibold text-slate-900">
+
+                      <h3 className="text-[15px] font-bold text-slate-900 leading-snug break-words">
                         {linkedMachine ? (
                           <button
                             type="button"
                             onClick={() => onOpenMachineDetail(linkedMachine)}
-                            className="text-left text-[#2563EB] underline"
+                            className="text-left text-[#2563EB] hover:underline cursor-pointer"
                           >
                             {linkedMachine.name}
                           </button>
@@ -764,90 +804,141 @@ export function IncidentsView({
                         )}
                       </h3>
                     </div>
-                    {(canUpdate || canDelete) && (
-                      <div className="flex items-center gap-1 shrink-0">
-                        {canUpdate && (
-                          <button
-                            type="button"
-                            onClick={() => onEditEntry(entry)}
-                            aria-label={`Sửa sự cố "${entry.machineName}"`}
-                            className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md"
-                          >
-                            <Pencil className="w-4 h-4" aria-hidden="true" />
-                          </button>
-                        )}
-                        {canDelete && (
-                          <button
-                            type="button"
-                            onClick={() => setDeletingEntry(entry)}
-                            aria-label={`Xóa sự cố "${entry.machineName}"`}
-                            className="p-2 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md"
-                          >
-                            <Trash2 className="w-4 h-4" aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
+
+                    {canDelete && (
+                      <button
+                        type="button"
+                        onClick={() => setDeletingEntry(entry)}
+                        aria-label={`Xóa sự cố "${entry.machineName}"`}
+                        className="min-w-[36px] min-h-[36px] -mr-1 -mt-1 flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-xl cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      </button>
                     )}
                   </div>
 
-                  <p className="text-xs text-slate-700 leading-relaxed">
-                    <span className="font-semibold text-slate-800">Lỗi: </span>
-                    {entry.description}
-                  </p>
-
-                  {entry.resolution && (
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      <span className="font-semibold text-slate-700">
-                        Khắc phục:{' '}
-                      </span>
-                      {entry.resolution}
+                  {/* Description & Resolution */}
+                  <div className="space-y-1.5 text-xs leading-relaxed">
+                    <p className="text-slate-800 whitespace-pre-line break-words">
+                      <span className="font-bold text-slate-900">Mô tả lỗi: </span>
+                      {entry.description}
                     </p>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div>
-                      <span className="text-slate-500 block">
-                        Thời gian sửa chữa
-                      </span>
-                      <span className="font-mono font-medium text-slate-900">
-                        {entry.repairTime || '—'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Người xử lý</span>
-                      <span className="font-medium text-slate-900">
-                        {member ? member.name : 'Chưa phân công'}
-                      </span>
-                    </div>
+                    {entry.resolution && (
+                      <p className="text-slate-600 bg-white/80 border border-slate-200/80 rounded-xl px-3 py-2 whitespace-pre-line break-words">
+                        <span className="font-semibold text-emerald-800">
+                          Khắc phục:{' '}
+                        </span>
+                        {entry.resolution}
+                      </p>
+                    )}
                   </div>
 
-                  {(entry.attachments ?? []).length > 0 && (
-                    <div className="space-y-1">
-                      <span className="text-xs text-slate-500 block">
-                        File đính kèm
-                      </span>
-                      <div className="flex flex-wrap gap-2">
-                        {(entry.attachments ?? []).map((att) => (
+                  {/* Image Thumbnails Strip */}
+                  {imageAttachments.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 pb-0.5">
+                      {imageAttachments.map((att) => {
+                        const driveId = extractGoogleDriveFileId(
+                          att.directImageUrl ||
+                            att.viewUrl ||
+                            att.externalUrl ||
+                            ''
+                        );
+                        const thumbUrl =
+                          att.directImageUrl ||
+                          att.dataUrl ||
+                          (driveId ? getGoogleDriveDirectImageUrl(driveId) : '');
+                        const isBroken = Boolean(brokenThumbs[att.id]);
+
+                        if (!thumbUrl || isBroken) {
+                          return (
+                            <button
+                              key={att.id}
+                              type="button"
+                              onClick={() => onPreviewAttachment(att)}
+                              aria-label={`Xem ảnh ${att.name}`}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-700 font-medium hover:bg-blue-100 cursor-pointer"
+                            >
+                              <ImageIcon
+                                className="w-3.5 h-3.5 shrink-0 text-blue-600"
+                                aria-hidden="true"
+                              />
+                              <span className="truncate max-w-[170px]">
+                                {att.name}
+                              </span>
+                            </button>
+                          );
+                        }
+
+                        return (
                           <button
                             key={att.id}
                             type="button"
                             onClick={() => onPreviewAttachment(att)}
-                            className="inline-flex items-center gap-1 text-xs text-blue-700 underline cursor-pointer"
+                            aria-label={`Xem ảnh ${att.name}`}
+                            className="relative w-16 h-16 rounded-xl border border-slate-200 bg-slate-100 overflow-hidden shrink-0 cursor-pointer hover:ring-2 hover:ring-blue-500 transition-all"
                           >
-                            <Paperclip className="w-3 h-3" aria-hidden="true" />
-                            <span>
-                              {att.name} ({formatFileSize(att.size)})
-                            </span>
+                            <img
+                              src={thumbUrl}
+                              alt={att.name}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setBrokenThumbs((prev) => ({
+                                  ...prev,
+                                  [att.id]: true,
+                                }))
+                              }
+                              className="w-full h-full object-cover"
+                            />
                           </button>
-                        ))}
-                      </div>
+                        );
+                      })}
                     </div>
                   )}
 
+                  {otherAttachments.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {otherAttachments.map((att) => (
+                        <button
+                          key={att.id}
+                          type="button"
+                          onClick={() => onPreviewAttachment(att)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-blue-700 cursor-pointer"
+                        >
+                          <Paperclip className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span className="truncate max-w-[160px] font-medium">
+                            {att.name}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Meta Row: Assignee & Repair Time */}
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200/70 text-xs">
+                    <div className="min-w-0">
+                      <span className="text-[11px] text-slate-500 block">
+                        Người xử lý
+                      </span>
+                      <span className="font-semibold text-slate-900 truncate block mt-0.5">
+                        {member ? member.name : 'Chưa phân công'}
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[11px] text-slate-500 block">
+                        Thời gian sửa
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
+                        <Clock className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
+                        <span>{entry.repairTime || '—'}</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Quick Status Pills */}
                   {!canUpdate ? (
                     <div>
                       <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded border font-medium ${getIncidentStatusStyle(
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg border font-semibold ${getIncidentStatusStyle(
                           entry.status,
                           true
                         )}`}
@@ -859,7 +950,7 @@ export function IncidentsView({
                     <div
                       role="radiogroup"
                       aria-label={`Trạng thái sự cố ${entry.machineName}`}
-                      className="flex flex-wrap gap-1.5"
+                      className="grid grid-cols-3 gap-1.5"
                     >
                       {INCIDENT_STATUSES.map((st) => {
                         const selected = entry.status === st;
@@ -870,21 +961,37 @@ export function IncidentsView({
                             role="radio"
                             aria-checked={selected}
                             onClick={() => onStatusChange(entry.id, st)}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border transition-colors ${getIncidentStatusStyle(
+                            className={`min-h-[38px] inline-flex items-center justify-center gap-1 px-1.5 py-1.5 text-[11px] rounded-xl border transition-colors cursor-pointer ${getIncidentStatusStyle(
                               st,
                               selected
                             )}`}
                           >
                             {selected ? (
-                              <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
                             ) : (
-                              <Circle className="w-3.5 h-3.5 shrink-0 text-slate-300" aria-hidden="true" />
+                              <Circle className="w-3 h-3 shrink-0 text-slate-300" aria-hidden="true" />
                             )}
-                            <span>{st}</span>
+                            <span className="truncate">{st}</span>
                           </button>
                         );
                       })}
                     </div>
+                  )}
+
+                  {/* Thumb-Friendly Primary Action */}
+                  {canUpdate && (
+                    <button
+                      type="button"
+                      onClick={() => onEditEntry(entry)}
+                      className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                        isCritical && entry.status !== 'Đã khắc phục'
+                          ? 'bg-[#DC2626] hover:bg-red-700 text-white shadow-xs'
+                          : 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                      }`}
+                    >
+                      <Wrench className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Cập nhật xử lý</span>
+                    </button>
                   )}
                 </article>
               );

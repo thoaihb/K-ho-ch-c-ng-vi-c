@@ -73,6 +73,7 @@ import {
   toSparePartViewItem,
 } from '../utils/spareParts';
 import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
+import { hasPermission } from '../utils/rbac';
 import { SparePartExcelImportModal } from './SparePartExcelImportModal';
 import { SparePartFormModal } from './SparePartFormModal';
 import {
@@ -385,6 +386,9 @@ export function SparePartsView({
   onOpenDriveWebhookModal,
   onPreviewImages,
 }: SparePartsViewProps) {
+  const canUpdate = hasPermission(currentUser, 'spare-parts', 'update');
+  const canDelete = hasPermission(currentUser, 'spare-parts', 'delete');
+
   const [filter, setFilter] = useState<SparePartFilter>({
     status: 'all',
     category: 'all',
@@ -821,34 +825,34 @@ export function SparePartsView({
       {/* 4 Soft Gradient Tiered KPI Cards */}
       <section
         aria-label="Thống kê tồn kho linh kiện dự phòng"
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
+        className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5"
       >
         {/* Thẻ 1 – Tổng mã linh kiện */}
         <button
           type="button"
           onClick={() => setFilter((prev) => ({ ...prev, status: 'all' }))}
-          className={`text-left bg-gradient-to-br from-slate-50 to-indigo-50/70 border rounded-xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-start justify-between ${
+          className={`text-left bg-gradient-to-br from-slate-50 to-indigo-50/70 border rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-start justify-between gap-2 ${
             filter.status === 'all'
               ? 'border-indigo-400 ring-2 ring-indigo-200'
               : 'border-indigo-200/70'
           }`}
         >
-          <div>
-            <p className="text-xs font-semibold text-slate-600">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-semibold text-slate-600 leading-tight">
               Tổng mã linh kiện
             </p>
             <p
               data-testid="spare-total-count"
-              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900 leading-none"
             >
               {stats.total}
             </p>
-            <p className="mt-1.5 text-xs font-mono tabular-nums text-slate-500 font-medium">
+            <p className="mt-1.5 text-[11px] sm:text-xs font-mono tabular-nums text-slate-500 font-medium">
               Tổng tồn: <span className="font-bold text-slate-700">{stats.totalUnits}</span>
             </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-indigo-100/80 border border-indigo-200/60 text-indigo-700 flex items-center justify-center shrink-0 shadow-xs">
-            <Archive className="w-5 h-5" aria-hidden="true" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-indigo-100/80 border border-indigo-200/60 text-indigo-700 flex items-center justify-center shrink-0 shadow-xs">
+            <Archive className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
         </button>
 
@@ -856,28 +860,28 @@ export function SparePartsView({
         <button
           type="button"
           onClick={() => setFilter((prev) => ({ ...prev, status: 'low' }))}
-          className={`text-left bg-gradient-to-br from-amber-50/90 to-orange-50/70 border rounded-xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-start justify-between ${
+          className={`text-left bg-gradient-to-br from-amber-50/90 to-orange-50/70 border rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-start justify-between gap-2 ${
             filter.status === 'low'
               ? 'border-amber-400 ring-2 ring-amber-200'
               : 'border-amber-200/80'
           }`}
         >
-          <div>
-            <p className="text-xs font-semibold text-amber-700">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-semibold text-amber-700 leading-tight">
               Sắp hết / Dưới định mức
             </p>
             <p
               data-testid="spare-below-min-count"
-              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-amber-700"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-amber-700 leading-none"
             >
               {stats.belowMinCount}
             </p>
-            <p className="mt-1.5 text-xs text-amber-600/90 font-medium">
+            <p className="mt-1.5 text-[11px] sm:text-xs text-amber-600/90 font-medium">
               {stats.lowOnlyCount} mã cần chú ý
             </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-amber-100/80 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0 shadow-xs">
-            <AlertTriangle className="w-5 h-5" aria-hidden="true" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-amber-100/80 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0 shadow-xs">
+            <AlertTriangle className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
         </button>
 
@@ -885,28 +889,28 @@ export function SparePartsView({
         <button
           type="button"
           onClick={() => setFilter((prev) => ({ ...prev, status: 'out' }))}
-          className={`text-left bg-gradient-to-br from-red-50/90 to-rose-50/70 border rounded-xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-start justify-between ${
+          className={`text-left bg-gradient-to-br from-red-50/90 to-rose-50/70 border rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-start justify-between gap-2 ${
             filter.status === 'out'
               ? 'border-red-400 ring-2 ring-red-200'
               : 'border-red-200/80'
           }`}
         >
-          <div>
-            <p className="text-xs font-semibold text-red-700">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-semibold text-red-700 leading-tight">
               Hết hàng (Tồn = 0)
             </p>
             <p
               data-testid="spare-out-count"
-              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-red-700"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-red-700 leading-none"
             >
               {stats.outCount}
             </p>
-            <p className="mt-1.5 text-xs text-red-600/90 font-medium">
+            <p className="mt-1.5 text-[11px] sm:text-xs text-red-600/90 font-medium">
               Cần đặt mua ngay
             </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-red-100/80 border border-red-200/70 text-red-700 flex items-center justify-center shrink-0 shadow-xs">
-            <ShieldAlert className="w-5 h-5" aria-hidden="true" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-red-100/80 border border-red-200/70 text-red-700 flex items-center justify-center shrink-0 shadow-xs">
+            <ShieldAlert className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
         </button>
 
@@ -914,28 +918,28 @@ export function SparePartsView({
         <button
           type="button"
           onClick={() => setFilter((prev) => ({ ...prev, status: 'safe' }))}
-          className={`text-left bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border rounded-xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-start justify-between ${
+          className={`text-left bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-start justify-between gap-2 ${
             filter.status === 'safe'
               ? 'border-emerald-400 ring-2 ring-emerald-200'
               : 'border-emerald-200/80'
           }`}
         >
-          <div>
-            <p className="text-xs font-semibold text-emerald-700">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-semibold text-emerald-700 leading-tight">
               Đủ tồn an toàn
             </p>
             <p
               data-testid="spare-safe-count"
-              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-emerald-700"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-emerald-700 leading-none"
             >
               {stats.safeCount}
             </p>
-            <p className="mt-1.5 text-xs text-emerald-600/90 font-medium">
+            <p className="mt-1.5 text-[11px] sm:text-xs text-emerald-600/90 font-medium">
               Tồn &gt; định mức min
             </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-100/80 border border-emerald-200/70 text-emerald-700 flex items-center justify-center shrink-0 shadow-xs">
-            <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-emerald-100/80 border border-emerald-200/70 text-emerald-700 flex items-center justify-center shrink-0 shadow-xs">
+            <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
         </button>
       </section>
@@ -1098,7 +1102,7 @@ export function SparePartsView({
           </div>
         </div>
       ) : (
-        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
+        <div className="md:bg-white md:border md:border-slate-200/80 md:rounded-xl md:shadow-sm md:overflow-hidden">
           {/* Desktop 9-Column Table */}
           <ResponsiveTableScrollContainer>
             <table className="w-full border-collapse text-left text-sm">
@@ -1479,8 +1483,8 @@ export function SparePartsView({
             </table>
           </ResponsiveTableScrollContainer>
 
-          {/* Mobile Card List */}
-          <div className="md:hidden divide-y divide-slate-200">
+          {/* Mobile Card View (< 768px) */}
+          <div className="md:hidden space-y-3">
             {filteredItems.map((item, idx) => {
               const badge = getStockStatusBadge(item);
               const safeSupplierLink = sanitizeSafeHttpUrl(item.supplierLink);
@@ -1490,21 +1494,29 @@ export function SparePartsView({
               const isImgBroken = Boolean(brokenImages[item.id]);
               const needsReorder =
                 item.stockStatus === 'low' || item.stockStatus === 'out';
+              const unitLabel = normalizeMaterialUnit(item.unit);
 
               return (
                 <article
                   key={item.id}
+                  data-testid={`spare-card-${item.id}`}
                   onPaste={(e) => handleRowPasteImage(item, e)}
-                  className="p-4 space-y-3"
+                  className={`rounded-2xl bg-white border shadow-xs p-4 space-y-3 ${
+                    item.stockStatus === 'out'
+                      ? 'border-red-300 ring-1 ring-red-100'
+                      : item.stockStatus === 'low'
+                      ? 'border-amber-300'
+                      : 'border-slate-200/90'
+                  }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-3 min-w-0">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
                       {imgSrc && !isImgBroken ? (
                         <div className="flex flex-col items-center gap-1 shrink-0">
                           <button
                             type="button"
                             onClick={() => handleOpenImageLightbox(item)}
-                            className="w-14 h-14 rounded-lg border border-slate-200 overflow-hidden bg-slate-50 cursor-pointer"
+                            className="w-16 h-16 rounded-xl border border-slate-200 overflow-hidden bg-slate-50 cursor-pointer"
                           >
                             <img
                               src={imgSrc}
@@ -1534,7 +1546,7 @@ export function SparePartsView({
                         </div>
                       ) : (
                         <div className="flex flex-col items-center gap-1.5 shrink-0">
-                          <label className="w-14 h-14 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center text-[10px] text-slate-400 cursor-pointer">
+                          <label className="w-16 h-16 rounded-xl border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center text-[10px] text-slate-400 cursor-pointer">
                             {uploadingImageRowId === item.id ? (
                               <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
                             ) : (
@@ -1550,9 +1562,9 @@ export function SparePartsView({
                               onChange={(e) => void handleRowFileSelected(item, e)}
                             />
                           </label>
-                          <label className="inline-flex items-center justify-center gap-1 px-2 py-1 text-[10px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md shadow-xs cursor-pointer">
+                          <label className="inline-flex items-center justify-center gap-1 px-2 py-1 text-[10px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs cursor-pointer">
                             <Camera className="w-3 h-3" aria-hidden="true" />
-                            <span>Chụp ảnh</span>
+                            <span>Chụp</span>
                             <input
                               type="file"
                               accept="image/*"
@@ -1566,124 +1578,156 @@ export function SparePartsView({
                         </div>
                       )}
 
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <span className="font-mono text-slate-400">
+                          <span className="font-mono text-[11px] text-slate-400">
                             #{idx + 1}
                           </span>
-                          <span className="font-mono font-bold px-1.5 py-0.5 bg-slate-100 border border-slate-200 rounded text-slate-800">
+                          <span className="font-mono font-bold px-1.5 py-0.5 bg-slate-100 border border-slate-200 rounded-md text-slate-800 text-[11px]">
                             {item.partCode}
                           </span>
                           <span
-                            className={`px-1.5 py-0.5 text-[10px] font-semibold border rounded ${badge.className}`}
+                            className={`px-2 py-0.5 text-[10px] font-semibold border rounded-md ${badge.className}`}
                           >
                             {badge.label}
                           </span>
                         </div>
-                        <h3 className="mt-1 text-sm font-bold text-slate-900">
+                        <h3 className="mt-1.5 text-[15px] font-bold text-slate-900 leading-snug break-words">
                           {item.name}
                         </h3>
                         {item.nameCn && (
-                          <p className="text-xs text-slate-500 mt-0.5 whitespace-pre-line">
+                          <p className="text-xs text-slate-500 mt-0.5 whitespace-pre-line break-words">
                             {item.nameCn}
                           </p>
                         )}
                         {item.specCode && (
-                          <p className="text-xs font-mono text-slate-600 mt-1 whitespace-pre-line">
+                          <p className="text-xs font-mono text-slate-600 mt-1 whitespace-pre-line break-words">
                             {item.specCode}
                           </p>
                         )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingItem(item);
-                          setIsFormModalOpen(true);
-                        }}
-                        aria-label={`Sửa linh kiện "${item.name}"`}
-                        className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md"
-                      >
-                        <Pencil className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeletingItem(item)}
-                        aria-label={`Xóa linh kiện "${item.name}"`}
-                        className="p-2 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md"
-                      >
-                        <Trash2 className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                    </div>
+                    {(canUpdate || canDelete) && (
+                      <div className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-1">
+                        {canUpdate && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingItem(item);
+                              setIsFormModalOpen(true);
+                            }}
+                            aria-label={`Sửa linh kiện "${item.name}"`}
+                            className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-xl cursor-pointer"
+                          >
+                            <Pencil className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingItem(item)}
+                            aria-label={`Xóa linh kiện "${item.name}"`}
+                            className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-xl cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                  {/* Highlighted Stock & Shelf Location */}
+                  <div className="grid grid-cols-2 gap-2.5 bg-slate-50 border border-slate-200/80 rounded-xl p-3">
                     <div>
-                      <span className="text-slate-500 block">Tồn thực tế</span>
-                      <strong className="font-mono tabular-nums text-slate-900">
-                        {item.quantity} {normalizeMaterialUnit(item.unit)}
-                      </strong>
+                      <span className="text-[11px] font-medium text-slate-500 block">
+                        Tồn thực tế
+                      </span>
+                      <div className="mt-0.5 flex items-baseline gap-1.5">
+                        <strong
+                          className={`text-xl font-extrabold font-mono tabular-nums ${
+                            item.stockStatus === 'out'
+                              ? 'text-red-700'
+                              : item.stockStatus === 'low'
+                              ? 'text-amber-700'
+                              : 'text-emerald-700'
+                          }`}
+                        >
+                          {item.quantity}
+                        </strong>
+                        <span className="text-xs font-mono font-semibold text-slate-600">
+                          {unitLabel}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                        Min: {item.minStock} {unitLabel}
+                      </span>
                     </div>
-                    <div>
-                      <span className="text-slate-500 block">Định mức min</span>
-                      <strong className="font-mono tabular-nums text-slate-700">
-                        {item.minStock} {normalizeMaterialUnit(item.unit)}
-                      </strong>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Vị trí</span>
-                      <span className="font-medium text-slate-800">
-                        {item.location || '—'}
+
+                    <div className="border-l border-slate-200 pl-2.5 flex flex-col justify-center">
+                      <span className="text-[11px] font-medium text-slate-500 inline-flex items-center gap-1">
+                        <MapPin className="w-3 h-3 text-blue-600 shrink-0" aria-hidden="true" />
+                        <span>Vị trí kệ / tủ</span>
+                      </span>
+                      <span className="mt-1 text-sm font-bold text-slate-900 break-words">
+                        {item.location || 'Chưa gắn vị trí'}
                       </span>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  {/* Primary Thumb-Friendly + Nhập / - Xuất Bar */}
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
+                      disabled={!canUpdate}
                       onClick={() =>
+                        canUpdate &&
                         setStockModalState({ item, direction: 'in' })
                       }
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md cursor-pointer"
+                      className="min-h-[44px] px-3 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 active:bg-emerald-200/70 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                     >
-                      <ArrowDownCircle className="w-3.5 h-3.5" />
-                      <span>+ Nhập kho</span>
+                      <ArrowDownCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>+ Nhập</span>
                     </button>
                     <button
                       type="button"
-                      disabled={item.quantity <= 0}
+                      disabled={!canUpdate || item.quantity <= 0}
                       onClick={() =>
+                        canUpdate &&
                         setStockModalState({ item, direction: 'out' })
                       }
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-md cursor-pointer disabled:opacity-45"
+                      className="min-h-[44px] px-3 py-2 text-xs font-bold text-amber-900 bg-amber-50 border border-amber-200 hover:bg-amber-100 active:bg-amber-200/70 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                     >
-                      <ArrowUpCircle className="w-3.5 h-3.5" />
-                      <span>- Xuất kho</span>
+                      <ArrowUpCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>- Xuất</span>
                     </button>
-                    {needsReorder && (
-                      <button
-                        type="button"
-                        onClick={() => setPushModalItem(item)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-md cursor-pointer"
-                      >
-                        <ShoppingCart className="w-3.5 h-3.5" />
-                        <span>Đẩy vào danh sách cần mua</span>
-                      </button>
-                    )}
-                    {safeSupplierLink && (
-                      <a
-                        href={safeSupplierLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-purple-700 bg-purple-50 border border-purple-200 rounded-md"
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        <span>Link mua</span>
-                      </a>
-                    )}
                   </div>
+
+                  {(needsReorder || safeSupplierLink) && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {needsReorder && canUpdate && (
+                        <button
+                          type="button"
+                          onClick={() => setPushModalItem(item)}
+                          className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-xl cursor-pointer"
+                        >
+                          <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
+                          <span>Đẩy cần mua</span>
+                        </button>
+                      )}
+                      {safeSupplierLink && (
+                        <a
+                          href={safeSupplierLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-purple-700 bg-purple-50 border border-purple-200 rounded-xl"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                          <span>Link mua</span>
+                        </a>
+                      )}
+                    </div>
+                  )}
                 </article>
               );
             })}

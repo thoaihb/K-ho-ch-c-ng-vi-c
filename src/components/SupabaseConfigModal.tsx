@@ -3,13 +3,18 @@ import {
   CheckCircle2,
   Database,
   Loader2,
+  RotateCcw,
   Trash2,
   Wifi,
   X,
   XCircle,
 } from 'lucide-react';
 import {
+  DEFAULT_SUPABASE_ANON_KEY,
+  DEFAULT_SUPABASE_URL,
+  disconnectSupabase,
   getSupabaseConfig,
+  restoreDefaultSupabaseConfig,
   setSupabaseConfig,
   testSupabaseConnection,
 } from '../services/supabaseClient';
@@ -52,6 +57,10 @@ export function SupabaseConfigModal({
 
   if (!isOpen) return null;
 
+  const isUsingDefault =
+    url.trim() === DEFAULT_SUPABASE_URL &&
+    anonKey.trim() === DEFAULT_SUPABASE_ANON_KEY;
+
   const handleTest = async () => {
     setSupabaseConfig(url.trim(), anonKey.trim());
     setIsTesting(true);
@@ -80,10 +89,22 @@ export function SupabaseConfigModal({
     onClose();
   };
 
+  const handleRestoreDefault = () => {
+    const defaults = restoreDefaultSupabaseConfig();
+    setUrl(defaults.url);
+    setAnonKey(defaults.anonKey);
+    onConfigSaved();
+    setTestResult({
+      ok: true,
+      message:
+        'Đã khôi phục cấu hình Supabase mặc định của hệ thống và kết nối lại.',
+    });
+  };
+
   const handleDisconnect = () => {
     setUrl('');
     setAnonKey('');
-    setSupabaseConfig('', '');
+    disconnectSupabase();
     setTestResult(null);
     onClose();
   };
@@ -102,14 +123,25 @@ export function SupabaseConfigModal({
               <Database className="w-4 h-4 text-emerald-700" aria-hidden="true" />
             </span>
             <div>
-              <h2
-                id="supabase-modal-title"
-                className="text-base font-bold text-slate-900"
-              >
-                Cấu hình kết nối Supabase
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2
+                  id="supabase-modal-title"
+                  className="text-base font-bold text-slate-900"
+                >
+                  Cấu hình kết nối Supabase
+                </h2>
+                {isUsingDefault ? (
+                  <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800">
+                    URL mặc định hệ thống
+                  </span>
+                ) : url.trim() || anonKey.trim() ? (
+                  <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-md bg-blue-50 border border-blue-200 text-blue-800">
+                    URL tùy chỉnh
+                  </span>
+                ) : null}
+              </div>
               <p className="text-xs text-slate-500">
-                Đồng bộ dữ liệu realtime 7 bảng giữa các thiết bị
+                Đồng bộ dữ liệu realtime 8 bảng giữa các thiết bị
               </p>
             </div>
           </div>
@@ -136,7 +168,7 @@ export function SupabaseConfigModal({
               type="url"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://xxxxxxxxxxxx.supabase.co"
+              placeholder={DEFAULT_SUPABASE_URL}
               className="w-full h-10 px-3 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
             />
           </div>
@@ -153,7 +185,7 @@ export function SupabaseConfigModal({
               rows={3}
               value={anonKey}
               onChange={(e) => setAnonKey(e.target.value)}
-              placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+              placeholder={DEFAULT_SUPABASE_ANON_KEY}
               className="w-full p-3 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
             />
           </div>
@@ -176,7 +208,7 @@ export function SupabaseConfigModal({
           )}
 
           <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={isTesting}
@@ -193,9 +225,19 @@ export function SupabaseConfigModal({
 
               <button
                 type="button"
+                onClick={handleRestoreDefault}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 hover:bg-slate-200 rounded-lg cursor-pointer"
+                title="Khôi phục về dự án Supabase mặc định của hệ thống"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Khôi phục mặc định</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleDisconnect}
                 className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
-                title="Xóa cấu hình cục bộ và chuyển sang lưu trình duyệt"
+                title="Ngắt kết nối Supabase tạm thời trên trình duyệt này"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Ngắt kết nối</span>

@@ -2,6 +2,8 @@ import { ChangeEvent, ClipboardEvent, FormEvent, useEffect, useMemo, useRef, use
 import {
   AlertTriangle,
   Archive,
+  ArrowDownCircle,
+  ArrowUpCircle,
   Boxes,
   Camera,
   Check,
@@ -76,6 +78,11 @@ import {
   MaterialsExcelImportModal,
 } from './MaterialsExcelImportModal';
 import {
+  MaterialQuantityAdjustmentPayload,
+  MaterialQuantityDirection,
+  MaterialStockModal,
+} from './MaterialStockModal';
+import {
   ResponsiveTableScrollContainer,
   shouldHandleRowDoubleClick,
 } from './ResponsiveTableScrollContainer';
@@ -100,6 +107,7 @@ interface MaterialsViewProps {
   onOpenAddModal: () => void;
   onEditItem: (item: MaterialItem) => void;
   onStatusChange: (id: string, status: MaterialStatus) => void;
+  onAdjustQuantity?: (payload: MaterialQuantityAdjustmentPayload) => Promise<void>;
   onAddToSpareParts?: (
     item: MaterialItem,
     input: AddToSparePartsInput
@@ -159,6 +167,7 @@ export function MaterialsView({
   onOpenAddModal,
   onEditItem,
   onStatusChange,
+  onAdjustQuantity,
   onAddToSpareParts,
   onUpdateItemImage,
   onDeleteItem,
@@ -179,6 +188,10 @@ export function MaterialsView({
     search: '',
   });
   const [deletingItem, setDeletingItem] = useState<MaterialItem | null>(null);
+  const [qtyModalState, setQtyModalState] = useState<{
+    item: MaterialItem;
+    direction: MaterialQuantityDirection;
+  } | null>(null);
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
   const [copiedSql, setCopiedSql] = useState(false);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
@@ -819,66 +832,80 @@ export function MaterialsView({
       {/* 4 Soft Gradient Tiered KPI Cards */}
       <section
         aria-label="Thống kê vật tư và linh kiện"
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
+        className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5"
       >
         {/* Thẻ 1 – Tổng danh mục */}
-        <div className="bg-gradient-to-br from-slate-50 to-indigo-50/70 border border-indigo-200/70 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
-          <div>
-            <p className="text-xs font-semibold text-slate-600">Tổng danh mục</p>
+        <div className="bg-gradient-to-br from-slate-50 to-indigo-50/70 border border-indigo-200/70 rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-semibold text-slate-600 leading-tight">
+              Tổng danh mục
+            </p>
             <p
               data-testid="materials-total-count"
-              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900"
+              className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900 leading-none"
             >
               {stats.total}
             </p>
-            <p className="mt-1.5 text-xs font-mono tabular-nums text-slate-500 font-medium">
+            <p className="mt-1.5 text-[11px] sm:text-xs font-mono tabular-nums text-slate-500 font-medium">
               Tổng SL: <span className="font-bold text-slate-700">{stats.totalQuantity}</span>
             </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-indigo-100/80 border border-indigo-200/60 text-indigo-700 flex items-center justify-center shrink-0 shadow-xs">
-            <Boxes className="w-5 h-5" aria-hidden="true" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-indigo-100/80 border border-indigo-200/60 text-indigo-700 flex items-center justify-center shrink-0 shadow-xs">
+            <Boxes className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
         </div>
 
         {/* Thẻ 2 – Cần đặt mua */}
-        <div className="bg-gradient-to-br from-amber-50/90 to-orange-50/70 border border-amber-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
-          <div>
-            <p className="text-xs font-semibold text-amber-700">Cần đặt mua</p>
-            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-amber-700">
+        <div className="bg-gradient-to-br from-amber-50/90 to-orange-50/70 border border-amber-200/80 rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-semibold text-amber-700 leading-tight">
+              Cần đặt mua
+            </p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-amber-700 leading-none">
               {stats.toOrder}
             </p>
-            <p className="mt-1.5 text-xs text-amber-600/90 font-medium">Chờ xử lý đặt hàng</p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-amber-600/90 font-medium">
+              Chờ xử lý đặt hàng
+            </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-amber-100/80 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0 shadow-xs">
-            <ShoppingCart className="w-5 h-5" aria-hidden="true" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-amber-100/80 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0 shadow-xs">
+            <ShoppingCart className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
         </div>
 
         {/* Thẻ 3 – Đã đặt hàng */}
-        <div className="bg-gradient-to-br from-blue-50/90 to-sky-50/80 border border-blue-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
-          <div>
-            <p className="text-xs font-semibold text-blue-700">Đã đặt hàng</p>
-            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-blue-700">
+        <div className="bg-gradient-to-br from-blue-50/90 to-sky-50/80 border border-blue-200/80 rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-semibold text-blue-700 leading-tight">
+              Đã đặt hàng
+            </p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-blue-700 leading-none">
               {stats.ordered}
             </p>
-            <p className="mt-1.5 text-xs text-blue-600/90 font-medium">Đang chờ giao về kho</p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-blue-600/90 font-medium">
+              Đang chờ giao về kho
+            </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-blue-100/80 border border-blue-200/70 text-blue-700 flex items-center justify-center shrink-0 shadow-xs">
-            <Truck className="w-5 h-5" aria-hidden="true" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-blue-100/80 border border-blue-200/70 text-blue-700 flex items-center justify-center shrink-0 shadow-xs">
+            <Truck className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
         </div>
 
         {/* Thẻ 4 – Đã về kho */}
-        <div className="bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border border-emerald-200/80 rounded-xl p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between">
-          <div>
-            <p className="text-xs font-semibold text-emerald-700">Đã về kho</p>
-            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-emerald-700">
+        <div className="bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border border-emerald-200/80 rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-semibold text-emerald-700 leading-tight">
+              Đã về kho
+            </p>
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-emerald-700 leading-none">
               {stats.inStock}
             </p>
-            <p className="mt-1.5 text-xs text-emerald-600/90 font-medium">Sẵn sàng lắp ráp</p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-emerald-600/90 font-medium">
+              Sẵn sàng lắp ráp
+            </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-100/80 border border-emerald-200/70 text-emerald-700 flex items-center justify-center shrink-0 shadow-xs">
-            <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-emerald-100/80 border border-emerald-200/70 text-emerald-700 flex items-center justify-center shrink-0 shadow-xs">
+            <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
           </div>
         </div>
       </section>
@@ -1028,7 +1055,7 @@ export function MaterialsView({
           </div>
         </div>
       ) : (
-        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
+        <div className="md:bg-white md:border md:border-slate-200/80 md:rounded-xl md:shadow-sm md:overflow-hidden">
           {/* Desktop Table */}
           <ResponsiveTableScrollContainer>
             <table className="w-full border-collapse text-left text-sm">
@@ -1393,29 +1420,36 @@ export function MaterialsView({
             </table>
           </ResponsiveTableScrollContainer>
 
-          {/* Mobile Card List */}
-          <div className="md:hidden divide-y divide-slate-200">
+          {/* Mobile Card View (< 768px) */}
+          <div className="md:hidden space-y-3">
             {filteredItems.map((item, idx) => {
               const safeSupplierLink = sanitizeSafeHttpUrl(item.supplierLink);
               const imgSrc = resolveMaterialImageSrc(item.imageUrl);
               const isDriveImg = isGoogleDriveImageUrl(item.imageUrl);
               const itemDriveId = extractGoogleDriveFileId(item.imageUrl);
               const isImgBroken = Boolean(brokenImages[item.id]);
+              const unitLabel = normalizeMaterialUnit(item.unit);
+              const linkedMachine = findMachineForRecord(
+                machines,
+                item.machineId,
+                item.projectName
+              );
 
               return (
                 <article
                   key={item.id}
+                  data-testid={`material-card-${item.id}`}
                   onPaste={(e) => handleRowPasteImage(item, e)}
-                  className="p-4 space-y-2.5"
+                  className="rounded-2xl bg-white border border-slate-200/90 shadow-xs p-4 space-y-3"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-3 min-w-0">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
                       {imgSrc && !isImgBroken ? (
                         <div className="flex flex-col items-center gap-1 shrink-0">
                           <button
                             type="button"
                             onClick={() => handleOpenImageLightbox(item)}
-                            className="w-14 h-14 rounded-lg border border-slate-200 overflow-hidden bg-slate-50 cursor-pointer"
+                            className="w-16 h-16 rounded-xl border border-slate-200 overflow-hidden bg-slate-50 cursor-pointer"
                           >
                             <img
                               src={imgSrc}
@@ -1444,7 +1478,7 @@ export function MaterialsView({
                         </div>
                       ) : (
                         <div className="flex flex-col items-center gap-1.5 shrink-0">
-                          <label className="w-14 h-14 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center text-[10px] text-slate-400 cursor-pointer">
+                          <label className="w-16 h-16 rounded-xl border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center text-[10px] text-slate-400 cursor-pointer">
                             {uploadingImageRowId === item.id ? (
                               <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
                             ) : (
@@ -1460,9 +1494,9 @@ export function MaterialsView({
                               onChange={(e) => void handleRowFileSelected(item, e)}
                             />
                           </label>
-                          <label className="inline-flex items-center justify-center gap-1 px-2 py-1 text-[10px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md shadow-xs cursor-pointer">
+                          <label className="inline-flex items-center justify-center gap-1 px-2 py-1 text-[10px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs cursor-pointer">
                             <Camera className="w-3 h-3" aria-hidden="true" />
-                            <span>Chụp ảnh</span>
+                            <span>Chụp</span>
                             <input
                               type="file"
                               accept="image/*"
@@ -1475,20 +1509,27 @@ export function MaterialsView({
                           </label>
                         </div>
                       )}
-                      <div className="min-w-0">
-                        <div className="text-xs font-mono text-slate-500">
-                          STT #{idx + 1} · {item.quantity} {normalizeMaterialUnit(item.unit)}
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-400">
+                          <span>#{idx + 1}</span>
+                          {item.updatedAt && (
+                            <>
+                              <span>·</span>
+                              <span>{formatDateVi(item.updatedAt)}</span>
+                            </>
+                          )}
                         </div>
-                        <h3 className="mt-0.5 text-sm font-bold text-slate-900">
+                        <h3 className="mt-1 text-[15px] font-bold text-slate-900 leading-snug break-words">
                           {item.name}
                         </h3>
                         {item.nameCn && (
-                          <p className="text-xs text-slate-500 mt-0.5 whitespace-pre-line">
+                          <p className="text-xs text-slate-500 mt-0.5 whitespace-pre-line break-words">
                             {item.nameCn}
                           </p>
                         )}
                         {item.specCode && (
-                          <p className="text-xs font-mono text-slate-600 mt-1 whitespace-pre-line">
+                          <p className="text-xs font-mono text-slate-600 mt-1 whitespace-pre-line break-words">
                             {item.specCode}
                           </p>
                         )}
@@ -1496,13 +1537,13 @@ export function MaterialsView({
                     </div>
 
                     {(canUpdate || canDelete) && (
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-1">
                         {canUpdate && (
                           <button
                             type="button"
                             onClick={() => onEditItem(item)}
                             aria-label={`Sửa vật tư "${item.name}"`}
-                            className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md"
+                            className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-xl cursor-pointer"
                           >
                             <Pencil className="w-4 h-4" aria-hidden="true" />
                           </button>
@@ -1512,7 +1553,7 @@ export function MaterialsView({
                             type="button"
                             onClick={() => setDeletingItem(item)}
                             aria-label={`Xóa vật tư "${item.name}"`}
-                            className="p-2 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md"
+                            className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-xl cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" aria-hidden="true" />
                           </button>
@@ -1521,69 +1562,79 @@ export function MaterialsView({
                     )}
                   </div>
 
-                  {safeSupplierLink && (
-                    <div className="flex items-center gap-2">
-                      <a
-                        href={safeSupplierLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-purple-700 bg-purple-50 border border-purple-200 rounded-md"
-                      >
-                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                        <span>Link mua hàng</span>
-                      </a>
+                  {/* Highlighted Quantity & Project Link */}
+                  <div className="grid grid-cols-2 gap-2.5 bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+                    <div>
+                      <span className="text-[11px] font-medium text-slate-500 block">
+                        Số lượng
+                      </span>
+                      <div className="mt-0.5 flex items-baseline gap-1.5">
+                        <strong className="text-xl font-extrabold font-mono tabular-nums text-slate-900">
+                          {item.quantity}
+                        </strong>
+                        <span className="text-xs font-mono font-semibold text-slate-600">
+                          {unitLabel}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="border-l border-slate-200 pl-2.5 flex flex-col justify-center min-w-0">
+                      <span className="text-[11px] font-medium text-slate-500 block">
+                        Máy / Dự án
+                      </span>
+                      {linkedMachine ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenMachineDetail(linkedMachine)}
+                          className="mt-0.5 text-left text-xs font-bold text-[#2563EB] hover:underline truncate cursor-pointer"
+                        >
+                          {linkedMachine.name}
+                        </button>
+                      ) : item.projectName ? (
+                        <span className="mt-0.5 text-xs font-semibold text-slate-800 truncate">
+                          {item.projectName}
+                        </span>
+                      ) : (
+                        <span className="mt-0.5 text-xs text-slate-400">—</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Thumb-Friendly + Nhập / - Xuất Bar */}
+                  {onAdjustQuantity && (
+                    <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
+                        disabled={!canUpdate}
                         onClick={() =>
-                          void handleCopyUrl(item.id, safeSupplierLink)
+                          canUpdate &&
+                          setQtyModalState({ item, direction: 'in' })
                         }
-                        className="inline-flex items-center gap-1 px-2 py-1 text-xs text-slate-600 bg-slate-100 rounded-md"
+                        className="min-h-[44px] px-3 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 active:bg-emerald-200/70 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                       >
-                        {copiedLinkId === item.id ? (
-                          <>
-                            <Check className="w-3 h-3 text-emerald-600" />
-                            <span>Đã copy</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" />
-                            <span>Copy URL</span>
-                          </>
-                        )}
+                        <ArrowDownCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>+ Nhập</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canUpdate || item.quantity <= 0}
+                        onClick={() =>
+                          canUpdate &&
+                          setQtyModalState({ item, direction: 'out' })
+                        }
+                        className="min-h-[44px] px-3 py-2 text-xs font-bold text-amber-900 bg-amber-50 border border-amber-200 hover:bg-amber-100 active:bg-amber-200/70 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                      >
+                        <ArrowUpCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>- Xuất</span>
                       </button>
                     </div>
                   )}
 
-                  {(item.projectName || item.machineId) && (
-                    <div className="text-xs">
-                      <span className="text-slate-500">Dự án / Máy: </span>
-                      {(() => {
-                        const linkedMachine = findMachineForRecord(
-                          machines,
-                          item.machineId,
-                          item.projectName
-                        );
-                        return linkedMachine ? (
-                          <button
-                            type="button"
-                            onClick={() => onOpenMachineDetail(linkedMachine)}
-                            className="font-semibold text-[#2563EB] underline text-left"
-                          >
-                            {linkedMachine.name}
-                          </button>
-                        ) : (
-                          <span className="font-medium text-slate-900">
-                            {item.projectName}
-                          </span>
-                        );
-                      })()}
-                    </div>
-                  )}
-
+                  {/* Quick Status Selector */}
                   {!canUpdate ? (
                     <div>
                       <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded border font-medium ${getMaterialStatusStyle(
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg border font-semibold ${getMaterialStatusStyle(
                           item.status,
                           true
                         )}`}
@@ -1595,7 +1646,7 @@ export function MaterialsView({
                     <div
                       role="radiogroup"
                       aria-label={`Trạng thái của ${item.name}`}
-                      className="flex flex-wrap gap-1.5"
+                      className="grid grid-cols-3 gap-1.5"
                     >
                       {MATERIAL_STATUSES.map((st) => {
                         const selected = item.status === st;
@@ -1606,42 +1657,84 @@ export function MaterialsView({
                             role="radio"
                             aria-checked={selected}
                             onClick={() => onStatusChange(item.id, st)}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border transition-colors ${getMaterialStatusStyle(
+                            className={`min-h-[38px] inline-flex items-center justify-center gap-1 px-1.5 py-1.5 text-[11px] rounded-xl border transition-colors cursor-pointer ${getMaterialStatusStyle(
                               st,
                               selected
                             )}`}
                           >
                             {selected ? (
                               <Check
-                                className="w-3.5 h-3.5 shrink-0"
+                                className="w-3 h-3 shrink-0"
                                 aria-hidden="true"
                               />
                             ) : (
                               <Circle
-                                className="w-3.5 h-3.5 shrink-0 text-slate-300"
+                                className="w-3 h-3 shrink-0 text-slate-300"
                                 aria-hidden="true"
                               />
                             )}
-                            <span>{st}</span>
+                            <span className="truncate">{st}</span>
                           </button>
                         );
                       })}
-                      {item.status === 'Đã về kho' && onAddToSpareParts && (
-                        <button
-                          type="button"
-                          onClick={() => openTransferToSpareModal(item)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded cursor-pointer"
-                        >
-                          <Archive className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          <span>Cộng vào Tồn kho dự phòng</span>
-                        </button>
+                    </div>
+                  )}
+
+                  {(safeSupplierLink ||
+                    (canUpdate &&
+                      item.status === 'Đã về kho' &&
+                      onAddToSpareParts)) && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {canUpdate &&
+                        item.status === 'Đã về kho' &&
+                        onAddToSpareParts && (
+                          <button
+                            type="button"
+                            onClick={() => openTransferToSpareModal(item)}
+                            className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-xl cursor-pointer"
+                          >
+                            <Archive className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Cộng vào Tồn kho</span>
+                          </button>
+                        )}
+                      {safeSupplierLink && (
+                        <>
+                          <a
+                            href={safeSupplierLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-purple-700 bg-purple-50 border border-purple-200 rounded-xl"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Link mua</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleCopyUrl(item.id, safeSupplierLink)
+                            }
+                            className="min-h-[40px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs text-slate-600 bg-slate-100 rounded-xl cursor-pointer"
+                          >
+                            {copiedLinkId === item.id ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>Đã copy</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </>
                       )}
                     </div>
                   )}
 
                   {item.notes && (
                     <p className="text-xs text-slate-600 pt-1.5 border-t border-slate-100 whitespace-pre-line">
-                      <span className="font-medium text-slate-700">Ghi chú: </span>
+                      <span className="font-semibold text-slate-700">Ghi chú: </span>
                       {item.notes}
                     </p>
                   )}
@@ -1650,6 +1743,17 @@ export function MaterialsView({
             })}
           </div>
         </div>
+      )}
+
+      {/* Quick Quantity Adjust Modal (+ Nhập / - Xuất) */}
+      {onAdjustQuantity && (
+        <MaterialStockModal
+          isOpen={Boolean(qtyModalState)}
+          item={qtyModalState?.item ?? null}
+          direction={qtyModalState?.direction ?? 'in'}
+          onClose={() => setQtyModalState(null)}
+          onConfirm={onAdjustQuantity}
+        />
       )}
 
       {/* Excel Preview Modal */}
