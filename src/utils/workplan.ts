@@ -18,6 +18,7 @@ import {
   normalizeTeamMember,
   slugifyUsername,
 } from './rbac';
+import { DEFAULT_MEMBER_PIN } from './pinAuth';
 
 export const TASKS_STORAGE_KEY = 'automation_team_workplan_tasks_v1';
 export const MEMBERS_STORAGE_KEY = 'automation_team_workplan_members_v1';
@@ -29,7 +30,8 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
     name: 'Bùi Văn Thoại',
     role: 'Trưởng nhóm Tự động hoá',
     username: 'admin',
-    password: '123',
+    pin: DEFAULT_MEMBER_PIN,
+    password: DEFAULT_MEMBER_PIN,
     email: 'thoaihb@gmail.com',
     phone: '0981234567',
     address: 'Hà Nội',
@@ -45,7 +47,8 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
     name: 'Nguyễn Văn Bằng',
     role: 'Kỹ sư Lắp ráp & Cơ khí',
     username: 'bang.nguyen',
-    password: '123',
+    pin: DEFAULT_MEMBER_PIN,
+    password: DEFAULT_MEMBER_PIN,
     email: 'bang.nguyen@automation.vn',
     phone: '0972345678',
     address: 'Bắc Ninh',
@@ -61,7 +64,8 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
     name: 'Lê Mạnh Chiến',
     role: 'Kỹ sư Hàn tự động',
     username: 'chien.le',
-    password: '123',
+    pin: DEFAULT_MEMBER_PIN,
+    password: DEFAULT_MEMBER_PIN,
     email: 'chien.le@automation.vn',
     phone: '0963456789',
     address: 'Vĩnh Phúc',
@@ -77,7 +81,8 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
     name: 'Nguyễn Văn Hoàng',
     role: 'Kỹ sư Kiểm tra EOL',
     username: 'hoang.nguyen',
-    password: '123',
+    pin: DEFAULT_MEMBER_PIN,
+    password: DEFAULT_MEMBER_PIN,
     email: 'hoang.nguyen@automation.vn',
     phone: '0914567890',
     address: 'Thái Nguyên',
@@ -93,7 +98,8 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
     name: 'Dư Trường Nam',
     role: 'Kỹ sư Nhỏ keo Epoxy',
     username: 'nam.du',
-    password: '123',
+    pin: DEFAULT_MEMBER_PIN,
+    password: DEFAULT_MEMBER_PIN,
     email: 'nam.du@automation.vn',
     phone: '0935678901',
     address: 'Hà Nam',
@@ -109,7 +115,8 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
     name: 'Võ Ngọc Linh',
     role: 'Kỹ sư Kiểm thử FAT / SAT',
     username: 'linh.vo',
-    password: '123',
+    pin: DEFAULT_MEMBER_PIN,
+    password: DEFAULT_MEMBER_PIN,
     email: 'linh.vo@automation.vn',
     phone: '0906789012',
     address: 'Hà Nội',
@@ -125,7 +132,8 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
     name: 'Đặng Hữu Phước',
     role: 'Kỹ sư Tích hợp IIoT',
     username: 'phuoc.dang',
-    password: '123',
+    pin: DEFAULT_MEMBER_PIN,
+    password: DEFAULT_MEMBER_PIN,
     email: 'phuoc.dang@automation.vn',
     phone: '0987890123',
     address: 'Hải Dương',
@@ -421,6 +429,7 @@ export function addTeamMember(
   extraProps?: {
     employeeCode?: string;
     username?: string;
+    pin?: string;
     password?: string;
     email?: string;
     phone?: string;
@@ -492,7 +501,8 @@ export function addTeamMember(
       name: trimmedName,
       role: trimmedRole,
       username,
-      password: extraProps?.password || '123',
+      pin: extraProps?.pin || extraProps?.password || DEFAULT_MEMBER_PIN,
+      password: extraProps?.pin || extraProps?.password || DEFAULT_MEMBER_PIN,
       email: extraProps?.email || `${username}@automation.vn`,
       phone: extraProps?.phone || '',
       address: extraProps?.address || '',

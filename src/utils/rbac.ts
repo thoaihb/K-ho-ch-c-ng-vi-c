@@ -6,6 +6,8 @@ import {
   UserPermissions,
   WorkTask,
 } from '../types/workplan';
+import { DEFAULT_MEMBER_PIN } from './pinAuth';
+import { UiPreferences, normalizeUiPreferences } from './uiPreferences';
 
 export const ACTIVE_USER_STORAGE_KEY = 'automation_active_user_id_v1';
 
@@ -255,6 +257,7 @@ export function mergePermissions(
 }
 
 export interface MemberRoleMetaPayload {
+  pin?: string;
   password?: string;
   username?: string;
   employeeCode?: string;
@@ -267,6 +270,7 @@ export interface MemberRoleMetaPayload {
   avatarUrl?: string;
   avatarColor?: string;
   permissions?: Partial<UserPermissions>;
+  uiPreferences?: UiPreferences;
 }
 
 const MEM_ROLE_META_REGEX = /\s*<!--MEM_META:([\s\S]*?)-->\s*$/;
@@ -408,17 +412,30 @@ export function normalizeTeamMember(
     ? 'admin'
     : slugifyUsername(name, id);
 
+  const metaPin =
+    typeof permMeta.pin === 'string' && permMeta.pin.trim().length > 0
+      ? permMeta.pin.trim()
+      : typeof roleMeta.pin === 'string' && roleMeta.pin.trim().length > 0
+      ? roleMeta.pin.trim()
+      : undefined;
   const metaPwd =
-    typeof permMeta.password === 'string' && permMeta.password.length > 0
-      ? permMeta.password
-      : typeof roleMeta.password === 'string' && roleMeta.password.length > 0
-      ? roleMeta.password
+    typeof permMeta.password === 'string' && permMeta.password.trim().length > 0
+      ? permMeta.password.trim()
+      : typeof roleMeta.password === 'string' && roleMeta.password.trim().length > 0
+      ? roleMeta.password.trim()
+      : undefined;
+  const rawColPin =
+    typeof candidate.pin === 'string' && candidate.pin.trim().length > 0
+      ? candidate.pin.trim()
       : undefined;
   const rawColPwd =
-    typeof candidate.password === 'string' && candidate.password.length > 0
-      ? candidate.password
+    typeof candidate.password === 'string' && candidate.password.trim().length > 0
+      ? candidate.password.trim()
       : undefined;
-  const password = metaPwd ?? rawColPwd ?? '123';
+  const resolvedPin = rawColPin ?? metaPin ?? metaPwd ?? rawColPwd;
+  const hasCustomPin = Boolean(resolvedPin);
+  const effectivePin = resolvedPin ?? DEFAULT_MEMBER_PIN;
+  const password = effectivePin;
 
   const email =
     typeof candidate.email === 'string' && candidate.email.trim()
@@ -512,13 +529,24 @@ export function normalizeTeamMember(
 
   const perms = fallbackMeta.permissions || cleanPermissions;
 
+  const rawUiPrefs =
+    candidate.uiPreferences ??
+    candidate.ui_preferences ??
+    fallbackMeta.uiPreferences;
+  const uiPreferences =
+    rawUiPrefs && typeof rawUiPrefs === 'object' && !Array.isArray(rawUiPrefs)
+      ? normalizeUiPreferences(rawUiPrefs)
+      : undefined;
+
   return {
     id,
     employeeCode,
     name,
     role,
     username,
+    pin: effectivePin,
     password,
+    hasCustomPin,
     email,
     phone,
     address,
@@ -528,6 +556,7 @@ export function normalizeTeamMember(
     isLocked: Boolean(isLocked),
     avatarColor,
     permissions: mergePermissions(perms, isAdmin),
+    ...(uiPreferences ? { uiPreferences } : {}),
     createdAt,
     updatedAt,
   };

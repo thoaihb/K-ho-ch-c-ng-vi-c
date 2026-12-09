@@ -1,14 +1,197 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Be Vietnam Pro", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --primary-color: #143A66;
+  --primary-hover: #0F2D52;
+  --primary-soft: #EEF4FA;
+  --primary-border: #BDD4EC;
+  --primary-ring: rgba(20, 58, 102, 0.30);
+  --app-font-family: "Be Vietnam Pro", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --heading-weight: 600;
+  --surface-canvas: #F4F7FA;
+  --surface-card: #FFFFFF;
+  --surface-muted: #F8FAFC;
+  --surface-border: #E2E8F0;
+  --density-cell-y: 0.625rem;
+  --density-cell-x: 0.75rem;
+  --density-table-font: 0.8125rem;
+  --density-card-pad: 1rem;
+}
+
+html.dark {
+  color-scheme: dark;
+  --surface-canvas: #0B1120;
+  --surface-card: #111827;
+  --surface-muted: #1E293B;
+  --surface-border: #1F2937;
+}
+
+html[data-density="comfortable"] {
+  --density-cell-y: 0.875rem;
+  --density-cell-x: 1rem;
+  --density-table-font: 0.875rem;
+  --density-card-pad: 1.25rem;
+}
+
+html[data-density="standard"] {
+  --density-cell-y: 0.625rem;
+  --density-cell-x: 0.75rem;
+  --density-table-font: 0.8125rem;
+  --density-card-pad: 1rem;
+}
+
+html[data-density="compact"] {
+  --density-cell-y: 0.375rem;
+  --density-cell-x: 0.625rem;
+  --density-table-font: 0.75rem;
+  --density-card-pad: 0.75rem;
 }
 
 @layer base {
   body {
-    font-family: var(--font-sans);
+    font-family: var(--app-font-family, var(--font-sans));
+    background-color: var(--surface-canvas);
   }
+
+  /* Dynamic table & card heading weight driven by user display preferences */
+  main thead th,
+  main h2,
+  main h3 {
+    font-weight: var(--heading-weight, 600);
+  }
+
+  /* Dynamic data density across all workspace tables */
+  main table th,
+  main table td {
+    padding-top: var(--density-cell-y);
+    padding-bottom: var(--density-cell-y);
+    padding-left: var(--density-cell-x);
+    padding-right: var(--density-cell-x);
+    font-size: var(--density-table-font);
+  }
+}
+
+/* Reusable accent-aware utilities */
+.btn-accent {
+  background-color: var(--primary-color);
+  color: #ffffff;
+}
+
+.btn-accent:hover {
+  background-color: var(--primary-hover);
+}
+
+.btn-accent:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+
+.accent-ring-active {
+  border-color: var(--primary-color);
+  box-shadow: 0 0 0 3px var(--primary-ring);
+}
+
+/* Cohesive dark-mode surface harmonization for workspace tables, filters & modals (zero !important) */
+html.dark main .bg-white:not(.preserve-light-surface),
+html.dark [role="dialog"] .bg-white:not(.preserve-light-surface) {
+  background-color: #111827;
+}
+
+html.dark main .bg-slate-50:not(.preserve-light-surface),
+html.dark main .bg-slate-50\/60:not(.preserve-light-surface),
+html.dark main .bg-slate-50\/70:not(.preserve-light-surface),
+html.dark main .bg-slate-50\/80:not(.preserve-light-surface),
+html.dark [role="dialog"] .bg-slate-50:not(.preserve-light-surface) {
+  background-color: #162033;
+}
+
+html.dark main .bg-slate-100:not(.preserve-light-surface),
+html.dark [role="dialog"] .bg-slate-100:not(.preserve-light-surface) {
+  background-color: #1E293B;
+}
+
+html.dark main .border-slate-200:not(.preserve-light-surface),
+html.dark main .border-slate-200\/80:not(.preserve-light-surface),
+html.dark main .border-slate-100:not(.preserve-light-surface),
+html.dark [role="dialog"] .border-slate-200:not(.preserve-light-surface),
+html.dark [role="dialog"] .border-slate-100:not(.preserve-light-surface) {
+  border-color: #243247;
+}
+
+html.dark main .divide-slate-200 > :not(:last-child),
+html.dark main .divide-slate-100 > :not(:last-child) {
+  border-color: #1F2D42;
+}
+
+html.dark main .text-slate-900:not(.preserve-light-surface),
+html.dark main .text-slate-800:not(.preserve-light-surface),
+html.dark [role="dialog"] .text-slate-900:not(.preserve-light-surface),
+html.dark [role="dialog"] .text-slate-800:not(.preserve-light-surface) {
+  color: #F1F5F9;
+}
+
+html.dark main .text-slate-700:not(.preserve-light-surface),
+html.dark main .text-slate-600:not(.preserve-light-surface),
+html.dark [role="dialog"] .text-slate-700:not(.preserve-light-surface),
+html.dark [role="dialog"] .text-slate-600:not(.preserve-light-surface) {
+  color: #CBD5E1;
+}
+
+html.dark main .text-slate-500:not(.preserve-light-surface),
+html.dark [role="dialog"] .text-slate-500:not(.preserve-light-surface) {
+  color: #94A3B8;
+}
+
+html.dark main input:not([type="checkbox"]):not([type="radio"]),
+html.dark main select,
+html.dark main textarea,
+html.dark [role="dialog"] input:not([type="checkbox"]):not([type="radio"]),
+html.dark [role="dialog"] select,
+html.dark [role="dialog"] textarea {
+  background-color: #0F172A;
+  border-color: #334155;
+  color: #F1F5F9;
+}
+
+html.dark main tbody tr:hover {
+  background-color: rgba(30, 41, 59, 0.55);
+}
+
+html.dark main .bg-emerald-50:not(.preserve-light-surface) {
+  background-color: rgba(6, 78, 59, 0.45);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6EE7B7;
+}
+
+html.dark main .bg-blue-50:not(.preserve-light-surface) {
+  background-color: rgba(30, 58, 138, 0.42);
+  border-color: rgba(59, 130, 246, 0.35);
+  color: #93C5FD;
+}
+
+html.dark main .bg-amber-50:not(.preserve-light-surface) {
+  background-color: rgba(120, 53, 15, 0.42);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #FCD34D;
+}
+
+html.dark main .bg-rose-50:not(.preserve-light-surface),
+html.dark main .bg-red-50:not(.preserve-light-surface) {
+  background-color: rgba(127, 29, 29, 0.45);
+  border-color: rgba(244, 63, 94, 0.35);
+  color: #FDA4AF;
+}
+
+html.dark main .bg-indigo-50:not(.preserve-light-surface) {
+  background-color: rgba(49, 46, 129, 0.45);
+  border-color: rgba(129, 140, 248, 0.35);
+  color: #C7D2FE;
 }
 
 @page {

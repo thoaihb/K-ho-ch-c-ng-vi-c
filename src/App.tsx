@@ -3,6 +3,10 @@ import { User } from 'firebase/auth';
 import { AlertTriangle, CheckCircle2, RefreshCw, X } from 'lucide-react';
 import { AttachmentPreviewModal } from './components/AttachmentPreviewModal';
 import { AuditLogView } from './components/AuditLogView';
+import {
+  ChangePinActionResult,
+  ChangePinModal,
+} from './components/ChangePinModal';
 import { DashboardView } from './components/DashboardView';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { DriveView } from './components/DriveView';
@@ -39,6 +43,7 @@ import { SummaryExportView } from './components/SummaryExportView';
 import { SummaryStrip } from './components/SummaryStrip';
 import { SupabaseConfigModal } from './components/SupabaseConfigModal';
 import {
+  SETTINGS_TAB_LABELS,
   SettingsTab,
   SystemSettingsView,
 } from './components/settings/SystemSettingsView';
@@ -52,6 +57,19 @@ import {
   createReplenishmentMaterialFromAlert,
   reconcileIncidentSpareParts,
 } from './utils/incidentSpareParts';
+import {
+  DEFAULT_MEMBER_PIN,
+  buildAdminResetPinAuditMessage,
+  buildSelfPinChangeAuditMessage,
+} from './utils/pinAuth';
+import {
+  DEFAULT_UI_PREFERENCES,
+  UiPreferences,
+  applyUiPreferencesToDocument,
+  normalizeUiPreferences,
+  resolveMemberUiPreferences,
+  saveUserUiPreferences,
+} from './utils/uiPreferences';
 import {
   clearAccessToken,
   googleSignIn,
@@ -80,7 +98,8 @@ import {
   syncNormalizeMaterialsPcsBatch,
   syncOverwriteMaterialLinksBatch,
   syncSaveAllMembers,
-  syncUpdateMemberPassword,
+  syncUpdateMemberPin,
+  syncUpdateMemberUiPreferences,
   syncUpsertIncident,
   syncUpsertMachine,
   syncUpsertMaterial,
@@ -286,6 +305,7 @@ export default function App() {
   >([]);
 
   const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
+  const [isChangePinModalOpen, setIsChangePinModalOpen] = useState(false);
   const [deletingTask, setDeletingTask] = useState<WorkTask | null>(null);
   const [previewAttachment, setPreviewAttachment] =
     useState<AttachmentItem | null>(null);
@@ -346,6 +366,15 @@ export default function App() {
   const [isNormalizingPcs, setIsNormalizingPcs] = useState(false);
   const [settingsRequestedTab, setSettingsRequestedTab] =
     useState<SettingsTab | null>(null);
+  const [activeSettingsTab, setActiveSettingsTab] =
+    useState<SettingsTab>('appearance');
+  const [uiPreferences, setUiPreferences] = useState<UiPreferences>(() =>
+    resolveMemberUiPreferences(currentUser, window.localStorage)
+  );
+  const [isSyncingUiPrefs, setIsSyncingUiPrefs] = useState(false);
+  const [uiPrefsSyncStatus, setUiPrefsSyncStatus] = useState<string | null>(null);
+  const uiPrefsSyncCounterRef = useRef(0);
+
   const [pushToast, setPushToast] = useState<{
     message: string;
     isError?: boolean;
@@ -358,19 +387,96 @@ export default function App() {
   const [driveUploadTrigger, setDriveUploadTrigger] = useState(0);
   const [spareQuickAddTrigger, setSpareQuickAddTrigger] = useState(0);
 
+  // Reset sync banner only when switching accounts
+  useEffect(() => {
+    setUiPrefsSyncStatus(null);
+  }, [currentUser?.id]);
+
+  // Sync per-user UI preferences whenever logged-in user or their remote preferences change
+  useEffect(() => {
+    const resolved = resolveMemberUiPreferences(
+      currentUser,
+      window.localStorage
+    );
+    setUiPreferences(resolved);
+    applyUiPreferencesToDocument(resolved);
+  }, [currentUser?.id, currentUser?.uiPreferences]);
+
+  // Apply UI preferences live to document and listen to OS theme changes in 'system' mode
+  useEffect(() => {
+    applyUiPreferencesToDocument(uiPreferences);
+    if (
+      uiPreferences.themeMode !== 'system' ||
+      typeof window.matchMedia !== 'function'
+    ) {
+      return;
+    }
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleMediaChange = () => applyUiPreferencesToDocument(uiPreferences);
+    media.addEventListener('change', handleMediaChange);
+    return () => media.removeEventListener('change', handleMediaChange);
+  }, [uiPreferences]);
+
+  const handleUpdateUiPreferences = (nextRaw: UiPreferences) => {
+    const normalized = normalizeUiPreferences(nextRaw);
+    setUiPreferences(normalized);
+    applyUiPreferencesToDocument(normalized);
+
+    const activeUser = currentUserRef.current;
+    if (!activeUser) return;
+
+    saveUserUiPreferences(window.localStorage, activeUser.id, normalized);
+
+    const updatedUser: TeamMember = {
+      ...activeUser,
+      uiPreferences: normalized,
+    };
+    setCurrentUser(updatedUser);
+    setMembers((prev) =>
+      prev.map((m) => (m.id === activeUser.id ? updatedUser : m))
+    );
+
+    const reqId = ++uiPrefsSyncCounterRef.current;
+    if (!isSupabaseConfigured()) {
+      setUiPrefsSyncStatus('Đã lưu cục bộ trên trình duyệt');
+      return;
+    }
+
+    setIsSyncingUiPrefs(true);
+    setUiPrefsSyncStatus('Đang đồng bộ lên Supabase...');
+    void syncUpdateMemberUiPreferences(updatedUser, normalized)
+      .then(() => {
+        if (uiPrefsSyncCounterRef.current === reqId) {
+          setUiPrefsSyncStatus('Đã đồng bộ Cloud (Supabase)');
+        }
+      })
+      .catch(() => {
+        if (uiPrefsSyncCounterRef.current === reqId) {
+          setUiPrefsSyncStatus('Đã lưu trên trình duyệt (chờ đồng bộ Cloud)');
+        }
+      })
+      .finally(() => {
+        if (uiPrefsSyncCounterRef.current === reqId) {
+          setIsSyncingUiPrefs(false);
+        }
+      });
+  };
+
+  const handleResetUiPreferences = () => {
+    handleUpdateUiPreferences({ ...DEFAULT_UI_PREFERENCES });
+  };
+
   const { purchaseMaterials, sparePartMaterials } = useMemo(
     () => splitMaterialsAndSpareParts(materials),
     [materials]
   );
 
-  // Auto-redirect nếu thành viên không có quyền xem phân mục hiện tại hoặc không phải Admin truy cập settings
+  // Auto-redirect nếu thành viên không có quyền xem phân mục hiện tại (riêng dashboard & settings hiển thị cá nhân luôn mở cho mọi tài khoản)
   useEffect(() => {
     if (!currentUser) return;
     const isAllowed =
-      activeSection === 'dashboard'
+      activeSection === 'dashboard' || activeSection === 'settings'
         ? true
-        : activeSection === 'settings'
-        ? isUserAdmin(currentUser)
         : hasPermission(currentUser, activeSection as ModuleKey, 'view');
     if (!isAllowed) {
       setActiveSection('dashboard');
@@ -1446,19 +1552,36 @@ export default function App() {
       : DEFAULT_TEAM_MEMBERS;
   };
 
-  const handleUpdateMemberPassword = async (
+  const handleUpdateMemberPinInternal = async (
     targetMember: TeamMember,
-    newPassword: string
-  ): Promise<boolean> => {
-    const cleanPwd = newPassword.trim();
-    if (!cleanPwd) return false;
+    newPin: string,
+    isSelfChange: boolean
+  ): Promise<ChangePinActionResult> => {
+    const cleanPin = newPin.trim();
+    if (!cleanPin) {
+      return { ok: false, error: 'Mã PIN mới không được để trống.' };
+    }
+
+    const activeActor = currentUserRef.current ?? currentUser;
+    if (!isSelfChange && !isUserAdmin(activeActor)) {
+      return {
+        ok: false,
+        error: 'Chỉ Quản trị viên (Admin) mới có quyền đặt lại mã PIN cho người khác.',
+      };
+    }
 
     const previousMembers = membersRef.current;
     const nowIso = new Date().toISOString();
     const updatedList = deduplicateMembersById(
       previousMembers.map((m) =>
         m.id === targetMember.id
-          ? { ...m, password: cleanPwd, updatedAt: nowIso }
+          ? {
+              ...m,
+              pin: cleanPin,
+              password: cleanPin,
+              hasCustomPin: true,
+              updatedAt: nowIso,
+            }
           : m
       )
     );
@@ -1476,16 +1599,26 @@ export default function App() {
     }
 
     try {
-      await syncUpdateMemberPassword(targetMember, cleanPwd);
+      const syncResult = await syncUpdateMemberPin(targetMember, cleanPin);
       setSupabaseError(null);
+      const auditDetails = isSelfChange
+        ? buildSelfPinChangeAuditMessage()
+        : buildAdminResetPinAuditMessage(
+            targetMember,
+            cleanPin === DEFAULT_MEMBER_PIN
+          );
       logAudit(
         'update',
         'member',
         targetMember.id,
         targetMember.name,
-        `Đổi mật khẩu mới cho tài khoản "${targetMember.name}" (@${targetMember.username}) và đồng bộ lên Supabase`
+        auditDetails
       );
-      return true;
+      return {
+        ok: true,
+        missingPinColumn: syncResult.missingPinColumn,
+        sqlHelper: syncResult.sqlHelper,
+      };
     } catch (err) {
       membersRef.current = previousMembers;
       setMembers(previousMembers);
@@ -1497,11 +1630,42 @@ export default function App() {
           setCurrentUser(revertedSelf);
         }
       }
-      setSupabaseError(
-        formatSupabaseError(err, 'Lỗi cập nhật mật khẩu mới lên Supabase')
+      const errMsg = formatSupabaseError(
+        err,
+        'Lỗi cập nhật mã PIN mới lên Supabase'
       );
-      return false;
+      setSupabaseError(errMsg);
+      return { ok: false, error: errMsg };
     }
+  };
+
+  const handleSelfChangePin = async (
+    newPin: string
+  ): Promise<ChangePinActionResult> => {
+    const activeUser = currentUserRef.current ?? currentUser;
+    if (!activeUser) {
+      return { ok: false, error: 'Chưa xác định tài khoản đang đăng nhập.' };
+    }
+    return handleUpdateMemberPinInternal(activeUser, newPin, true);
+  };
+
+  const handleAdminResetMemberPin = async (
+    targetMember: TeamMember,
+    newPin: string
+  ): Promise<ChangePinActionResult> => {
+    return handleUpdateMemberPinInternal(targetMember, newPin, false);
+  };
+
+  const handleUpdateMemberPassword = async (
+    targetMember: TeamMember,
+    newPassword: string
+  ): Promise<boolean> => {
+    const res = await handleUpdateMemberPinInternal(
+      targetMember,
+      newPassword,
+      Boolean(currentUserRef.current && currentUserRef.current.id === targetMember.id)
+    );
+    return res.ok;
   };
 
   const handleUpdateMembers = async (
@@ -3115,17 +3279,19 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex bg-slate-50/70 text-slate-900">
+    <div className="min-h-screen flex bg-[#F4F7FA] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 transition-colors">
       <Sidebar
         activeSection={activeSection}
         isCollapsed={isSidebarCollapsed}
         isMobileOpen={isMobileMenuOpen}
         memberCount={members.length}
+        isSupabaseConnected={isSupabaseConnected}
         currentUser={currentUser}
         onSelectSection={setActiveSection}
         onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
         onCloseMobile={() => setIsMobileMenuOpen(false)}
         onOpenTeamModal={() => setIsTeamModalOpen(true)}
+        onOpenChangePinModal={() => setIsChangePinModalOpen(true)}
         onOpenUserSwitchModal={() => setIsUserSwitchModalOpen(true)}
         onLogout={handleLogout}
       />
@@ -3133,10 +3299,31 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col">
         <Header
           activeSection={activeSection}
+          activeSubCrumb={
+            activeSection === 'settings' && isUserAdmin(currentUser)
+              ? SETTINGS_TAB_LABELS[activeSettingsTab]
+              : undefined
+          }
           isDriveConnected={Boolean(driveAccessToken)}
           currentUser={currentUser}
+          uiPreferences={uiPreferences}
+          onNavigate={setActiveSection}
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
+          onOpenChangePinModal={() => setIsChangePinModalOpen(true)}
+          onOpenAppearanceSettings={() => {
+            setSettingsRequestedTab('appearance');
+            setActiveSection('settings');
+          }}
+          onOpenUserSwitchModal={() => setIsUserSwitchModalOpen(true)}
+          onLogout={handleLogout}
           onQuickAdd={handleQuickAdd}
+          onQuickCreateTask={() => handleOpenAddModal()}
+          onQuickCreateIncident={() => {
+            setEditingIncident(null);
+            setIncidentDefaultMachineId(undefined);
+            setIsIncidentModalOpen(true);
+          }}
+          onQuickCreateOvertime={() => setActiveSection('overtime')}
         />
 
         <main className="flex-1 w-full max-w-[1600px] mx-auto px-3 sm:px-6 py-4 md:py-6 pb-24 md:pb-6 space-y-4 md:space-y-5">
@@ -3472,7 +3659,7 @@ export default function App() {
             />
           )}
 
-          {activeSection === 'settings' && isUserAdmin(currentUser) && (
+          {activeSection === 'settings' && (
             <SystemSettingsView
               currentUser={currentUser}
               members={members}
@@ -3484,6 +3671,12 @@ export default function App() {
               auditLogs={auditLogs}
               driveAccessToken={driveAccessToken}
               isSupabaseConnected={isSupabaseConnected}
+              uiPreferences={uiPreferences}
+              isSyncingUiPrefs={isSyncingUiPrefs}
+              uiPrefsSyncStatus={uiPrefsSyncStatus}
+              onUpdateUiPreferences={handleUpdateUiPreferences}
+              onResetUiPreferences={handleResetUiPreferences}
+              onActiveTabChange={setActiveSettingsTab}
               requestedTab={settingsRequestedTab}
               onConsumeRequestedTab={() => setSettingsRequestedTab(null)}
               onSupabaseConfigSaved={() => {
@@ -3632,6 +3825,14 @@ export default function App() {
         onClose={() => setIsTeamModalOpen(false)}
         onUpdateMembers={handleUpdateMembers}
         onUpdatePassword={handleUpdateMemberPassword}
+        onUpdatePin={handleAdminResetMemberPin}
+      />
+
+      <ChangePinModal
+        isOpen={isChangePinModalOpen}
+        currentUser={currentUser}
+        onClose={() => setIsChangePinModalOpen(false)}
+        onSubmitNewPin={handleSelfChangePin}
       />
 
       <DeleteConfirmModal

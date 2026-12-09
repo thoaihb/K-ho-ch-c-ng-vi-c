@@ -240,10 +240,10 @@ export function DashboardView({
             <button
               type="button"
               onClick={onOpenAddTask}
-              className="h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+              className="btn-accent h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
-              <span>+ Thêm công việc</span>
+              <span>Thêm công việc</span>
             </button>
           )}
 
@@ -251,10 +251,10 @@ export function DashboardView({
             <button
               type="button"
               onClick={onOpenAddIncident}
-              className="h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600"
+              className="h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-950/80 border border-amber-200/90 dark:border-amber-800/70 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600"
             >
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
-              <span>+ Báo sự cố mới</span>
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+              <span>Báo sự cố mới</span>
             </button>
           )}
 
@@ -262,9 +262,9 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => onNavigate('overtime')}
-              className="h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-600"
+              className="h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-600"
             >
-              <Clock className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+              <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
               <span>Chấm giờ tăng ca</span>
             </button>
           )}
@@ -273,19 +273,19 @@ export function DashboardView({
             onClick={() => void handleCopyDashboardZaloReport()}
             className={`h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
               copiedZaloReport
-                ? 'text-emerald-800 bg-emerald-50 border-emerald-300 focus-visible:outline-emerald-600'
-                : 'text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border-indigo-200 focus-visible:outline-indigo-600'
+                ? 'text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-800 focus-visible:outline-emerald-600'
+                : 'text-indigo-800 dark:text-indigo-300 bg-indigo-50/90 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-950/80 border-indigo-200/90 dark:border-indigo-800/70 focus-visible:outline-indigo-600'
             }`}
             title="Copy nhanh báo cáo tổng hợp ngày (tiến độ, sự cố, linh kiện cần mua bù) để dán vào nhóm Zalo"
           >
             {copiedZaloReport ? (
               <>
-                <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                 <span>Đã copy báo cáo Zalo</span>
               </>
             ) : (
               <>
-                <Copy className="w-3.5 h-3.5 text-indigo-700" aria-hidden="true" />
+                <Copy className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
                 <span>Copy báo cáo nhanh Zalo</span>
               </>
             )}
@@ -302,21 +302,27 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate('workplan')}
-          className="text-left bg-white hover:bg-blue-50/40 border border-slate-200/80 hover:border-blue-300 rounded-xl p-4 shadow-xs transition-all cursor-pointer flex items-start justify-between gap-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+          className="text-left bg-white dark:bg-[#111827] hover:border-blue-300 dark:hover:border-blue-700 border border-slate-200/90 dark:border-slate-800 rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:shadow-sm transition-all cursor-pointer flex items-start justify-between gap-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
         >
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-600">
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               Việc của tôi chưa xong
             </p>
-            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-blue-700">
+            <p className="mt-2 text-3xl font-extrabold font-mono tabular-nums text-slate-900 dark:text-slate-50 leading-none">
               {metrics.myUnfinishedCount}
             </p>
-            <p className="mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
-              {metrics.myInProgressCount} đang thực hiện · {metrics.myPausedCount}{' '}
-              tạm dừng
-            </p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-mono tabular-nums">
+                {metrics.myInProgressCount} đang thực hiện
+              </span>
+              {metrics.myPausedCount > 0 && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono tabular-nums">
+                  {metrics.myPausedCount} tạm dừng
+                </span>
+              )}
+            </div>
           </div>
-          <span className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200/80 text-blue-700 flex items-center justify-center shrink-0">
+          <span className="w-11 h-11 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
             <ClipboardList className="w-5 h-5" aria-hidden="true" />
           </span>
         </button>
@@ -325,48 +331,42 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate('workplan')}
-          className={`text-left rounded-xl p-4 shadow-xs border transition-all cursor-pointer flex items-start justify-between gap-3 focus-visible:outline-2 focus-visible:outline-offset-2 ${
+          className={`text-left rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:shadow-sm border transition-all cursor-pointer flex items-start justify-between gap-3 focus-visible:outline-2 focus-visible:outline-offset-2 ${
             metrics.workshopOverdueCount > 0
-              ? 'bg-red-50/70 hover:bg-red-50 border-red-300 text-red-900 focus-visible:outline-red-600'
-              : 'bg-white hover:bg-emerald-50/40 border-slate-200/80 hover:border-emerald-300 focus-visible:outline-emerald-600'
+              ? 'bg-white dark:bg-[#111827] border-rose-200 dark:border-rose-900/70 hover:border-rose-300 focus-visible:outline-rose-600'
+              : 'bg-white dark:bg-[#111827] border-slate-200/90 dark:border-slate-800 hover:border-emerald-300 focus-visible:outline-emerald-600'
           }`}
         >
           <div className="min-w-0">
-            <p
-              className={`text-xs font-semibold ${
-                metrics.workshopOverdueCount > 0
-                  ? 'text-red-800'
-                  : 'text-slate-600'
-              }`}
-            >
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               Công việc quá hạn toàn xưởng
             </p>
             <p
-              className={`mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums ${
+              className={`mt-2 text-3xl font-extrabold font-mono tabular-nums leading-none ${
                 metrics.workshopOverdueCount > 0
-                  ? 'text-red-700'
-                  : 'text-emerald-700'
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-emerald-600 dark:text-emerald-400'
               }`}
             >
               {metrics.workshopOverdueCount}
             </p>
-            <p
-              className={`mt-1.5 text-xs font-medium ${
-                metrics.workshopOverdueCount > 0
-                  ? 'text-red-700'
-                  : 'text-emerald-700'
-              }`}
-            >
-              {metrics.workshopOverdueCount > 0
-                ? 'Cần ưu tiên xử lý ngay'
-                : 'Toàn xưởng đang đúng hạn'}
-            </p>
+            <div className="mt-2.5">
+              {metrics.workshopOverdueCount > 0 ? (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300">
+                  Cần ưu tiên xử lý ngay
+                </span>
+              ) : (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                  Hoàn thành đúng tiến độ
+                </span>
+              )}
+            </div>
           </div>
           <span
-            className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+            className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${
               metrics.workshopOverdueCount > 0
-                ? 'bg-red-100 border-red-200 text-red-700'
-                : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
+                : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
             }`}
           >
             {metrics.workshopOverdueCount > 0 ? (
@@ -381,49 +381,48 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate('incidents')}
-          className={`text-left rounded-xl p-4 shadow-xs border transition-all cursor-pointer flex items-start justify-between gap-3 focus-visible:outline-2 focus-visible:outline-offset-2 ${
+          className={`text-left rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:shadow-sm border transition-all cursor-pointer flex items-start justify-between gap-3 focus-visible:outline-2 focus-visible:outline-offset-2 ${
             metrics.criticalUnresolvedIncidentsCount > 0
-              ? 'bg-white hover:bg-red-50/40 border-red-300 focus-visible:outline-red-600'
-              : 'bg-white hover:bg-amber-50/40 border-slate-200/80 hover:border-amber-300 focus-visible:outline-amber-600'
+              ? 'bg-white dark:bg-[#111827] border-rose-200 dark:border-rose-900/70 hover:border-rose-300 focus-visible:outline-rose-600'
+              : 'bg-white dark:bg-[#111827] border-slate-200/90 dark:border-slate-800 hover:border-amber-300 focus-visible:outline-amber-600'
           }`}
         >
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-600">
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               Sự cố nghiêm trọng / Chờ xử lý
             </p>
             <p
-              className={`mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums ${
+              className={`mt-2 text-3xl font-extrabold font-mono tabular-nums leading-none ${
                 metrics.criticalUnresolvedIncidentsCount > 0
-                  ? 'text-red-700'
+                  ? 'text-rose-600 dark:text-rose-400'
                   : metrics.unresolvedIncidentsCount > 0
-                  ? 'text-amber-700'
-                  : 'text-emerald-700'
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-emerald-600 dark:text-emerald-400'
               }`}
             >
               {metrics.unresolvedIncidentsCount}
             </p>
-            <p className="mt-1.5 text-xs font-mono tabular-nums">
+            <div className="mt-2.5">
               {metrics.criticalUnresolvedIncidentsCount > 0 ? (
-                <span className="font-bold text-red-700">
-                  {metrics.criticalUnresolvedIncidentsCount} Lỗi nghiêm trọng
-                  chưa đóng
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-mono tabular-nums">
+                  {metrics.criticalUnresolvedIncidentsCount} lỗi nghiêm trọng
                 </span>
               ) : metrics.unresolvedIncidentsCount > 0 ? (
-                <span className="text-amber-700 font-medium">
-                  Đang xử lý / theo dõi thêm
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+                  Đang xử lý / theo dõi
                 </span>
               ) : (
-                <span className="text-emerald-700 font-medium">
-                  Không có sự cố tồn đọng
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                  Vận hành ổn định
                 </span>
               )}
-            </p>
+            </div>
           </div>
           <span
-            className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+            className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${
               metrics.criticalUnresolvedIncidentsCount > 0
-                ? 'bg-red-50 border-red-200 text-red-700'
-                : 'bg-amber-50 border-amber-200 text-amber-700'
+                ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
+                : 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
             }`}
           >
             <Wrench className="w-5 h-5" aria-hidden="true" />
@@ -434,27 +433,33 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate('spare-parts')}
-          className="text-left bg-white hover:bg-amber-50/40 border border-slate-200/80 hover:border-amber-300 rounded-xl p-4 shadow-xs transition-all cursor-pointer flex items-start justify-between gap-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600"
+          className="text-left bg-white dark:bg-[#111827] hover:border-amber-300 dark:hover:border-amber-700 border border-slate-200/90 dark:border-slate-800 rounded-xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:shadow-sm transition-all cursor-pointer flex items-start justify-between gap-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600"
         >
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-600">
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               Linh kiện sắp hết / Hết hàng
             </p>
             <p
-              className={`mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums ${
+              className={`mt-2 text-3xl font-extrabold font-mono tabular-nums leading-none ${
                 metrics.lowStockSparePartsCount > 0
-                  ? 'text-amber-700'
-                  : 'text-emerald-700'
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-emerald-600 dark:text-emerald-400'
               }`}
             >
               {metrics.lowStockSparePartsCount}
             </p>
-            <p className="mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
-              {metrics.outOfStockSparePartsCount} hết hàng ·{' '}
-              {metrics.lowOnlySparePartsCount} dưới định mức
-            </p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              {metrics.outOfStockSparePartsCount > 0 && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-mono tabular-nums">
+                  {metrics.outOfStockSparePartsCount} hết hàng
+                </span>
+              )}
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 font-mono tabular-nums">
+                {metrics.lowOnlySparePartsCount} sắp hết hàng
+              </span>
+            </div>
           </div>
-          <span className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+          <span className="w-11 h-11 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
             <Archive className="w-5 h-5" aria-hidden="true" />
           </span>
         </button>
@@ -541,7 +546,7 @@ export function DashboardView({
                             <button
                               type="button"
                               onClick={() => onOpenMachineDetail(linkedMachine)}
-                              className="text-left text-sm font-semibold text-blue-700 hover:text-blue-900 hover:underline cursor-pointer truncate max-w-full"
+                              className="text-left text-sm font-semibold text-blue-700 dark:text-sky-400 hover:text-blue-900 dark:hover:text-sky-300 hover:underline cursor-pointer truncate max-w-full"
                               title="Xem hồ sơ tổng hợp của máy"
                             >
                               {linkedMachine.name}
@@ -550,12 +555,12 @@ export function DashboardView({
                             <button
                               type="button"
                               onClick={() => onEditTask(task)}
-                              className="text-left text-sm font-semibold text-slate-900 hover:text-blue-700 hover:underline cursor-pointer truncate max-w-full"
+                              className="text-left text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-700 dark:hover:text-sky-400 hover:underline cursor-pointer truncate max-w-full"
                             >
                               {task.mainContent}
                             </button>
                           ) : (
-                            <span className="text-sm font-semibold text-slate-900 truncate max-w-full">
+                            <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate max-w-full">
                               {task.mainContent}
                             </span>
                           )}
@@ -586,14 +591,17 @@ export function DashboardView({
                               {pct}%
                             </span>
                           </div>
-                          <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                          <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                             <div
                               className={`h-full rounded-full transition-all ${
-                                bucket === 'overdue'
-                                  ? 'bg-red-600'
-                                  : 'bg-blue-600'
+                                bucket === 'overdue' ? 'bg-rose-600' : ''
                               }`}
-                              style={{ width: `${pct}%` }}
+                              style={{
+                                width: `${pct}%`,
+                                ...(bucket === 'overdue'
+                                  ? {}
+                                  : { backgroundColor: 'var(--primary-color)' }),
+                              }}
                             />
                           </div>
                         </div>
@@ -604,7 +612,7 @@ export function DashboardView({
                               type="button"
                               onClick={() => onQuickCompleteTask(task)}
                               title="Đánh dấu hoàn thành 100%"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 border border-emerald-200 dark:border-emerald-800/80 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                             >
                               <Check className="w-3.5 h-3.5" aria-hidden="true" />
                               <span>Xong</span>
@@ -614,7 +622,7 @@ export function DashboardView({
                               onClick={() => onEditTask(task)}
                               aria-label={`Chỉnh sửa "${task.mainContent}"`}
                               title="Chỉnh sửa công việc"
-                              className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+                              className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-blue-700 dark:hover:text-sky-300 hover:bg-blue-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors cursor-pointer"
                             >
                               <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>

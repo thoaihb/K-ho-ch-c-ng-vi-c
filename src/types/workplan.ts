@@ -1,3 +1,5 @@
+import type { UiPreferences } from '../utils/uiPreferences';
+
 export type TaskStatus = 'Đang thực hiện' | 'Hoàn thành' | 'Tạm dừng';
 
 export const TASK_STATUSES: readonly TaskStatus[] = [
@@ -78,7 +80,9 @@ export interface TeamMember {
   name: string;
   role: string;
   username: string;
+  pin?: string;
   password?: string;
+  hasCustomPin?: boolean;
   email?: string;
   phone?: string;
   address?: string;
@@ -88,6 +92,7 @@ export interface TeamMember {
   isLocked?: boolean;
   avatarColor?: string;
   permissions?: Partial<UserPermissions>;
+  uiPreferences?: UiPreferences;
   createdAt?: string;
   updatedAt?: string;
 }

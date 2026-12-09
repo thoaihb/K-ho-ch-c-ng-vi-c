@@ -19,22 +19,22 @@ export function SummaryStrip({ stats }: SummaryStripProps) {
       className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5"
     >
       {/* Thẻ 1 – Tổng hạng mục & Tiến độ trung bình */}
-      <div className="bg-gradient-to-br from-slate-50 to-indigo-50/70 border border-indigo-200/70 rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-2.5 sm:gap-3">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200/90 dark:border-slate-800 rounded-xl p-3 sm:p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between gap-2.5 sm:gap-3">
         <div className="flex items-start justify-between gap-1.5 sm:gap-2">
           <div className="min-w-0">
-            <p className="text-[11px] sm:text-xs font-semibold text-slate-600 leading-tight">
+            <p className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight">
               Tổng hạng mục
             </p>
-            <p className="mt-1 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900 leading-none">
+            <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-slate-900 dark:text-slate-50 leading-none">
               {stats.total}
             </p>
             <div className="mt-1.5 sm:hidden">
               {stats.overdue > 0 ? (
-                <span className="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-red-100 border border-red-200 text-red-700 font-mono tabular-nums whitespace-nowrap">
+                <span className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-mono tabular-nums whitespace-nowrap">
                   {stats.overdue} quá hạn
                 </span>
               ) : (
-                <span className="inline-block text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-100/70 border border-emerald-200 text-emerald-700 whitespace-nowrap">
+                <span className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
                   Đúng hạn
                 </span>
               )}
@@ -43,93 +43,104 @@ export function SummaryStrip({ stats }: SummaryStripProps) {
           <div className="flex items-center gap-2 shrink-0">
             <div className="hidden sm:block">
               {stats.overdue > 0 ? (
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-100 border border-red-200 text-red-700 font-mono tabular-nums whitespace-nowrap">
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-mono tabular-nums whitespace-nowrap">
                   {stats.overdue} quá hạn
                 </span>
               ) : (
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-100/70 border border-emerald-200 text-emerald-700 whitespace-nowrap">
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
                   Đúng hạn
                 </span>
               )}
             </div>
-            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-indigo-100/80 border border-indigo-200/60 text-indigo-700 flex items-center justify-center shrink-0 shadow-xs">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
               <ClipboardList className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
             </div>
           </div>
         </div>
 
-        <div className="space-y-1.5 pt-1.5 border-t border-indigo-100/80">
+        <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
           <div className="flex items-center justify-between text-[11px] sm:text-xs gap-1">
-            <span className="text-slate-600 font-medium truncate">Tiến độ TB</span>
+            <span className="text-slate-500 dark:text-slate-400 font-medium truncate">
+              Tiến độ TB
+            </span>
             <span
               data-testid="average-progress-value"
-              className="font-mono tabular-nums font-bold text-slate-900 shrink-0"
+              className="font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100 shrink-0"
             >
               {stats.averageProgress}%
             </span>
           </div>
           <div
-            className="h-1.5 sm:h-2 w-full bg-slate-200/70 rounded-full overflow-hidden"
+            className="h-1.5 sm:h-2 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden"
             aria-hidden="true"
           >
             <div
-              className="h-full bg-gradient-to-r from-blue-600 to-indigo-600 rounded-full transition-all duration-300"
-              style={{ width: `${stats.averageProgress}%` }}
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${stats.averageProgress}%`,
+                backgroundColor: 'var(--primary-color)',
+              }}
             />
           </div>
         </div>
       </div>
 
       {/* Thẻ 2 – Đang thực hiện */}
-      <div className="bg-gradient-to-br from-blue-50/90 to-sky-50/80 border border-blue-200/80 rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between gap-2">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200/90 dark:border-slate-800 rounded-xl p-3 sm:p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[11px] sm:text-xs font-semibold text-blue-700 leading-tight">
+          <p className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight">
             Đang thực hiện
           </p>
-          <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-blue-700 leading-none">
+          <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-blue-600 dark:text-blue-400 leading-none">
             {stats.inProgress}
           </p>
-          <p className="mt-1.5 text-[11px] sm:text-xs text-blue-600/90 font-medium">
-            Tỷ trọng: <span className="font-mono font-bold">{inProgressPct}%</span>
+          <p className="mt-2">
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-mono tabular-nums">
+              Tỷ trọng {inProgressPct}%
+            </span>
           </p>
         </div>
-        <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-blue-100/80 border border-blue-200/70 text-blue-700 flex items-center justify-center shrink-0 shadow-xs">
+        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
           <Activity className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
         </div>
       </div>
 
       {/* Thẻ 3 – Tạm dừng */}
-      <div className="bg-gradient-to-br from-amber-50/90 to-orange-50/70 border border-amber-200/80 rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between gap-2">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200/90 dark:border-slate-800 rounded-xl p-3 sm:p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[11px] sm:text-xs font-semibold text-amber-700 leading-tight">
+          <p className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight">
             Tạm dừng / Chờ
           </p>
-          <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-amber-700 leading-none">
+          <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-amber-600 dark:text-amber-400 leading-none">
             {stats.paused}
           </p>
-          <p className="mt-1.5 text-[11px] sm:text-xs text-amber-600/90 font-medium">
-            Tỷ trọng: <span className="font-mono font-bold">{pausedPct}%</span>
+          <p className="mt-2">
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 font-mono tabular-nums">
+              Tỷ trọng {pausedPct}%
+            </span>
           </p>
         </div>
-        <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-amber-100/80 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0 shadow-xs">
+        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
           <PauseCircle className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
         </div>
       </div>
 
       {/* Thẻ 4 – Hoàn thành */}
-      <div className="bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border border-emerald-200/80 rounded-xl p-3 sm:p-4 shadow-sm hover:shadow-md transition-all flex items-start justify-between gap-2">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200/90 dark:border-slate-800 rounded-xl p-3 sm:p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[11px] sm:text-xs font-semibold text-emerald-700 leading-tight">
+          <p className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight">
             Đã hoàn thành
           </p>
-          <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-emerald-700 leading-none">
+          <p className="mt-1.5 text-2xl sm:text-3xl font-extrabold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 leading-none">
             {stats.completed}
           </p>
-          <p className="mt-1.5 text-[11px] sm:text-xs text-emerald-600/90 font-medium">
-            Tỷ trọng: <span className="font-mono font-bold">{completedPct}%</span>
+          <p className="mt-2">
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-mono tabular-nums">
+              Tỷ trọng {completedPct}%
+            </span>
           </p>
         </div>
-        <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-emerald-100/80 border border-emerald-200/70 text-emerald-700 flex items-center justify-center shrink-0 shadow-xs">
+        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
           <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
         </div>
       </div>

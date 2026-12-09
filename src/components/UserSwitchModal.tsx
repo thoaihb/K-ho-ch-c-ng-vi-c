@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { TeamMember } from '../types/workplan';
 import { getInitials } from '../utils/rbac';
+import { INVALID_PIN_ERROR_MESSAGE, verifyMemberPin } from '../utils/pinAuth';
 
 interface UserSwitchModalProps {
   isOpen: boolean;
@@ -51,9 +52,8 @@ export function UserSwitchModal({
 
   const handleConfirmSwitch = () => {
     if (!pendingUser) return;
-    const expected = pendingUser.password || '123';
-    if (!currentUser?.isAdmin && password !== expected) {
-      setError('Mật khẩu tài khoản đích không đúng.');
+    if (!currentUser?.isAdmin && !verifyMemberPin(pendingUser, password.trim())) {
+      setError(INVALID_PIN_ERROR_MESSAGE);
       return;
     }
     onSelectUser(pendingUser);
@@ -181,19 +181,20 @@ export function UserSwitchModal({
                 htmlFor="switch-user-pwd"
                 className="block text-xs font-semibold text-slate-700"
               >
-                Nhập mật khẩu cho <strong>{pendingUser.name}</strong>:
+                Nhập mã PIN / mật khẩu cho <strong>{pendingUser.name}</strong>:
               </label>
               <div className="flex gap-2">
                 <input
                   id="switch-user-pwd"
                   type="password"
+                  inputMode="numeric"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') handleConfirmSwitch();
                   }}
-                  placeholder="Mật khẩu tài khoản..."
-                  className="flex-1 h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  placeholder="Nhập mã PIN (mặc định: 1234)..."
+                  className="flex-1 h-9 px-3 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                 />
                 <button
                   type="button"

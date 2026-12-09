@@ -2,6 +2,8 @@ import { FormEvent, useMemo, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  Copy,
+  Database,
   Eye,
   EyeOff,
   KeyRound,
@@ -32,9 +34,17 @@ import {
   getDefaultMemberPermissions,
   getPermissionsPreset,
   getInitials,
+  isUserAdmin,
   moduleSupportsAssignAssignee,
 } from '../utils/rbac';
 import { addTeamMember } from '../utils/workplan';
+import {
+  DEFAULT_MEMBER_PIN,
+  TEAM_MEMBERS_PIN_SQL,
+  resolveEffectiveMemberPin,
+  validateNewPinFormat,
+} from '../utils/pinAuth';
+import { ChangePinActionResult } from './ChangePinModal';
 
 interface TeamModalProps {
   isOpen: boolean;
@@ -49,6 +59,10 @@ interface TeamModalProps {
     member: TeamMember,
     newPassword: string
   ) => Promise<boolean>;
+  onUpdatePin?: (
+    member: TeamMember,
+    newPin: string
+  ) => Promise<ChangePinActionResult>;
 }
 
 type ModalTab = 'accounts' | 'permissions';
@@ -60,6 +74,7 @@ export function TeamModal({
   onClose,
   onUpdateMembers,
   onUpdatePassword,
+  onUpdatePin,
 }: TeamModalProps) {
   const [activeTab, setActiveTab] = useState<ModalTab>('accounts');
 
@@ -67,10 +82,12 @@ export function TeamModal({
   const [newName, setNewName] = useState('');
   const [newRole, setNewRole] = useState('');
   const [newUsername, setNewUsername] = useState('');
-  const [newPassword, setNewPassword] = useState('123');
+  const [newPassword, setNewPassword] = useState(DEFAULT_MEMBER_PIN);
   const [newIsAdmin, setNewIsAdmin] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [missingPinSql, setMissingPinSql] = useState<string | null>(null);
+  const [copiedSql, setCopiedSql] = useState(false);
 
   // Edit Account state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -81,7 +98,7 @@ export function TeamModal({
   // Password visibility map (memberId -> boolean)
   const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
 
-  // Reset password state
+  // Reset PIN state
   const [resetPwdMemberId, setResetPwdMemberId] = useState<string | null>(null);
   const [newCustomPwd, setNewCustomPwd] = useState('');
   const [showNewCustomPwd, setShowNewCustomPwd] = useState(false);
@@ -103,16 +120,33 @@ export function TeamModal({
   if (!isOpen) return null;
 
   const isAtLimit = members.length >= MAX_TEAM_MEMBERS;
-  const isAdmin = currentUser ? currentUser.isAdmin : true;
+  const isAdmin = currentUser ? isUserAdmin(currentUser) : true;
 
   const togglePasswordVisibility = (id: string) => {
     setVisiblePasswords((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleCopySql = async () => {
+    try {
+      await navigator.clipboard.writeText(missingPinSql || TEAM_MEMBERS_PIN_SQL);
+      setCopiedSql(true);
+      window.setTimeout(() => setCopiedSql(false), 2500);
+    } catch {
+      setCopiedSql(false);
+    }
   };
 
   const handleAdd = (e: FormEvent) => {
     e.preventDefault();
     if (!isAdmin) {
       setError('Chỉ Quản trị viên (Admin) mới có quyền thêm tài khoản.');
+      return;
+    }
+
+    const initialPin = newPassword.trim() || DEFAULT_MEMBER_PIN;
+    const pinCheck = validateNewPinFormat(initialPin);
+    if (!pinCheck.ok || !pinCheck.normalizedPin) {
+      setError(pinCheck.error || 'Mã PIN khởi tạo phải từ 4 đến 8 ký tự.');
       return;
     }
 
@@ -123,7 +157,8 @@ export function TeamModal({
       undefined,
       {
         username: newUsername.trim(),
-        password: newPassword.trim() || '123',
+        pin: pinCheck.normalizedPin,
+        password: pinCheck.normalizedPin,
         isAdmin: newIsAdmin,
       }
     );
@@ -141,7 +176,7 @@ export function TeamModal({
     setNewName('');
     setNewRole('');
     setNewUsername('');
-    setNewPassword('123');
+    setNewPassword(DEFAULT_MEMBER_PIN);
     setNewIsAdmin(false);
     setError('');
   };
@@ -224,12 +259,14 @@ export function TeamModal({
     setError('');
   };
 
-  const handleSaveResetPassword = async (id: string) => {
-    const trimmedPwd = newCustomPwd.trim();
-    if (!trimmedPwd) {
-      setError('Mật khẩu mới không được để trống.');
+  const handleSaveResetPassword = async (id: string, overridePin?: string) => {
+    const rawCandidate = overridePin !== undefined ? overridePin : newCustomPwd;
+    const pinCheck = validateNewPinFormat(rawCandidate);
+    if (!pinCheck.ok || !pinCheck.normalizedPin) {
+      setError(pinCheck.error || 'Mã PIN mới phải có từ 4 đến 8 ký tự số/chữ.');
       return;
     }
+    const trimmedPin = pinCheck.normalizedPin;
 
     const target = members.find((m) => m.id === id);
     if (!target) return;
@@ -237,33 +274,58 @@ export function TeamModal({
     setIsSavingPwd(true);
     setError('');
     setSuccessMsg('');
+    setMissingPinSql(null);
     try {
       let ok = true;
-      if (onUpdatePassword) {
-        ok = await onUpdatePassword(target, trimmedPwd);
+      let missingColSql: string | undefined;
+      if (onUpdatePin) {
+        const res = await onUpdatePin(target, trimmedPin);
+        ok = res.ok;
+        if (res.missingPinColumn) {
+          missingColSql = res.sqlHelper || TEAM_MEMBERS_PIN_SQL;
+        }
+        if (!ok && res.error) {
+          setError(res.error);
+          return;
+        }
+      } else if (onUpdatePassword) {
+        ok = await onUpdatePassword(target, trimmedPin);
       } else {
         const updated = members.map((m) =>
           m.id === id
-            ? { ...m, password: trimmedPwd, updatedAt: new Date().toISOString() }
+            ? {
+                ...m,
+                pin: trimmedPin,
+                password: trimmedPin,
+                hasCustomPin: true,
+                updatedAt: new Date().toISOString(),
+              }
             : m
         );
         const res = await onUpdateMembers(updated, {
           action: 'update',
-          details: `Đặt lại mật khẩu cho tài khoản "${target.name}" (@${target.username})`,
+          details: `Quản trị viên đã đặt lại mã PIN đăng nhập cho "${target.name}" (@${target.username})`,
         });
         ok = res !== false;
       }
 
       if (!ok) {
-        setError('Không thể lưu mật khẩu mới lên Supabase. Vui lòng thử lại.');
+        setError('Không thể lưu mã PIN mới lên Supabase. Vui lòng thử lại.');
         return;
       }
 
       setResetPwdMemberId(null);
       setNewCustomPwd('');
       setShowNewCustomPwd(false);
-      setSuccessMsg('Đã lưu mật khẩu mới lên hệ thống!');
-      setTimeout(() => setSuccessMsg(''), 4000);
+      if (missingColSql) {
+        setMissingPinSql(missingColSql);
+      }
+      setSuccessMsg(
+        trimmedPin === DEFAULT_MEMBER_PIN
+          ? `Đã đặt lại mã PIN mặc định (${DEFAULT_MEMBER_PIN}) cho "${target.name}" và đồng bộ lên Supabase!`
+          : `Đã cấp mã PIN mới cho "${target.name}" và đồng bộ lên Supabase!`
+      );
+      window.setTimeout(() => setSuccessMsg(''), 5000);
     } finally {
       setIsSavingPwd(false);
     }
@@ -471,6 +533,48 @@ export function TeamModal({
             </div>
           )}
 
+          {missingPinSql && (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-2 text-xs text-amber-900">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <Database className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <p>
+                    Bảng <code className="font-mono font-semibold">team_members</code> trên Supabase chưa có cột{' '}
+                    <code className="font-mono font-semibold">pin</code> (mã PIN vẫn đã được lưu an toàn qua trường dự phòng). Hãy chạy lệnh SQL sau 1 lần trên Supabase:
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMissingPinSql(null)}
+                  className="text-amber-700 hover:text-amber-900 font-bold cursor-pointer"
+                  aria-label="Đóng thông báo SQL"
+                >
+                  ×
+                </button>
+              </div>
+              <pre className="bg-slate-900 text-emerald-300 text-[11px] font-mono p-2 rounded-md overflow-x-auto select-all whitespace-pre-wrap break-all">
+                {missingPinSql}
+              </pre>
+              <button
+                type="button"
+                onClick={() => void handleCopySql()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 text-[11px] font-semibold cursor-pointer"
+              >
+                {copiedSql ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                    <span>Đã sao chép SQL</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Sao chép lệnh SQL</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+
           {error && (
             <div
               role="alert"
@@ -565,12 +669,13 @@ export function TeamModal({
                         htmlFor="new-member-pwd"
                         className="block text-[11px] font-semibold text-slate-700 mb-1"
                       >
-                        Mật khẩu khởi tạo
+                        Mã PIN khởi tạo (4–8 ký tự)
                       </label>
                       <input
                         id="new-member-pwd"
                         type="text"
-                        placeholder="Mặc định: 123"
+                        maxLength={8}
+                        placeholder={`Mặc định: ${DEFAULT_MEMBER_PIN}`}
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                         disabled={isAtLimit}
@@ -609,7 +714,7 @@ export function TeamModal({
                 <div className="bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-600 grid grid-cols-12 gap-2 items-center">
                   <span className="col-span-4 sm:col-span-3">Thành viên &amp; Vai trò</span>
                   <span className="col-span-3 sm:col-span-2">Tên đăng nhập</span>
-                  <span className="col-span-3 sm:col-span-3">Mật khẩu</span>
+                  <span className="col-span-3 sm:col-span-3">Mã PIN / Mật khẩu</span>
                   <span className="col-span-2 sm:col-span-2 text-center">Trạng thái</span>
                   <span className="hidden sm:block sm:col-span-2 text-right">Thao tác</span>
                 </div>
@@ -684,81 +789,110 @@ export function TeamModal({
                         )}
                       </div>
 
-                      {/* Password (Visible to Admin as requested) */}
+                      {/* PIN / Password (Admin Reset PIN) */}
                       <div className="col-span-3 sm:col-span-3">
                         {isResettingPwd ? (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <div className="relative">
-                              <input
-                                type={showNewCustomPwd ? 'text' : 'password'}
-                                placeholder="Mật khẩu mới..."
-                                value={newCustomPwd}
-                                onChange={(e) => setNewCustomPwd(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    void handleSaveResetPassword(member.id);
-                                  } else if (e.key === 'Escape') {
-                                    setResetPwdMemberId(null);
-                                    setNewCustomPwd('');
-                                    setShowNewCustomPwd(false);
-                                  }
-                                }}
-                                autoFocus
-                                className="h-7 pl-2 pr-6 text-xs border border-emerald-400 rounded w-28 sm:w-32 font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                              />
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <div className="relative">
+                                <input
+                                  type={showNewCustomPwd ? 'text' : 'password'}
+                                  inputMode="numeric"
+                                  maxLength={8}
+                                  placeholder="PIN mới (4–8 ký tự)..."
+                                  value={newCustomPwd}
+                                  onChange={(e) => setNewCustomPwd(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      void handleSaveResetPassword(member.id);
+                                    } else if (e.key === 'Escape') {
+                                      setResetPwdMemberId(null);
+                                      setNewCustomPwd('');
+                                      setShowNewCustomPwd(false);
+                                    }
+                                  }}
+                                  autoFocus
+                                  className="h-7 pl-2 pr-6 text-xs border border-emerald-400 rounded w-32 font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowNewCustomPwd((prev) => !prev)}
+                                  className="absolute right-1 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                                  aria-label={showNewCustomPwd ? 'Ẩn mã PIN' : 'Xem trước mã PIN'}
+                                  title={showNewCustomPwd ? 'Ẩn mã PIN' : 'Xem trước mã PIN'}
+                                >
+                                  {showNewCustomPwd ? (
+                                    <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                                  ) : (
+                                    <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                                  )}
+                                </button>
+                              </div>
                               <button
                                 type="button"
-                                onClick={() => setShowNewCustomPwd((prev) => !prev)}
-                                className="absolute right-1 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
-                                title={showNewCustomPwd ? 'Ẩn mật khẩu' : 'Xem trước mật khẩu'}
+                                disabled={isSavingPwd}
+                                onClick={() => void handleSaveResetPassword(member.id)}
+                                className="h-7 px-2 bg-emerald-600 text-white rounded hover:bg-emerald-700 cursor-pointer inline-flex items-center gap-1 text-[11px] font-semibold disabled:opacity-60"
+                                title="Lưu mã PIN mới lên Supabase"
                               >
-                                {showNewCustomPwd ? (
-                                  <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                                {isSavingPwd ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
                                 ) : (
-                                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <Check className="w-3 h-3" aria-hidden="true" />
                                 )}
+                                <span>Lưu PIN</span>
                               </button>
                             </div>
-                            <button
-                              type="button"
-                              disabled={isSavingPwd}
-                              onClick={() => void handleSaveResetPassword(member.id)}
-                              className="h-7 px-2 bg-emerald-600 text-white rounded hover:bg-emerald-700 cursor-pointer inline-flex items-center gap-1 text-[11px] font-semibold disabled:opacity-60"
-                              title="Lưu mật khẩu mới lên Supabase"
-                            >
-                              {isSavingPwd ? (
-                                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                              ) : (
-                                <Check className="w-3 h-3" aria-hidden="true" />
-                              )}
-                              <span>Lưu MK</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isSavingPwd}
-                              onClick={() => {
-                                setResetPwdMemberId(null);
-                                setNewCustomPwd('');
-                                setShowNewCustomPwd(false);
-                              }}
-                              className="h-7 px-2 text-[11px] font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded cursor-pointer"
-                            >
-                              Hủy
-                            </button>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isSavingPwd}
+                                onClick={() =>
+                                  void handleSaveResetPassword(
+                                    member.id,
+                                    DEFAULT_MEMBER_PIN
+                                  )
+                                }
+                                className="h-6 px-2 text-[10px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                title={`Đặt lại về mã PIN mặc định ${DEFAULT_MEMBER_PIN}`}
+                              >
+                                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                                <span>Về mặc định ({DEFAULT_MEMBER_PIN})</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSavingPwd}
+                                onClick={() => {
+                                  setResetPwdMemberId(null);
+                                  setNewCustomPwd('');
+                                  setShowNewCustomPwd(false);
+                                }}
+                                className="h-6 px-2 text-[10px] font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded cursor-pointer"
+                              >
+                                Hủy
+                              </button>
+                            </div>
                           </div>
                         ) : (
-                          <div className="flex items-center gap-1.5 font-mono text-xs text-slate-700">
+                          <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-slate-700">
                             {isAdmin ? (
                               <>
                                 <span className="font-semibold select-all">
-                                  {showPwd ? member.password || '123' : '••••••'}
+                                  {showPwd
+                                    ? resolveEffectiveMemberPin(member)
+                                    : '••••'}
                                 </span>
                                 <button
                                   type="button"
                                   onClick={() => togglePasswordVisibility(member.id)}
                                   className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
-                                  title={showPwd ? 'Ẩn mật khẩu' : 'Hiển thị mật khẩu'}
+                                  aria-label={
+                                    showPwd
+                                      ? `Ẩn mã PIN của ${member.name}`
+                                      : `Hiển thị mã PIN của ${member.name}`
+                                  }
+                                  title={showPwd ? 'Ẩn mã PIN' : 'Hiển thị mã PIN'}
                                 >
                                   {showPwd ? (
                                     <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
@@ -774,13 +908,15 @@ export function TeamModal({
                                     setShowNewCustomPwd(false);
                                     setError('');
                                   }}
-                                  className="text-[10px] text-blue-600 hover:text-blue-800 underline cursor-pointer whitespace-nowrap ml-1"
+                                  aria-label={`Đặt lại PIN cho ${member.name}`}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-sans font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors cursor-pointer whitespace-nowrap"
                                 >
-                                  Đổi MK
+                                  <KeyRound className="w-3 h-3" aria-hidden="true" />
+                                  <span>Đặt lại PIN</span>
                                 </button>
                               </>
                             ) : (
-                              <span className="text-slate-400">••••••</span>
+                              <span className="text-slate-400">••••</span>
                             )}
                           </div>
                         )}

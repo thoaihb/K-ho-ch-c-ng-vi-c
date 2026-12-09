@@ -50,6 +50,16 @@ import {
 } from '../utils/materialExcel';
 import { clampProgress, deduplicateMembersById, getTodayIsoDate } from '../utils/workplan';
 import {
+  DEFAULT_MEMBER_PIN,
+  TEAM_MEMBERS_PIN_SQL,
+  resolveEffectiveMemberPin,
+} from '../utils/pinAuth';
+import {
+  TEAM_MEMBERS_UI_PREFS_SQL,
+  UiPreferences,
+  normalizeUiPreferences,
+} from '../utils/uiPreferences';
+import {
   extractGoogleDriveFileId,
   getGoogleDriveDirectImageUrl,
   getGoogleDriveDownloadUrl,
@@ -96,12 +106,15 @@ export interface SupabaseFetchResult {
   data: WorkspaceSnapshot;
 }
 
+export { TEAM_MEMBERS_PIN_SQL };
+
 export interface TeamMemberRow {
   id: string;
   name: string;
   role: string;
   employee_code?: string;
   username?: string;
+  pin?: string | null;
   password?: string;
   email?: string;
   phone?: string;
@@ -112,6 +125,7 @@ export interface TeamMemberRow {
   is_admin?: boolean;
   is_locked?: boolean;
   permissions?: unknown;
+  ui_preferences?: unknown;
   created_at?: string;
   updated_at?: string;
 }
@@ -223,7 +237,9 @@ export function mapMemberFromRow(row: TeamMemberRow, index = 0): TeamMember {
     name: row.name,
     role: row.role || 'Kỹ sư Tự động hóa',
     username: row.id,
-    password: '123',
+    pin: DEFAULT_MEMBER_PIN,
+    password: DEFAULT_MEMBER_PIN,
+    hasCustomPin: false,
     isAdmin: false,
     isLocked: false,
     avatarColor: '#2563EB',
@@ -235,13 +251,15 @@ export function mapMemberToRow(member: TeamMember): TeamMemberRow {
   const cleanRole =
     parseMemberRoleAndMeta(member.role).role || 'Kỹ sư Tự động hóa';
   const { cleanPermissions } = extractMemberPermMeta(member.permissions);
+  const effectivePin = resolveEffectiveMemberPin(member);
   return {
     id: member.id,
     name: member.name.trim(),
     role: cleanRole,
     employee_code: member.employeeCode || undefined,
     username: member.username || undefined,
-    password: member.password || '123',
+    pin: effectivePin,
+    password: effectivePin,
     email: member.email || undefined,
     phone: member.phone || '',
     address: member.address || '',
@@ -251,6 +269,9 @@ export function mapMemberToRow(member: TeamMember): TeamMemberRow {
     is_admin: Boolean(member.isAdmin),
     is_locked: Boolean(member.isLocked),
     permissions: cleanPermissions || {},
+    ...(member.uiPreferences
+      ? { ui_preferences: normalizeUiPreferences(member.uiPreferences) }
+      : {}),
     updated_at: new Date().toISOString(),
   };
 }
@@ -1345,7 +1366,9 @@ export function buildMemberFallbackMeta(
   includePermissions: boolean
 ): MemberRoleMetaPayload {
   const meta: MemberRoleMetaPayload = {};
-  if (skippedCols.has('password')) meta.password = member.password || '123';
+  const effectivePin = resolveEffectiveMemberPin(member);
+  if (skippedCols.has('pin')) meta.pin = effectivePin;
+  if (skippedCols.has('password')) meta.password = effectivePin;
   if (skippedCols.has('username')) meta.username = member.username;
   if (skippedCols.has('employee_code')) meta.employeeCode = member.employeeCode;
   if (skippedCols.has('is_admin')) meta.isAdmin = Boolean(member.isAdmin);
@@ -1356,6 +1379,9 @@ export function buildMemberFallbackMeta(
   if (skippedCols.has('address')) meta.address = member.address;
   if (skippedCols.has('avatar_url')) meta.avatarUrl = member.avatarUrl;
   if (skippedCols.has('avatar_color')) meta.avatarColor = member.avatarColor;
+  if (skippedCols.has('ui_preferences') && member.uiPreferences) {
+    meta.uiPreferences = normalizeUiPreferences(member.uiPreferences);
+  }
   if (includePermissions && skippedCols.has('permissions')) {
     meta.permissions = member.permissions;
   }
@@ -1419,6 +1445,7 @@ async function upsertMemberRowsResilient(
 
   // Final guaranteed minimal-table fallback (id, name, role with full metadata marker)
   const fallbackSkipped = new Set<string>([
+    'pin',
     'password',
     'username',
     'employee_code',
@@ -1431,6 +1458,7 @@ async function upsertMemberRowsResilient(
     'avatar_url',
     'avatar_color',
     'permissions',
+    'ui_preferences',
   ]);
   const baseRows = members.map((m) => ({
     id: m.id,
@@ -1491,28 +1519,37 @@ export async function syncSaveSingleMember(member: TeamMember): Promise<void> {
   );
 }
 
-export async function syncUpdateMemberPassword(
-  member: TeamMember,
-  nextPassword: string
-): Promise<'column' | 'permissions_meta' | 'role_meta' | 'upserted' | 'local'> {
-  const client = getSupabaseClient();
-  if (!client) return 'local';
+export interface PinUpdateSyncResult {
+  mode: 'pin_column' | 'password_column' | 'permissions_meta' | 'role_meta' | 'upserted' | 'local';
+  missingPinColumn: boolean;
+  sqlHelper?: string;
+}
 
-  const cleanPwd = nextPassword.trim();
+export async function syncUpdateMemberPin(
+  member: TeamMember,
+  nextPin: string
+): Promise<PinUpdateSyncResult> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { mode: 'local', missingPinColumn: false };
+  }
+
+  const cleanPin = nextPin.trim();
   const cleanRole =
     parseMemberRoleAndMeta(member.role).role || 'Kỹ sư Tự động hóa';
   const { cleanPermissions } = extractMemberPermMeta(member.permissions);
   const nowIso = new Date().toISOString();
 
   let updatePayload: Record<string, unknown> = {
-    password: cleanPwd,
+    pin: cleanPin,
+    password: cleanPin,
     role: cleanRole,
     permissions: cleanPermissions ?? {},
     updated_at: nowIso,
   };
   const skippedCols = new Set<string>();
 
-  for (let attempt = 0; attempt < 6; attempt++) {
+  for (let attempt = 0; attempt < 8; attempt++) {
     const { data, error } = await client
       .from('team_members')
       .update(updatePayload)
@@ -1520,19 +1557,41 @@ export async function syncUpdateMemberPassword(
       .select('id');
 
     if (!error) {
+      const missingPinColumn = skippedCols.has('pin');
+      const sqlHelper = missingPinColumn ? TEAM_MEMBERS_PIN_SQL : undefined;
       if (Array.isArray(data) && data.length > 0) {
-        if (!skippedCols.has('password')) return 'column';
-        return skippedCols.has('permissions')
-          ? 'role_meta'
-          : 'permissions_meta';
+        if (!missingPinColumn) {
+          return { mode: 'pin_column', missingPinColumn: false };
+        }
+        if (!skippedCols.has('password')) {
+          return { mode: 'password_column', missingPinColumn: true, sqlHelper };
+        }
+        return {
+          mode: skippedCols.has('permissions') ? 'role_meta' : 'permissions_meta',
+          missingPinColumn: true,
+          sqlHelper,
+        };
       }
-      // Member row didn't exist in Supabase yet -> upsert full record with new password
+      // Member row didn't exist in Supabase yet -> upsert full record with new PIN
       await upsertMemberRowsResilient(
         client,
-        [{ ...member, role: cleanRole, password: cleanPwd, updatedAt: nowIso }],
-        'Lỗi cập nhật mật khẩu lên Supabase'
+        [
+          {
+            ...member,
+            role: cleanRole,
+            pin: cleanPin,
+            password: cleanPin,
+            hasCustomPin: true,
+            updatedAt: nowIso,
+          },
+        ],
+        'Lỗi cập nhật mã PIN lên Supabase'
       );
-      return 'upserted';
+      return {
+        mode: 'upserted',
+        missingPinColumn,
+        sqlHelper,
+      };
     }
 
     const missingCol = extractMissingMemberColumn(error);
@@ -1542,7 +1601,7 @@ export async function syncUpdateMemberPassword(
       ['id', 'name', 'role'].includes(missingCol)
     ) {
       throw new Error(
-        formatSupabaseError(error, 'Lỗi cập nhật mật khẩu lên Supabase')
+        formatSupabaseError(error, 'Lỗi cập nhật mã PIN lên Supabase')
       );
     }
 
@@ -1550,15 +1609,23 @@ export async function syncUpdateMemberPassword(
     const nextPayload: Record<string, unknown> = { ...updatePayload };
     delete nextPayload[missingCol];
 
-    if (skippedCols.has('password')) {
+    if (skippedCols.has('pin') || skippedCols.has('password')) {
+      const metaPatch: MemberRoleMetaPayload = {};
+      if (skippedCols.has('pin')) metaPatch.pin = cleanPin;
+      if (skippedCols.has('password')) metaPatch.password = cleanPin;
+      if (member.uiPreferences) {
+        metaPatch.uiPreferences = normalizeUiPreferences(member.uiPreferences);
+      }
+
       if (!skippedCols.has('permissions')) {
         nextPayload.role = cleanRole;
-        nextPayload.permissions = attachMemberPermMeta(cleanPermissions, {
-          password: cleanPwd,
-        });
+        nextPayload.permissions = attachMemberPermMeta(
+          cleanPermissions,
+          metaPatch
+        );
       } else {
         nextPayload.role = encodeMemberRoleWithMeta(cleanRole, {
-          password: cleanPwd,
+          ...metaPatch,
           username: member.username,
           employeeCode: member.employeeCode,
           isAdmin: member.isAdmin,
@@ -1572,12 +1639,16 @@ export async function syncUpdateMemberPassword(
 
   // Final guaranteed fallback via role column
   const encodedRole = encodeMemberRoleWithMeta(cleanRole, {
-    password: cleanPwd,
+    pin: cleanPin,
+    password: cleanPin,
     username: member.username,
     employeeCode: member.employeeCode,
     isAdmin: member.isAdmin,
     isLocked: member.isLocked,
     status: member.status,
+    ...(member.uiPreferences
+      ? { uiPreferences: normalizeUiPreferences(member.uiPreferences) }
+      : {}),
   });
   const { data: finalData, error: finalErr } = await client
     .from('team_members')
@@ -1586,18 +1657,157 @@ export async function syncUpdateMemberPassword(
     .select('id');
   if (finalErr) {
     throw new Error(
-      formatSupabaseError(finalErr, 'Lỗi cập nhật mật khẩu lên Supabase')
+      formatSupabaseError(finalErr, 'Lỗi cập nhật mã PIN lên Supabase')
     );
   }
+  const missingPinColumn = skippedCols.has('pin');
+  const sqlHelper = missingPinColumn ? TEAM_MEMBERS_PIN_SQL : undefined;
   if (!finalData || finalData.length === 0) {
     await upsertMemberRowsResilient(
       client,
-      [{ ...member, role: cleanRole, password: cleanPwd, updatedAt: nowIso }],
-      'Lỗi cập nhật mật khẩu lên Supabase'
+      [
+        {
+          ...member,
+          role: cleanRole,
+          pin: cleanPin,
+          password: cleanPin,
+          hasCustomPin: true,
+          updatedAt: nowIso,
+        },
+      ],
+      'Lỗi cập nhật mã PIN lên Supabase'
     );
-    return 'upserted';
+    return { mode: 'upserted', missingPinColumn, sqlHelper };
   }
-  return 'role_meta';
+  return { mode: 'role_meta', missingPinColumn, sqlHelper };
+}
+
+export interface UiPrefsSyncResult {
+  mode: 'ui_preferences_column' | 'permissions_meta' | 'role_meta' | 'upserted' | 'local';
+  missingColumn: boolean;
+  sqlHelper?: string;
+}
+
+export async function syncUpdateMemberUiPreferences(
+  member: TeamMember,
+  nextPrefs: UiPreferences
+): Promise<UiPrefsSyncResult> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { mode: 'local', missingColumn: false };
+  }
+
+  const normalizedPrefs = normalizeUiPreferences(nextPrefs);
+  const cleanRole =
+    parseMemberRoleAndMeta(member.role).role || 'Kỹ sư Tự động hóa';
+  const { cleanPermissions, meta: existingPermMeta } = extractMemberPermMeta(
+    member.permissions
+  );
+  const effectivePin = resolveEffectiveMemberPin(member);
+  const nowIso = new Date().toISOString();
+
+  // Attempt 1: dedicated ui_preferences jsonb column
+  const { data: directData, error: directErr } = await client
+    .from('team_members')
+    .update({
+      ui_preferences: normalizedPrefs,
+      updated_at: nowIso,
+    })
+    .eq('id', member.id)
+    .select('id');
+
+  if (!directErr) {
+    if (Array.isArray(directData) && directData.length > 0) {
+      return { mode: 'ui_preferences_column', missingColumn: false };
+    }
+    await upsertMemberRowsResilient(
+      client,
+      [{ ...member, uiPreferences: normalizedPrefs, updatedAt: nowIso }],
+      'Lỗi đồng bộ giao diện lên Supabase'
+    );
+    return { mode: 'upserted', missingColumn: false };
+  }
+
+  const missingDirectCol = extractMissingMemberColumn(directErr);
+  if (missingDirectCol && missingDirectCol !== 'ui_preferences' && missingDirectCol !== 'updated_at') {
+    throw new Error(
+      formatSupabaseError(directErr, 'Lỗi đồng bộ tùy chọn giao diện lên Supabase')
+    );
+  }
+
+  // Attempt 2: store inside permissions.__memberMeta.uiPreferences (zero schema changes needed!)
+  const mergedMeta: MemberRoleMetaPayload = {
+    ...existingPermMeta,
+    uiPreferences: normalizedPrefs,
+    ...(member.hasCustomPin ? { pin: effectivePin } : {}),
+  };
+  const { data: permData, error: permErr } = await client
+    .from('team_members')
+    .update({
+      permissions: attachMemberPermMeta(cleanPermissions, mergedMeta),
+    })
+    .eq('id', member.id)
+    .select('id');
+
+  if (!permErr) {
+    if (Array.isArray(permData) && permData.length > 0) {
+      return {
+        mode: 'permissions_meta',
+        missingColumn: true,
+        sqlHelper: TEAM_MEMBERS_UI_PREFS_SQL,
+      };
+    }
+    await upsertMemberRowsResilient(
+      client,
+      [{ ...member, uiPreferences: normalizedPrefs, updatedAt: nowIso }],
+      'Lỗi đồng bộ giao diện lên Supabase'
+    );
+    return {
+      mode: 'upserted',
+      missingColumn: true,
+      sqlHelper: TEAM_MEMBERS_UI_PREFS_SQL,
+    };
+  }
+
+  // Attempt 3: minimal-table fallback via role metadata marker
+  const { meta: existingRoleMeta } = parseMemberRoleAndMeta(member.role);
+  const encodedRole = encodeMemberRoleWithMeta(cleanRole, {
+    ...existingRoleMeta,
+    ...mergedMeta,
+    username: member.username,
+    employeeCode: member.employeeCode,
+    isAdmin: member.isAdmin,
+    isLocked: member.isLocked,
+    status: member.status,
+  });
+  const { error: roleErr } = await client
+    .from('team_members')
+    .update({ role: encodedRole })
+    .eq('id', member.id)
+    .select('id');
+
+  if (roleErr) {
+    throw new Error(
+      formatSupabaseError(roleErr, 'Lỗi đồng bộ tùy chọn giao diện lên Supabase')
+    );
+  }
+
+  return {
+    mode: 'role_meta',
+    missingColumn: true,
+    sqlHelper: TEAM_MEMBERS_UI_PREFS_SQL,
+  };
+}
+
+export async function syncUpdateMemberPassword(
+  member: TeamMember,
+  nextPassword: string
+): Promise<'column' | 'permissions_meta' | 'role_meta' | 'upserted' | 'local'> {
+  const result = await syncUpdateMemberPin(member, nextPassword);
+  if (result.mode === 'pin_column' || result.mode === 'password_column') {
+    return 'column';
+  }
+  return result.mode;
 }
 
 export async function syncUpsertMachine(machine: MachineProject): Promise<void> {

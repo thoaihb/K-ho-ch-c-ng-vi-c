@@ -27,6 +27,7 @@ import {
   Loader2,
   Lock,
   Package,
+  Palette,
   Pencil,
   Plus,
   RefreshCw,
@@ -103,13 +104,28 @@ import {
   downloadSystemBackupJson,
   parseSystemBackupJson,
 } from '../../utils/systemBackup';
+import {
+  DEFAULT_UI_PREFERENCES,
+  UiPreferences,
+} from '../../utils/uiPreferences';
+import { AppearanceSettingsPanel } from './AppearanceSettingsPanel';
 
 export type SettingsTab =
+  | 'appearance'
   | 'accounts'
   | 'permissions'
   | 'modules'
   | 'audit_sql'
   | 'connections';
+
+export const SETTINGS_TAB_LABELS: Record<SettingsTab, string> = {
+  appearance: 'Giao diện & Hiển thị',
+  accounts: 'Quản lý tài khoản',
+  permissions: 'Ma trận phân quyền',
+  modules: 'Cấu hình theo Module',
+  audit_sql: 'Nhật ký & SQL Supabase',
+  connections: 'Kết nối Supabase & Sao lưu',
+};
 
 interface SystemSettingsViewProps {
   currentUser: TeamMember;
@@ -122,6 +138,12 @@ interface SystemSettingsViewProps {
   auditLogs: AuditLogEntry[];
   driveAccessToken?: string | null;
   isSupabaseConnected: boolean;
+  uiPreferences?: UiPreferences;
+  isSyncingUiPrefs?: boolean;
+  uiPrefsSyncStatus?: string | null;
+  onUpdateUiPreferences?: (nextPrefs: UiPreferences) => void;
+  onResetUiPreferences?: () => void;
+  onActiveTabChange?: (tab: SettingsTab) => void;
   requestedTab?: SettingsTab | null;
   onConsumeRequestedTab?: () => void;
   onSupabaseConfigSaved?: () => void;
@@ -202,6 +224,12 @@ export function SystemSettingsView({
   auditLogs,
   driveAccessToken,
   isSupabaseConnected,
+  uiPreferences = DEFAULT_UI_PREFERENCES,
+  isSyncingUiPrefs = false,
+  uiPrefsSyncStatus = null,
+  onUpdateUiPreferences,
+  onResetUiPreferences,
+  onActiveTabChange,
   requestedTab,
   onConsumeRequestedTab,
   onSupabaseConfigSaved,
@@ -213,7 +241,11 @@ export function SystemSettingsView({
   onRefreshAuditLogs,
   onAuditLog,
 }: SystemSettingsViewProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('accounts');
+  const currentIsAdmin = isUserAdmin(currentUser);
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
+    if (!currentIsAdmin) return 'appearance';
+    return requestedTab || 'appearance';
+  });
 
   // Supabase & Drive Webhook config states (Tab 5 - Admin Only)
   const [sbUrl, setSbUrl] = useState(() => getSupabaseConfig().url);
@@ -272,11 +304,21 @@ export function SystemSettingsView({
   }, []);
 
   useEffect(() => {
+    if (!currentIsAdmin && activeTab !== 'appearance') {
+      setActiveTab('appearance');
+    }
+  }, [currentIsAdmin, activeTab]);
+
+  useEffect(() => {
+    onActiveTabChange?.(currentIsAdmin ? activeTab : 'appearance');
+  }, [activeTab, currentIsAdmin, onActiveTabChange]);
+
+  useEffect(() => {
     if (requestedTab) {
-      setActiveTab(requestedTab);
+      setActiveTab(currentIsAdmin ? requestedTab : 'appearance');
       onConsumeRequestedTab?.();
     }
-  }, [requestedTab, onConsumeRequestedTab]);
+  }, [requestedTab, currentIsAdmin, onConsumeRequestedTab]);
 
   // Filters for Accounts Tab
   const [searchTerm, setSearchTerm] = useState('');
@@ -1192,140 +1234,203 @@ export function SystemSettingsView({
         </div>
       )}
 
-      {/* Header Banner - Sky Blue Palette */}
-      <div className="bg-gradient-to-r from-sky-500 via-sky-600 to-blue-700 rounded-2xl p-6 text-white shadow-md relative overflow-hidden">
+      {/* Header Banner - Enterprise Deep Navy Palette */}
+      <div className="bg-gradient-to-r from-[#143A66] via-[#12355D] to-[#0F2D52] rounded-2xl p-6 text-white shadow-sm relative overflow-hidden">
         <div className="absolute right-0 top-0 bottom-0 opacity-10 pointer-events-none flex items-center pr-10">
-          <Shield className="w-72 h-72 text-white" />
+          {currentIsAdmin ? (
+            <Shield className="w-72 h-72 text-white" />
+          ) : (
+            <Palette className="w-72 h-72 text-white" />
+          )}
         </div>
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <span className="w-12 h-12 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center shrink-0 border border-white/30 shadow-inner">
-              <ShieldCheck className="w-7 h-7 text-white" aria-hidden="true" />
+            <span className="w-12 h-12 rounded-xl bg-white/15 backdrop-blur-md flex items-center justify-center shrink-0 border border-white/25 shadow-inner">
+              {currentIsAdmin ? (
+                <ShieldCheck className="w-7 h-7 text-white" aria-hidden="true" />
+              ) : (
+                <Palette className="w-7 h-7 text-white" aria-hidden="true" />
+              )}
             </span>
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl md:text-2xl font-black tracking-wide uppercase">
-                  CÀI ĐẶT HỆ THỐNG &amp; PHÂN QUYỀN (RBAC)
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg md:text-xl font-bold tracking-wide uppercase">
+                  {currentIsAdmin
+                    ? 'CÀI ĐẶT HỆ THỐNG & HIỂN THỊ'
+                    : 'GIAO DIỆN & HIỂN THỊ CÁ NHÂN'}
                 </h1>
-                <span className="bg-white/20 backdrop-blur-sm text-sky-100 text-[11px] font-bold px-2 py-0.5 rounded-full border border-white/25">
-                  Admin Only
+                <span className="bg-white/15 backdrop-blur-sm text-sky-100 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border border-white/20">
+                  {currentIsAdmin ? 'Quản trị viên' : 'Tùy chỉnh cá nhân'}
                 </span>
               </div>
-              <p className="text-xs md:text-sm text-sky-100 mt-1">
-                Quản lý hồ sơ nhân viên, phân quyền đa tầng 6 mức, cấu hình kết nối Supabase Realtime và Google Drive Webhook
+              <p className="text-xs md:text-sm text-sky-100/90 mt-1">
+                {currentIsAdmin
+                  ? 'Tùy biến giao diện cá nhân, quản lý hồ sơ nhân viên, phân quyền đa tầng RBAC, kết nối Supabase Realtime và sao lưu hệ thống'
+                  : 'Cá nhân hóa màu chủ đạo, chế độ Sáng/Tối, mật độ bảng dữ liệu, phông chữ và định dạng đồng hồ riêng cho tài khoản của bạn'}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('connections');
-                window.setTimeout(() => {
-                  document
-                    .getElementById('system-backup-card')
-                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }, 60);
-              }}
-              className="flex items-center gap-1.5 bg-white/15 hover:bg-white/25 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/25 text-xs font-semibold text-white transition-colors cursor-pointer"
-              title="Đi tới mục Sao lưu dữ liệu định kỳ (.json)"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Sao lưu (.json)</span>
-            </button>
+          {currentIsAdmin && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('connections');
+                  window.setTimeout(() => {
+                    document
+                      .getElementById('system-backup-card')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 60);
+                }}
+                className="flex items-center gap-1.5 bg-white/15 hover:bg-white/25 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/20 text-xs font-semibold text-white transition-colors cursor-pointer"
+                title="Đi tới mục Sao lưu dữ liệu định kỳ (.json)"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Sao lưu (.json)</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('connections')}
-              className="flex items-center gap-2 bg-white/15 hover:bg-white/25 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/25 text-xs transition-colors cursor-pointer"
-              title="Mở cấu hình kết nối Supabase & Google Drive"
-            >
-              <span
-                className={`w-2.5 h-2.5 rounded-full ${
-                  isSupabaseConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
-                }`}
-              />
-              <span className="font-medium text-sky-50">
-                {isSupabaseConnected ? 'Supabase: Đã kết nối Realtime' : 'Supabase: Chưa kết nối'}
-              </span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('connections')}
+                className="flex items-center gap-2 bg-white/15 hover:bg-white/25 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/20 text-xs transition-colors cursor-pointer"
+                title="Mở cấu hình kết nối Supabase & Google Drive"
+              >
+                <span
+                  className={`w-2.5 h-2.5 rounded-full ${
+                    isSupabaseConnected ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
+                <span className="font-medium text-sky-50">
+                  {isSupabaseConnected
+                    ? 'Supabase: Đã kết nối Realtime'
+                    : 'Supabase: Chưa kết nối'}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex items-center gap-1.5 mt-6 border-t border-white/20 pt-4 overflow-x-auto no-scrollbar">
+        <div
+          role="tablist"
+          aria-label="Danh mục cài đặt"
+          className="flex flex-wrap items-center gap-1.5 mt-5 border-t border-white/15 pt-4"
+        >
           <button
             type="button"
-            onClick={() => setActiveTab('accounts')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs md:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === 'accounts'
-                ? 'bg-white text-sky-800 shadow-md'
+            role="tab"
+            aria-selected={activeTab === 'appearance'}
+            onClick={() => setActiveTab('appearance')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === 'appearance'
+                ? 'bg-white text-[#143A66] shadow-sm'
                 : 'text-sky-100 hover:bg-white/15 hover:text-white'
             }`}
           >
-            <Users className="w-4 h-4" />
-            <span>1. Quản lý tài khoản ({members.length})</span>
+            <Palette className="w-3.5 h-3.5" />
+            <span>Giao diện &amp; Hiển thị</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('permissions')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs md:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === 'permissions'
-                ? 'bg-white text-sky-800 shadow-md'
-                : 'text-sky-100 hover:bg-white/15 hover:text-white'
-            }`}
-          >
-            <KeyRound className="w-4 h-4" />
-            <span>2. Ma trận phân quyền (RBAC Matrix)</span>
-          </button>
+          {currentIsAdmin && (
+            <>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'accounts'}
+                onClick={() => setActiveTab('accounts')}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                  activeTab === 'accounts'
+                    ? 'bg-white text-[#143A66] shadow-sm'
+                    : 'text-sky-100 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Tài khoản ({members.length})</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('modules')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs md:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === 'modules'
-                ? 'bg-white text-sky-800 shadow-md'
-                : 'text-sky-100 hover:bg-white/15 hover:text-white'
-            }`}
-          >
-            <Boxes className="w-4 h-4" />
-            <span>3. Cấu hình theo Module (10)</span>
-          </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'permissions'}
+                onClick={() => setActiveTab('permissions')}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                  activeTab === 'permissions'
+                    ? 'bg-white text-[#143A66] shadow-sm'
+                    : 'text-sky-100 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Phân quyền (RBAC)</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('audit_sql')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs md:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === 'audit_sql'
-                ? 'bg-white text-sky-800 shadow-md'
-                : 'text-sky-100 hover:bg-white/15 hover:text-white'
-            }`}
-          >
-            <History className="w-4 h-4" />
-            <span>4. Nhật ký &amp; SQL Supabase</span>
-          </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'modules'}
+                onClick={() => setActiveTab('modules')}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                  activeTab === 'modules'
+                    ? 'bg-white text-[#143A66] shadow-sm'
+                    : 'text-sky-100 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                <Boxes className="w-3.5 h-3.5" />
+                <span>Module (10)</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('connections')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs md:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === 'connections'
-                ? 'bg-white text-sky-800 shadow-md'
-                : 'text-sky-100 hover:bg-white/15 hover:text-white'
-            }`}
-          >
-            <Database className="w-4 h-4" />
-            <span>5. Kết nối Supabase, Drive &amp; Sao lưu</span>
-          </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'audit_sql'}
+                onClick={() => setActiveTab('audit_sql')}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                  activeTab === 'audit_sql'
+                    ? 'bg-white text-[#143A66] shadow-sm'
+                    : 'text-sky-100 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>Nhật ký &amp; SQL</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'connections'}
+                onClick={() => setActiveTab('connections')}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                  activeTab === 'connections'
+                    ? 'bg-white text-[#143A66] shadow-sm'
+                    : 'text-sky-100 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                <Database className="w-3.5 h-3.5" />
+                <span>Supabase, Drive &amp; Sao lưu</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
       {/* ========================================================================= */}
-      {/* TAB 1: QUẢN LÝ TÀI KHOẢN (ACCOUNT MANAGEMENT) */}
+      {/* TAB 0: GIAO DIỆN & HIỂN THỊ (OPEN FOR ALL AUTHENTICATED USERS) */}
       {/* ========================================================================= */}
-      {activeTab === 'accounts' && (
+      {(activeTab === 'appearance' || !currentIsAdmin) && (
+        <AppearanceSettingsPanel
+          currentUser={currentUser}
+          preferences={uiPreferences}
+          isSyncing={isSyncingUiPrefs}
+          syncStatusMessage={uiPrefsSyncStatus}
+          onChangePreferences={(next) => onUpdateUiPreferences?.(next)}
+          onResetDefaults={() => onResetUiPreferences?.()}
+        />
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB 1: QUẢN LÝ TÀI KHOẢN (ACCOUNT MANAGEMENT - ADMIN ONLY) */}
+      {/* ========================================================================= */}
+      {currentIsAdmin && activeTab === 'accounts' && (
         <div className="space-y-6">
           {/* Stats Ribbon */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
@@ -1585,11 +1690,11 @@ export function SystemSettingsView({
                               setShowResetPwd(false);
                               setResetError('');
                             }}
-                            title="Đổi mật khẩu tài khoản"
+                            title="Đặt lại mã PIN / mật khẩu tài khoản"
                             className="px-2 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1"
                           >
                             <Lock className="w-3 h-3" />
-                            <span>Đổi MK</span>
+                            <span>Đặt lại PIN</span>
                           </button>
 
                           <button
@@ -1647,7 +1752,7 @@ export function SystemSettingsView({
       {/* ========================================================================= */}
       {/* TAB 2: MA TRẬN PHÂN QUYỀN (RBAC MATRIX) */}
       {/* ========================================================================= */}
-      {activeTab === 'permissions' && (
+      {currentIsAdmin && activeTab === 'permissions' && (
         <div className="space-y-6">
           {/* Member Selector Bar */}
           <div className="bg-white p-4 rounded-xl border border-sky-200/80 shadow-2xs space-y-3">
@@ -1939,7 +2044,7 @@ export function SystemSettingsView({
       {/* ========================================================================= */}
       {/* TAB 3: CẤU HÌNH THEO MODULE (MODULE CONFIGURATION) */}
       {/* ========================================================================= */}
-      {activeTab === 'modules' && (
+      {currentIsAdmin && activeTab === 'modules' && (
         <div className="space-y-6">
           <div className="bg-white p-4 rounded-xl border border-sky-200/80 shadow-2xs">
             <h2 className="text-sm font-bold text-sky-950 flex items-center gap-2">
@@ -2036,7 +2141,7 @@ export function SystemSettingsView({
       {/* ========================================================================= */}
       {/* TAB 4: NHẬT KÝ & SQL SUPABASE (AUDIT LOG & SQL MIGRATION) */}
       {/* ========================================================================= */}
-      {activeTab === 'audit_sql' && (
+      {currentIsAdmin && activeTab === 'audit_sql' && (
         <div className="space-y-6">
           {/* SQL Setup Migration Box */}
           <div className="bg-slate-900 text-slate-100 rounded-2xl p-5 border border-slate-800 shadow-xl space-y-4">
@@ -2162,7 +2267,7 @@ export function SystemSettingsView({
       {/* ========================================================================= */}
       {/* TAB 5: KẾT NỐI SUPABASE & GOOGLE DRIVE WEBHOOK (ADMIN ONLY) */}
       {/* ========================================================================= */}
-      {activeTab === 'connections' && (
+      {currentIsAdmin && activeTab === 'connections' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Card 1: Supabase Connection & Auto-Sync */}
           <div className="bg-white rounded-2xl border border-sky-200/80 shadow-xs overflow-hidden flex flex-col">
