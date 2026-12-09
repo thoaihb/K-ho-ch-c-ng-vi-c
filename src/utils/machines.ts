@@ -4,6 +4,8 @@ import {
   MACHINE_STATUSES,
   MachineFilter,
   MachineProject,
+  MachineStageKey,
+  MachineStageProgressMap,
   MachineStatus,
   MachineSummaryStats,
   MaterialItem,
@@ -103,7 +105,34 @@ export function extractMachinesFromTasks(
   return extracted;
 }
 
-const MACHINE_ATTACHMENTS_TAG_REGEX = /\n?\[MAC_ATT\]([\s\S]*?)\[\/MAC_ATT\]\s*$/;
+const MACHINE_ATTACHMENTS_TAG_REGEX = /\n?\[MAC_ATT\]([\s\S]*?)\[\/MAC_ATT\]/;
+const MACHINE_STAGES_TAG_REGEX = /\n?\[MAC_STAGES\]([\s\S]*?)\[\/MAC_STAGES\]/;
+const VALID_MACHINE_STAGE_KEYS: readonly MachineStageKey[] = [
+  'stage1',
+  'stage2',
+  'stage3',
+  'stage4',
+  'stage5',
+  'stage6',
+] as const;
+
+export function sanitizeMachineStageProgress(
+  input: unknown
+): MachineStageProgressMap | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const raw = input as Record<string, unknown>;
+  const clean: MachineStageProgressMap = {};
+  let hasAny = false;
+  for (const key of VALID_MACHINE_STAGE_KEYS) {
+    if (raw[key] === undefined || raw[key] === null || raw[key] === '') continue;
+    const num = Number(raw[key]);
+    if (Number.isFinite(num)) {
+      clean[key] = clampProgress(num);
+      hasAny = true;
+    }
+  }
+  return hasAny ? clean : undefined;
+}
 
 function sanitizeMachineAttachments(input: unknown): AttachmentItem[] {
   if (!Array.isArray(input)) return [];
@@ -151,48 +180,77 @@ function sanitizeMachineAttachments(input: unknown): AttachmentItem[] {
 
 export function parseMachineDescriptionAndAttachments(
   rawDescription?: string | null
-): { description: string; attachments: AttachmentItem[] } {
+): {
+  description: string;
+  attachments: AttachmentItem[];
+  stageProgress?: MachineStageProgressMap;
+} {
   const raw = typeof rawDescription === 'string' ? rawDescription : '';
-  const match = raw.match(MACHINE_ATTACHMENTS_TAG_REGEX);
-  if (!match) {
-    return { description: raw, attachments: [] };
+  let working = raw;
+  let attachments: AttachmentItem[] = [];
+  let stageProgress: MachineStageProgressMap | undefined;
+
+  const stagesMatch = working.match(MACHINE_STAGES_TAG_REGEX);
+  if (stagesMatch) {
+    working = working.replace(MACHINE_STAGES_TAG_REGEX, '');
+    try {
+      stageProgress = sanitizeMachineStageProgress(JSON.parse(stagesMatch[1]));
+    } catch {
+      stageProgress = undefined;
+    }
   }
-  const cleanDescription = raw.replace(MACHINE_ATTACHMENTS_TAG_REGEX, '').trimEnd();
-  try {
-    const parsed = JSON.parse(match[1]);
-    return {
-      description: cleanDescription,
-      attachments: sanitizeMachineAttachments(parsed),
-    };
-  } catch {
-    return { description: cleanDescription, attachments: [] };
+
+  const attMatch = working.match(MACHINE_ATTACHMENTS_TAG_REGEX);
+  if (attMatch) {
+    working = working.replace(MACHINE_ATTACHMENTS_TAG_REGEX, '');
+    try {
+      attachments = sanitizeMachineAttachments(JSON.parse(attMatch[1]));
+    } catch {
+      attachments = [];
+    }
   }
+
+  return {
+    description: working.trimEnd(),
+    attachments,
+    ...(stageProgress ? { stageProgress } : {}),
+  };
 }
 
 export function encodeMachineDescriptionWithAttachments(
   description: string,
-  attachments?: AttachmentItem[]
+  attachments?: AttachmentItem[],
+  stageProgress?: MachineStageProgressMap
 ): string {
-  const { description: cleanDesc } =
-    parseMachineDescriptionAndAttachments(description);
+  const parsed = parseMachineDescriptionAndAttachments(description);
+  const cleanDesc = parsed.description;
   const validAttachments = sanitizeMachineAttachments(attachments);
-  if (validAttachments.length === 0) {
-    return cleanDesc;
+  const validStages = sanitizeMachineStageProgress(stageProgress);
+
+  const parts: string[] = [];
+  if (cleanDesc) parts.push(cleanDesc);
+
+  if (validAttachments.length > 0) {
+    const compact = validAttachments.map((att) => ({
+      id: att.id,
+      name: att.name,
+      size: att.size,
+      mimeType: att.mimeType,
+      ...(att.externalUrl ? { externalUrl: att.externalUrl } : {}),
+      ...(att.viewUrl ? { viewUrl: att.viewUrl } : {}),
+      ...(att.downloadUrl ? { downloadUrl: att.downloadUrl } : {}),
+      ...(att.directImageUrl ? { directImageUrl: att.directImageUrl } : {}),
+      ...(att.driveFileId ? { driveFileId: att.driveFileId } : {}),
+      addedAt: att.addedAt,
+    }));
+    parts.push(`[MAC_ATT]${JSON.stringify(compact)}[/MAC_ATT]`);
   }
-  const compact = validAttachments.map((att) => ({
-    id: att.id,
-    name: att.name,
-    size: att.size,
-    mimeType: att.mimeType,
-    ...(att.externalUrl ? { externalUrl: att.externalUrl } : {}),
-    ...(att.viewUrl ? { viewUrl: att.viewUrl } : {}),
-    ...(att.downloadUrl ? { downloadUrl: att.downloadUrl } : {}),
-    ...(att.directImageUrl ? { directImageUrl: att.directImageUrl } : {}),
-    ...(att.driveFileId ? { driveFileId: att.driveFileId } : {}),
-    addedAt: att.addedAt,
-  }));
-  const tag = `[MAC_ATT]${JSON.stringify(compact)}[/MAC_ATT]`;
-  return cleanDesc ? `${cleanDesc}\n${tag}` : tag;
+
+  if (validStages) {
+    parts.push(`[MAC_STAGES]${JSON.stringify(validStages)}[/MAC_STAGES]`);
+  }
+
+  return parts.join('\n');
 }
 
 export function normalizeStoredMachine(item: unknown): MachineProject | null {
@@ -215,6 +273,8 @@ export function normalizeStoredMachine(item: unknown): MachineProject | null {
     explicitAttachments.length > 0
       ? explicitAttachments
       : parsedDesc.attachments;
+  const explicitStages = sanitizeMachineStageProgress(c.stageProgress);
+  const stageProgress = explicitStages ?? parsedDesc.stageProgress;
 
   return {
     id: c.id,
@@ -230,6 +290,7 @@ export function normalizeStoredMachine(item: unknown): MachineProject | null {
         : getTodayIsoDate(),
     status: c.status as MachineStatus,
     ...(attachments.length > 0 ? { attachments } : {}),
+    ...(stageProgress ? { stageProgress } : {}),
     updatedAt:
       typeof c.updatedAt === 'string' && c.updatedAt
         ? c.updatedAt

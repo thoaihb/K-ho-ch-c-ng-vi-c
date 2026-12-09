@@ -11,6 +11,7 @@ import {
   WorkTask,
 } from '../types/workplan';
 import { matchesMachineFilter } from './machines';
+import { isAnyIsoDateInTimeRange } from './listPagination';
 import {
   getDefaultAdminPermissions,
   getDefaultMemberPermissions,
@@ -297,6 +298,13 @@ export function filterTasks(
   const memberNameMap = new Map(members.map((m) => [m.id, m.name.toLowerCase()]));
 
   return tasks.filter((task) => {
+    if (
+      filter.timeRange &&
+      filter.timeRange !== 'all' &&
+      !isAnyIsoDateInTimeRange([task.targetDate, task.createdAt], filter.timeRange)
+    ) {
+      return false;
+    }
     if (filter.status !== 'all' && task.status !== filter.status) {
       return false;
     }

@@ -16,12 +16,17 @@ import {
   TeamMember,
 } from '../types/workplan';
 import { matchesMachineFilter } from './machines';
+import { isIsoDateInTimeRange } from './listPagination';
 import {
   normalizeMaterialUnit,
   parseQuantityAndUnit,
 } from './materialExcel';
 import { escapeCsvCell } from './overtime';
 import { StorageLike, formatDateVi } from './workplan';
+import {
+  formatUsedSparePartLabel,
+  normalizeIncidentSparePartUsages,
+} from './incidentSpareParts';
 
 export const MATERIALS_STORAGE_KEY = 'automation_team_materials_v1';
 export const INCIDENTS_STORAGE_KEY = 'automation_team_incidents_v1';
@@ -268,6 +273,13 @@ export function filterIncidents(
   const memberMap = new Map(members.map((m) => [m.id, m.name.toLowerCase()]));
 
   return entries.filter((entry) => {
+    if (
+      filter.timeRange &&
+      filter.timeRange !== 'all' &&
+      !isIsoDateInTimeRange(entry.occurredAt, filter.timeRange)
+    ) {
+      return false;
+    }
     const entrySeverity = getIncidentSeverity(entry);
     if (filter.status !== 'all' && entry.status !== filter.status) {
       return false;
@@ -305,6 +317,12 @@ export function filterIncidents(
         entry.status,
         INCIDENT_SEVERITY_LABELS[entrySeverity],
         ...entry.attachments.map((att) => att.name),
+        ...(entry.usedSpareParts ?? []).flatMap((sp) => [
+          sp.partCode,
+          sp.name,
+          sp.nameCn ?? '',
+          sp.specCode ?? '',
+        ]),
       ]
         .join(' ')
         .toLowerCase();
@@ -450,6 +468,8 @@ export function normalizeStoredIncident(item: unknown): IncidentEntry | null {
     return null;
   }
 
+  const usedSpareParts = normalizeIncidentSparePartUsages(c.usedSpareParts);
+
   return {
     id: c.id,
     occurredAt: c.occurredAt,
@@ -464,6 +484,7 @@ export function normalizeStoredIncident(item: unknown): IncidentEntry | null {
     status: c.status as IncidentStatus,
     severity: normalizeIncidentSeverity(c.severity),
     attachments: normalizeStoredAttachments(c.attachments),
+    ...(usedSpareParts.length > 0 ? { usedSpareParts } : {}),
   };
 }
 
@@ -549,6 +570,7 @@ export function buildIncidentsCsv(
     'Người xử lý',
     'Cấp độ lỗi',
     'Trạng thái',
+    'Linh kiện đã thay',
     'File đính kèm',
   ];
 
@@ -562,6 +584,7 @@ export function buildIncidentsCsv(
     memberMap.get(entry.assigneeId) ?? 'Chưa phân công',
     INCIDENT_SEVERITY_LABELS[getIncidentSeverity(entry)],
     entry.status,
+    (entry.usedSpareParts ?? []).map(formatUsedSparePartLabel).join('; '),
     entry.attachments.map((a) => a.name).join('; '),
   ]);
 

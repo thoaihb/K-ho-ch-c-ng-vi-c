@@ -107,11 +107,18 @@ export interface WorkTask {
   notes: string;
 }
 
+export type TimeRangePreset =
+  | 'this_month'
+  | 'last_3_months'
+  | 'this_year'
+  | 'all';
+
 export interface TaskFilter {
   status: 'all' | TaskStatus;
   assigneeId: string; // 'all' or member id
   machineId: string; // 'all' or machine id
   search: string;
+  timeRange?: TimeRangePreset;
 }
 
 export interface SummaryStats {
@@ -149,6 +156,16 @@ export const MACHINE_STATUSES: readonly MachineStatus[] = [
   'Tạm dừng',
 ] as const;
 
+export type MachineStageKey =
+  | 'stage1'
+  | 'stage2'
+  | 'stage3'
+  | 'stage4'
+  | 'stage5'
+  | 'stage6';
+
+export type MachineStageProgressMap = Partial<Record<MachineStageKey, number>>;
+
 export interface MachineProject {
   id: string;
   code: string;
@@ -157,6 +174,7 @@ export interface MachineProject {
   startDate: string; // YYYY-MM-DD
   status: MachineStatus;
   attachments?: AttachmentItem[];
+  stageProgress?: MachineStageProgressMap;
   updatedAt: string; // YYYY-MM-DD
 }
 
@@ -279,6 +297,17 @@ export const INCIDENT_SEVERITY_LABELS: Record<IncidentSeverity, string> = {
   critical: 'Lỗi nghiêm trọng',
 };
 
+export interface IncidentSparePartUsage {
+  sparePartId: string;
+  partCode: string;
+  name: string;
+  nameCn?: string;
+  specCode?: string;
+  unit: string;
+  quantity: number;
+  deductedAt?: string; // ISO YYYY-MM-DD when deducted from spare_parts
+}
+
 export interface IncidentEntry {
   id: string;
   occurredAt: string; // YYYY-MM-DD
@@ -291,6 +320,7 @@ export interface IncidentEntry {
   status: IncidentStatus;
   severity?: IncidentSeverity;
   attachments: AttachmentItem[];
+  usedSpareParts?: IncidentSparePartUsage[];
 }
 
 export interface IncidentFilter {
@@ -299,6 +329,7 @@ export interface IncidentFilter {
   assigneeId: string; // 'all' or member id
   machineId: string; // 'all', machineId, or 'name:<machineName>'
   search: string;
+  timeRange?: TimeRangePreset;
 }
 
 export interface IncidentSummaryStats {
@@ -354,6 +385,7 @@ export interface AuditFilter {
   targetType: 'all' | AuditTargetType;
   machineId: string; // 'all' or machineId
   action: 'all' | AuditAction;
+  timeRange?: TimeRangePreset;
   startDate: string; // YYYY-MM-DD or ''
   endDate: string; // YYYY-MM-DD or ''
   search: string;

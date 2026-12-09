@@ -10,6 +10,7 @@ import {
   Gauge,
   Pencil,
   Plus,
+  QrCode,
   RotateCcw,
   Search,
   Trash2,
@@ -48,6 +49,7 @@ interface MachinesViewProps {
   onStatusChange: (id: string, status: MachineStatus) => void;
   onDeleteMachine: (id: string) => void;
   onOpenMachineDetail: (machine: MachineProject) => void;
+  onOpenMachineQr?: (machine: MachineProject) => void;
 }
 
 function getMachineStatusStyle(
@@ -80,6 +82,7 @@ export function MachinesView({
   onStatusChange,
   onDeleteMachine,
   onOpenMachineDetail,
+  onOpenMachineQr,
 }: MachinesViewProps) {
   const canCreate = hasPermission(currentUser, 'machines', 'create');
   const canUpdate = hasPermission(currentUser, 'machines', 'update');
@@ -303,15 +306,15 @@ export function MachinesView({
                   <th scope="col" className="py-3 px-2.5 w-24 whitespace-nowrap">
                     Ngày bắt đầu
                   </th>
-                  <th scope="col" className="py-3 px-2.5 w-36">
+                  <th scope="col" className="py-3 px-2.5 min-w-[158px] whitespace-nowrap">
                     Trạng thái chung
                   </th>
-                  <th scope="col" className="py-3 px-2.5 w-44">
+                  <th scope="col" className="py-3 px-2.5 min-w-[175px] whitespace-nowrap">
                     Hồ sơ liên kết
                   </th>
                   <th
                     scope="col"
-                    className="sticky right-0 z-20 bg-slate-100 py-3 px-2.5 text-right w-[96px] whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80"
+                    className="sticky right-0 z-20 bg-slate-100 py-3 px-2.5 text-right w-[150px] whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80"
                   >
                     Thao tác
                   </th>
@@ -419,7 +422,19 @@ export function MachinesView({
                         </button>
                       </td>
                       <td className="sticky right-0 z-10 bg-white group-hover:bg-[#f0f7ff] transition-colors py-3 px-2.5 text-right whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80">
-                        <div className="inline-flex items-center justify-end gap-0.5">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          {onOpenMachineQr && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenMachineQr(machine)}
+                              aria-label={`Mã QR máy "${machine.name}"`}
+                              title="Tạo & In tem mã QR dán tủ điện"
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200 rounded-md transition-colors cursor-pointer"
+                            >
+                              <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Mã QR</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onOpenMachineDetail(machine)}
@@ -573,18 +588,31 @@ export function MachinesView({
                     })}
                   </div>
 
-                  {/* Primary Thumb-Friendly Action */}
-                  <button
-                    type="button"
-                    onClick={() => onOpenMachineDetail(machine)}
-                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 active:bg-blue-200/70 text-blue-700 border border-blue-200 text-xs font-semibold flex items-center justify-between transition-colors cursor-pointer"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span>Xem chi tiết hồ sơ máy</span>
-                    </span>
-                    <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  </button>
+                  {/* Primary Thumb-Friendly Actions */}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenMachineDetail(machine)}
+                      className="flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 active:bg-blue-200/70 text-blue-700 border border-blue-200 text-xs font-semibold flex items-center justify-between transition-colors cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Xem hồ sơ máy</span>
+                      </span>
+                      <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    </button>
+                    {onOpenMachineQr && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenMachineQr(machine)}
+                        aria-label={`Mã QR máy "${machine.name}"`}
+                        className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                      >
+                        <QrCode className="w-4 h-4 text-slate-700 shrink-0" aria-hidden="true" />
+                        <span>Mã QR</span>
+                      </button>
+                    )}
+                  </div>
                 </article>
               );
             })}

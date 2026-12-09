@@ -484,22 +484,16 @@ export function MaterialsView({
       : file;
 
     setUploadingImageRowId(item.id);
-    setInlineImageNotice(
-      isCameraCapture
-        ? {
-            isError: false,
-            message: 'Đang tải ảnh chụp lên Google Drive...',
-          }
-        : null
-    );
+    setInlineImageNotice({
+      isError: false,
+      message: 'Đang tối ưu & tải ảnh lên Drive...',
+    });
 
     try {
       const uploaded = await uploadMaterialImageToDrive(preparedFile, {
         fileName: preparedFile.name,
         isCameraCapture,
-        onProgress: isCameraCapture
-          ? (msg) => setInlineImageNotice({ isError: false, message: msg })
-          : undefined,
+        onProgress: (msg) => setInlineImageNotice({ isError: false, message: msg }),
       });
       await onUpdateItemImage(item, uploaded.directImageUrl);
       setBrokenImages((prev) => {

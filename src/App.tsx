@@ -12,8 +12,13 @@ import { Header } from './components/Header';
 import { ImageLightboxModal } from './components/ImageLightboxModal';
 import { IncidentFormModal } from './components/IncidentFormModal';
 import { IncidentsView } from './components/IncidentsView';
+import {
+  LowStockPurchaseAlertModal,
+  LowStockPurchaseSelection,
+} from './components/LowStockPurchaseAlertModal';
 import { MachineDetailModal } from './components/MachineDetailModal';
 import { MachineFormModal } from './components/MachineFormModal';
+import { MachineQrModal } from './components/MachineQrModal';
 import { QuickAddMachineInput } from './components/MachineSelectWithQuickAdd';
 import { MachinesView } from './components/MachinesView';
 import { LoginView } from './components/LoginView';
@@ -42,6 +47,11 @@ import { TeamModal } from './components/TeamModal';
 import { UserSwitchModal } from './components/UserSwitchModal';
 import { WorkplanTable } from './components/WorkplanTable';
 import { isImageFile } from './utils/imageCompressor';
+import {
+  LowStockReplenishmentAlert,
+  createReplenishmentMaterialFromAlert,
+  reconcileIncidentSpareParts,
+} from './utils/incidentSpareParts';
 import {
   clearAccessToken,
   googleSignIn,
@@ -92,6 +102,7 @@ import {
   IncidentEntry,
   IncidentStatus,
   MachineProject,
+  MachineStageKey,
   MachineStatus,
   MaterialItem,
   MaterialStatus,
@@ -109,6 +120,10 @@ import {
   createMachineId,
   loadMachinesFromStorage,
 } from './utils/machines';
+import {
+  computeSixStageAveragePct,
+  extractMachineIdFromSearch,
+} from './utils/machineQr';
 import {
   createIncidentId,
   createMaterialId,
@@ -166,12 +181,14 @@ import {
   createAuditEntry,
   loadAuditLogsFromStorage,
 } from './utils/auditLog';
+import { DEFAULT_TIME_RANGE } from './utils/listPagination';
 
 const INITIAL_FILTER: TaskFilter = {
   status: 'all',
   assigneeId: 'all',
   machineId: 'all',
   search: '',
+  timeRange: DEFAULT_TIME_RANGE,
 };
 
 export default function App() {
@@ -228,6 +245,20 @@ export default function App() {
     null
   );
   const [detailMachineId, setDetailMachineId] = useState<string | null>(null);
+  const [qrMachine, setQrMachine] = useState<MachineProject | null>(null);
+  const PENDING_QR_MACHINE_KEY = 'auto1_pending_qr_machine_id';
+  const [pendingQrMachineId, setPendingQrMachineId] = useState<string | null>(() => {
+    try {
+      const fromUrl = extractMachineIdFromSearch(window.location.search);
+      if (fromUrl) {
+        window.sessionStorage.setItem(PENDING_QR_MACHINE_KEY, fromUrl);
+        return fromUrl;
+      }
+      return window.sessionStorage.getItem(PENDING_QR_MACHINE_KEY);
+    } catch {
+      return null;
+    }
+  });
 
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<WorkTask | null>(null);
@@ -250,6 +281,9 @@ export default function App() {
   const [incidentDefaultMachineId, setIncidentDefaultMachineId] = useState<
     string | undefined
   >(undefined);
+  const [lowStockAlerts, setLowStockAlerts] = useState<
+    LowStockReplenishmentAlert[]
+  >([]);
 
   const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
   const [deletingTask, setDeletingTask] = useState<WorkTask | null>(null);
@@ -718,6 +752,93 @@ export default function App() {
     [detailMachineId, machines]
   );
 
+  // Auto-open machine detail when accessed via QR code URL (?machineId=...)
+  useEffect(() => {
+    if (!currentUser || !pendingQrMachineId || machines.length === 0) return;
+    const normalizedTarget = pendingQrMachineId.trim().toLowerCase();
+    const matched = machines.find(
+      (m) =>
+        m.id === pendingQrMachineId ||
+        m.id.toLowerCase() === normalizedTarget ||
+        m.code.toLowerCase() === normalizedTarget
+    );
+    if (matched) {
+      setActiveSection('machines');
+      setDetailMachineId(matched.id);
+      setPendingQrMachineId(null);
+      try {
+        window.sessionStorage.removeItem(PENDING_QR_MACHINE_KEY);
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+  }, [currentUser, pendingQrMachineId, machines]);
+
+  const handleCloseMachineDetail = () => {
+    setDetailMachineId(null);
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('machineId')) {
+        url.searchParams.delete('machineId');
+        const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    } catch {
+      // ignore history restrictions
+    }
+  };
+
+  const handleUpdateMachineStages = async (
+    machine: MachineProject,
+    nextStageProgress: Record<MachineStageKey, number>
+  ) => {
+    if (!hasPermission(currentUser, 'machines', 'update')) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền cập nhật tiến độ máy / dự án.',
+      });
+      return;
+    }
+    const today = getTodayIsoDate();
+    const updatedMachine: MachineProject = {
+      ...machine,
+      stageProgress: nextStageProgress,
+      updatedAt: today,
+    };
+    const avgPct = computeSixStageAveragePct(nextStageProgress);
+    setMachines((prev) =>
+      prev.map((m) => (m.id === machine.id ? updatedMachine : m))
+    );
+    try {
+      await syncUpsertMachine(updatedMachine);
+      setSupabaseError(null);
+      logAudit(
+        'progress_change',
+        'machine',
+        machine.id,
+        machine.name,
+        `Cập nhật tiến độ 6 giai đoạn máy "${machine.name}" (${machine.code}): GĐ1 ${nextStageProgress.stage1}% · GĐ2 ${nextStageProgress.stage2}% · GĐ3 ${nextStageProgress.stage3}% · GĐ4 ${nextStageProgress.stage4}% · GĐ5 ${nextStageProgress.stage5}% · GĐ6 ${nextStageProgress.stage6}% (TB ${avgPct}%)`,
+        machine.code,
+        machine.name
+      );
+      setPushToast({
+        isError: false,
+        message: `Đã lưu tiến độ 6 giai đoạn (${avgPct}%) cho ${machine.name}.`,
+      });
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(
+          err,
+          `Lỗi cập nhật tiến độ 6 giai đoạn cho máy "${machine.name}"`
+        )
+      );
+      setPushToast({
+        isError: true,
+        message: 'Không thể đồng bộ tiến độ 6 giai đoạn lên Supabase.',
+      });
+    }
+  };
+
   const handleQuickCreateMachine = (
     data: QuickAddMachineInput
   ): MachineProject => {
@@ -767,6 +888,7 @@ export default function App() {
         const previous = machines.find((m) => m.id === existingId);
         const updatedMachine: MachineProject = {
           ...data,
+          stageProgress: data.stageProgress ?? previous?.stageProgress,
           id: existingId,
           updatedAt: today,
         };
@@ -2623,13 +2745,40 @@ export default function App() {
       (m) => m.id === data.machineId || m.name === data.machineName
     );
     const machineName = machine?.name || data.machineName || undefined;
+    const today = getTodayIsoDate();
+
+    const previousIncident = existingId
+      ? incidents.find((entry) => entry.id === existingId)
+      : undefined;
+
+    // 1. Reconcile spare-part usage deltas (anti-double-deduction on edit)
+    const reconciled = reconcileIncidentSpareParts(
+      previousIncident?.usedSpareParts,
+      data.usedSpareParts,
+      sparePartMaterials,
+      {
+        machineId: machine?.id ?? data.machineId,
+        machineName: data.machineName,
+        todayIso: today,
+      }
+    );
+
+    const dataWithNormalizedParts: Omit<IncidentEntry, 'id'> = {
+      ...data,
+      ...(reconciled.normalizedUsages.length > 0
+        ? { usedSpareParts: reconciled.normalizedUsages }
+        : { usedSpareParts: undefined }),
+    };
+
     try {
       if (existingId) {
-        const previous = incidents.find((entry) => entry.id === existingId);
         const safeIncidentData: Omit<IncidentEntry, 'id'> =
-          !canAssignIncident && previous
-            ? { ...data, assigneeId: previous.assigneeId }
-            : data;
+          !canAssignIncident && previousIncident
+            ? {
+                ...dataWithNormalizedParts,
+                assigneeId: previousIncident.assigneeId,
+              }
+            : dataWithNormalizedParts;
         const updated: IncidentEntry = { ...safeIncidentData, id: existingId };
         await syncUpsertIncident(updated);
         setIncidents((prev) =>
@@ -2650,8 +2799,8 @@ export default function App() {
       } else {
         const safeNewIncidentData: Omit<IncidentEntry, 'id'> =
           !canAssignIncident && currentUser
-            ? { ...data, assigneeId: currentUser.id }
-            : data;
+            ? { ...dataWithNormalizedParts, assigneeId: currentUser.id }
+            : dataWithNormalizedParts;
         const created: IncidentEntry = {
           ...safeNewIncidentData,
           id: createIncidentId(),
@@ -2671,13 +2820,112 @@ export default function App() {
           machineName
         );
       }
+
+      // 2. Automatically deduct/reconcile spare parts in Supabase & log audit trail
+      if (reconciled.updatedSpareMaterials.length > 0) {
+        await syncUpsertMaterialBatch(reconciled.updatedSpareMaterials);
+        const updatedMap = new Map(
+          reconciled.updatedSpareMaterials.map((item) => [item.id, item])
+        );
+        setMaterials((prev) =>
+          prev.map((item) => updatedMap.get(item.id) ?? item)
+        );
+        setSpareError(null);
+
+        for (const rec of reconciled.auditRecords) {
+          logAudit(
+            'update',
+            'material',
+            rec.sparePartId,
+            rec.partName,
+            rec.details,
+            machine?.code,
+            machineName
+          );
+        }
+      }
+
       setIsIncidentModalOpen(false);
       setEditingIncident(null);
       setIncidentDefaultMachineId(undefined);
+
+      // 3. Trigger low-stock replenishment modal if any deducted part hit min_stock
+      if (reconciled.lowStockAlerts.length > 0) {
+        setLowStockAlerts(reconciled.lowStockAlerts);
+      } else if (reconciled.auditRecords.length > 0) {
+        const summaryText = reconciled.auditRecords
+          .map((r) =>
+            r.deltaQuantity > 0
+              ? `[${r.partCode}] -${r.deltaQuantity} ${r.unit}`
+              : `[${r.partCode}] +${Math.abs(r.deltaQuantity)} ${r.unit}`
+          )
+          .join(', ');
+        setPushToast({
+          isError: false,
+          message: `Đã lưu sự cố và tự động cập nhật tồn kho dự phòng: ${summaryText}.`,
+        });
+      }
     } catch (err) {
       setSupabaseError(
         formatSupabaseError(err, 'Lỗi lưu thông tin sự cố lên Supabase')
       );
+      throw err;
+    }
+  };
+
+  const handleConfirmLowStockPurchase = async (
+    selections: LowStockPurchaseSelection[]
+  ) => {
+    if (selections.length === 0) return;
+    const today = getTodayIsoDate();
+    const newMaterials: MaterialItem[] = selections.map((sel, idx) =>
+      createReplenishmentMaterialFromAlert(sel.alert, sel.orderQuantity, {
+        id: `${createMaterialId()}-rep-${idx}`,
+        todayIso: today,
+      })
+    );
+
+    try {
+      await syncUpsertMaterialBatch(newMaterials);
+      setMaterials((prev) => [...newMaterials, ...prev]);
+      setMaterialError(null);
+      setSpareError(null);
+      setSupabaseError(null);
+
+      selections.forEach((sel, idx) => {
+        const created = newMaterials[idx];
+        const linkedMachine = sel.alert.machineId
+          ? machines.find((m) => m.id === sel.alert.machineId)
+          : machines.find((m) => m.name === sel.alert.machineName);
+        logAudit(
+          'create',
+          'material',
+          created.id,
+          created.name,
+          `Đẩy mua bù tồn kho dự phòng [${sel.alert.partCode}] "${sel.alert.name}": ${sel.orderQuantity} ${sel.alert.unit} (Xuất sửa sự cố máy ${sel.alert.machineName})`,
+          linkedMachine?.code,
+          sel.alert.machineName
+        );
+      });
+
+      setPushToast({
+        isError: false,
+        message:
+          selections.length === 1
+            ? `Đã đẩy "${selections[0].alert.name}" (${selections[0].orderQuantity} ${selections[0].alert.unit}) sang Vật tư & Linh kiện (Cần đặt)!`
+            : `Đã đẩy ${selections.length} linh kiện cần mua bù sang mục Vật tư & Linh kiện (Cần đặt)!`,
+      });
+    } catch (err) {
+      setMaterialError(
+        toMaterialErrorState(
+          err,
+          'Lỗi đẩy đề nghị mua bù lên Supabase (materials)'
+        )
+      );
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi đẩy đề nghị mua bù sang Vật tư & Linh kiện')
+      );
+      throw err;
     }
   };
 
@@ -3023,6 +3271,7 @@ export default function App() {
               onStatusChange={handleMachineStatusChange}
               onDeleteMachine={handleDeleteMachine}
               onOpenMachineDetail={(machine) => setDetailMachineId(machine.id)}
+              onOpenMachineQr={(machine) => setQrMachine(machine)}
             />
           )}
 
@@ -3228,6 +3477,10 @@ export default function App() {
               currentUser={currentUser}
               members={members}
               machines={machines}
+              tasks={tasks}
+              overtimeEntries={overtimeEntries}
+              materials={materials}
+              incidents={incidents}
               auditLogs={auditLogs}
               driveAccessToken={driveAccessToken}
               isSupabaseConnected={isSupabaseConnected}
@@ -3239,6 +3492,7 @@ export default function App() {
               }}
               onRefreshWorkspace={() => refreshWorkspace(false)}
               onPushWorkspace={handlePushSupabase}
+              onRestoreBackup={handleRestoreBackup}
               onUpdateMembers={handleUpdateMembers}
               onUpdatePassword={handleUpdateMemberPassword}
               onRefreshAuditLogs={() => void refreshAuditLogs()}
@@ -3264,7 +3518,7 @@ export default function App() {
         incidents={incidents}
         members={members}
         auditLogs={auditLogs}
-        onClose={() => setDetailMachineId(null)}
+        onClose={handleCloseMachineDetail}
         onEditMachine={(machine) => {
           setEditingMachine(machine);
           setIsMachineModalOpen(true);
@@ -3282,6 +3536,14 @@ export default function App() {
           setIsIncidentModalOpen(true);
         }}
         onPreviewAttachment={handleOpenAttachment}
+        onOpenMachineQr={(machine) => setQrMachine(machine)}
+        onUpdateMachineStages={handleUpdateMachineStages}
+        canEditStages={hasPermission(currentUser, 'machines', 'update')}
+      />
+
+      <MachineQrModal
+        machine={qrMachine}
+        onClose={() => setQrMachine(null)}
       />
 
       <MachineFormModal
@@ -3342,6 +3604,7 @@ export default function App() {
         defaultMachineId={incidentDefaultMachineId}
         members={members}
         machines={machines}
+        sparePartMaterials={sparePartMaterials}
         driveAuth={driveAuth}
         currentUser={currentUser}
         onClose={() => {
@@ -3354,6 +3617,12 @@ export default function App() {
         onOpenDriveWebhookModal={
           isUserAdmin(currentUser) ? () => setIsDriveWebhookModalOpen(true) : undefined
         }
+      />
+
+      <LowStockPurchaseAlertModal
+        alerts={lowStockAlerts}
+        onClose={() => setLowStockAlerts([])}
+        onConfirmPushToPurchase={handleConfirmLowStockPurchase}
       />
 
       <TeamModal

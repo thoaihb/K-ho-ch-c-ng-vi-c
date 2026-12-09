@@ -73,6 +73,7 @@ import {
   toSparePartViewItem,
 } from '../utils/spareParts';
 import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
+import { downloadSparePartsInventoryExcel } from '../utils/excelExports';
 import { hasPermission } from '../utils/rbac';
 import { SparePartExcelImportModal } from './SparePartExcelImportModal';
 import { SparePartFormModal } from './SparePartFormModal';
@@ -422,9 +423,10 @@ export function SparePartsView({
     getGoogleDriveWebhookUrl()
   );
 
-  // Excel import states
+  // Excel import & export states
   const excelInputRef = useRef<HTMLInputElement | null>(null);
   const [isParsingExcel, setIsParsingExcel] = useState(false);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [excelParseError, setExcelParseError] = useState<string | null>(null);
   const [excelFileName, setExcelFileName] = useState('');
   const [parsedExcel, setParsedExcel] =
@@ -541,6 +543,30 @@ export function SparePartsView({
     }
   };
 
+  const handleExportInventoryExcel = async () => {
+    if (isExportingExcel) return;
+    setIsExportingExcel(true);
+    setInlineNotice(null);
+    try {
+      const targetItems = filteredItems.length > 0 ? filteredItems : spareItems;
+      const filename = await downloadSparePartsInventoryExcel(targetItems);
+      setInlineNotice({
+        isError: false,
+        message: `✓ Đã xuất file Excel kiểm kê tồn kho (${targetItems.length} mã linh kiện): ${filename}`,
+      });
+    } catch (err) {
+      setInlineNotice({
+        isError: true,
+        message:
+          err instanceof Error
+            ? `Lỗi xuất file Excel tồn kho: ${err.message}`
+            : 'Không thể xuất file Excel tồn kho.',
+      });
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
+
   const uploadInlineImageForItem = async (
     item: SparePartViewItem,
     file: File,
@@ -567,23 +593,17 @@ export function SparePartsView({
       : file;
 
     setUploadingImageRowId(item.id);
-    setInlineNotice(
-      isCameraCapture
-        ? {
-            isError: false,
-            message: 'Đang tải ảnh chụp lên Google Drive...',
-          }
-        : null
-    );
+    setInlineNotice({
+      isError: false,
+      message: 'Đang tối ưu & tải ảnh lên Drive...',
+    });
     try {
       const uploaded = await uploadMaterialImageToDrive(preparedFile, {
         fileName: isCameraCapture
           ? preparedFile.name
           : `${item.partCode}-${preparedFile.name}`,
         isCameraCapture,
-        onProgress: isCameraCapture
-          ? (msg) => setInlineNotice({ isError: false, message: msg })
-          : undefined,
+        onProgress: (msg) => setInlineNotice({ isError: false, message: msg }),
       });
       await onUpdateItemImage(item.raw, uploaded.directImageUrl);
       setBrokenImages((prev) => {
@@ -701,6 +721,23 @@ export function SparePartsView({
               </span>
             </button>
           )}
+
+          <button
+            type="button"
+            disabled={isExportingExcel}
+            onClick={() => void handleExportInventoryExcel()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-indigo-900 bg-indigo-50 border border-indigo-300 hover:bg-indigo-100 rounded-lg cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+            title="Xuất bảng kiểm kê tồn kho linh kiện dự phòng chuẩn Times New Roman (.xlsx)"
+          >
+            {isExportingExcel ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-700" aria-hidden="true" />
+            ) : (
+              <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-700" aria-hidden="true" />
+            )}
+            <span>
+              {isExportingExcel ? 'Đang xuất Excel...' : 'Xuất Excel Tồn kho (.xlsx)'}
+            </span>
+          </button>
 
           <button
             type="button"

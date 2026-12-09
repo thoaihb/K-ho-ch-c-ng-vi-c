@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Clock,
   Eye,
+  FileSpreadsheet,
   Loader2,
   Lock,
   Save,
@@ -31,6 +32,7 @@ import {
   isBuiVanThoai,
 } from '../types/overtimeReport';
 import { calculateElapsedHours, computeDayReportMeta } from '../utils/lunarDate';
+import { downloadOvertimeExcel } from '../utils/excelExports';
 import { renderOvertimeElementToCanvas } from '../utils/overtimeExport';
 import { formatDateVi, getTodayIsoDate } from '../utils/workplan';
 import { canManageOvertime } from '../utils/rbac';
@@ -107,6 +109,7 @@ export function DailyOvertimeSheetView({
   });
   const [isSaving, setIsSaving] = useState(false);
   const [isCapturing, setIsCapturing] = useState(false);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [savingMemberId, setSavingMemberId] = useState<string | null>(null);
   const [showZaloPreview, setShowZaloPreview] = useState(false);
   const [fallbackModalOpen, setFallbackModalOpen] = useState(false);
@@ -449,6 +452,34 @@ export function DailyOvertimeSheetView({
     }
   };
 
+  const handleExportOvertimeExcel = async () => {
+    if (isExportingExcel) return;
+    setIsExportingExcel(true);
+    setFeedback(null);
+    try {
+      const filename = await downloadOvertimeExcel({
+        report: draft,
+        dayMeta,
+        allReports: reports,
+        members,
+      });
+      setFeedback({
+        type: 'success',
+        message: `✓ Đã xuất file Excel tăng ca chuẩn biểu mẫu xưởng (2 sheet: Bảng ngày + Tổng hợp tháng): ${filename}`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? `Lỗi xuất Excel tăng ca: ${err.message}`
+            : 'Không thể xuất file Excel tăng ca.',
+      });
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Date & Quick Controls */}
@@ -519,6 +550,23 @@ export function DailyOvertimeSheetView({
               <Camera className="w-3.5 h-3.5 text-blue-600" />
             )}
             <span>Copy ảnh Zalo</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isExportingExcel}
+            onClick={() => void handleExportOvertimeExcel()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 rounded-lg cursor-pointer disabled:opacity-50"
+            title="Xuất file Excel tăng ca (.xlsx) giữ nguyên header xanh #C6D9F1 và sheet tổng hợp tháng"
+          >
+            {isExportingExcel ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
+            ) : (
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+            )}
+            <span>
+              {isExportingExcel ? 'Đang xuất Excel...' : 'Xuất Excel Tăng ca (.xlsx)'}
+            </span>
           </button>
 
           {canManageDailyReport ? (

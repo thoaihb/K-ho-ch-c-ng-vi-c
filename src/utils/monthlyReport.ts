@@ -746,9 +746,25 @@ export function inferMachineSixStages(
   };
 
   const base = makeDefault();
-  if (!override?.stages) return base;
-
   const merged = { ...base };
+
+  if (machine.stageProgress) {
+    for (const def of SIX_STAGE_DEFS) {
+      const savedPct = machine.stageProgress[def.key];
+      if (typeof savedPct === 'number' && Number.isFinite(savedPct)) {
+        const pct = clampProgress(savedPct);
+        merged[def.key] =
+          pct >= 100
+            ? { kind: 'done', progress: 100 }
+            : pct <= 0
+            ? { kind: 'todo', progress: 0 }
+            : { kind: 'in_progress', progress: pct };
+      }
+    }
+  }
+
+  if (!override?.stages) return merged;
+
   for (const def of SIX_STAGE_DEFS) {
     const custom = override.stages[def.key];
     if (custom) {

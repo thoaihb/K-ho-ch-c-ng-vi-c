@@ -17,8 +17,10 @@ import {
   Code2,
   Copy,
   Database,
+  Download,
   Eye,
   EyeOff,
+  FileJson,
   HardDrive,
   History,
   KeyRound,
@@ -51,11 +53,16 @@ import {
   AuditLogEntry,
   EMPLOYEE_STATUSES,
   EmployeeStatus,
+  IncidentEntry,
   MachineProject,
+  MaterialItem,
   ModuleKey,
+  OvertimeEntry,
   PermissionAction,
   TeamMember,
   UserPermissions,
+  WorkTask,
+  WorkspaceBackupPayload,
 } from '../../types/workplan';
 import {
   ACTION_NAMES,
@@ -87,6 +94,15 @@ import {
   setSupabaseConfig,
   testSupabaseConnection,
 } from '../../services/supabaseClient';
+import {
+  IMAGE_OPTIMIZE_PROGRESS_TEXT,
+  compressImageFile,
+} from '../../utils/imageCompressor';
+import {
+  computeSystemBackupCounts,
+  downloadSystemBackupJson,
+  parseSystemBackupJson,
+} from '../../utils/systemBackup';
 
 export type SettingsTab =
   | 'accounts'
@@ -99,6 +115,10 @@ interface SystemSettingsViewProps {
   currentUser: TeamMember;
   members: TeamMember[];
   machines: MachineProject[];
+  tasks?: WorkTask[];
+  overtimeEntries?: OvertimeEntry[];
+  materials?: MaterialItem[];
+  incidents?: IncidentEntry[];
   auditLogs: AuditLogEntry[];
   driveAccessToken?: string | null;
   isSupabaseConnected: boolean;
@@ -107,6 +127,7 @@ interface SystemSettingsViewProps {
   onSupabaseConfigSaved?: () => void;
   onRefreshWorkspace?: () => Promise<void>;
   onPushWorkspace?: () => Promise<string>;
+  onRestoreBackup?: (payload: WorkspaceBackupPayload) => Promise<void> | void;
   onUpdateMembers: (
     nextMembers: TeamMember[],
     logInfo?: { action: 'create' | 'update' | 'delete'; details: string }
@@ -173,6 +194,11 @@ const MODULE_ICONS: Record<ModuleKey, typeof ClipboardList> = {
 export function SystemSettingsView({
   currentUser,
   members,
+  machines,
+  tasks = [],
+  overtimeEntries = [],
+  materials = [],
+  incidents = [],
   auditLogs,
   driveAccessToken,
   isSupabaseConnected,
@@ -181,6 +207,7 @@ export function SystemSettingsView({
   onSupabaseConfigSaved,
   onRefreshWorkspace,
   onPushWorkspace,
+  onRestoreBackup,
   onUpdateMembers,
   onUpdatePassword,
   onRefreshAuditLogs,
@@ -204,6 +231,33 @@ export function SystemSettingsView({
   const [driveWebhookError, setDriveWebhookError] = useState('');
   const [showAppsScript, setShowAppsScript] = useState(false);
   const [copiedAppsScript, setCopiedAppsScript] = useState(false);
+
+  // Full-system JSON Backup & Restore states (Admin Only)
+  const [isExportingBackup, setIsExportingBackup] = useState(false);
+  const [lastBackupInfo, setLastBackupInfo] = useState<{
+    filename: string;
+    totalRecords: number;
+    timeLabel: string;
+  } | null>(null);
+  const [pendingRestorePayload, setPendingRestorePayload] =
+    useState<WorkspaceBackupPayload | null>(null);
+  const [pendingRestoreFileName, setPendingRestoreFileName] = useState('');
+  const [isRestoringBackup, setIsRestoringBackup] = useState(false);
+  const [backupRestoreError, setBackupRestoreError] = useState('');
+
+  const backupCounts = useMemo(
+    () =>
+      computeSystemBackupCounts({
+        machines,
+        tasks,
+        overtimeEntries,
+        materials,
+        incidents,
+        members,
+        auditLogs,
+      }),
+    [machines, tasks, overtimeEntries, materials, incidents, members, auditLogs]
+  );
 
   useEffect(() => {
     const syncSbConfig = () => {
@@ -350,48 +404,137 @@ export function SystemSettingsView({
 
   const handleAvatarFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-
-    if (file.size > 5 * 1024 * 1024) {
-      setFormError('Kích thước ảnh đại diện không được vượt quá 5MB.');
-      return;
-    }
 
     setIsUploadingAvatar(true);
     setFormError('');
 
     try {
+      const compressed = await compressImageFile(file);
+      const optimizedFile = compressed.file;
+      const dataUrl = `data:${compressed.mimeType};base64,${compressed.base64}`;
+
       if (driveAccessToken) {
-        // Upload directly to Google Drive
         const uploaded = await uploadFileToDrive(driveAccessToken, {
-          fileName: `avatar_${Date.now()}_${file.name}`,
-          mimeType: file.type || 'image/jpeg',
-          content: file,
+          fileName: `avatar_${Date.now()}_${optimizedFile.name}`,
+          mimeType: compressed.mimeType,
+          content: optimizedFile,
         });
-        const directUrl = getGoogleDriveDirectImageUrl(uploaded.id) || uploaded.webViewLink || '';
-        setFormAvatarUrl(directUrl);
-        showToast('Đã tải ảnh lên Google Drive thành công!');
+        const directUrl =
+          getGoogleDriveDirectImageUrl(uploaded.id) ||
+          uploaded.webViewLink ||
+          '';
+        setFormAvatarUrl(directUrl || dataUrl);
+        showToast('Đã tối ưu và tải ảnh lên Google Drive thành công!');
       } else {
-        // Fallback to optimized data URL
-        const reader = new FileReader();
-        reader.onload = (event) => {
-          const result = event.target?.result as string;
-          setFormAvatarUrl(result);
-          showToast('Đã lưu ảnh đại diện (kết nối Google Drive để lưu trên Cloud).');
-        };
-        reader.readAsDataURL(file);
+        setFormAvatarUrl(dataUrl);
+        showToast(
+          'Đã tối ưu ảnh đại diện (kết nối Google Drive để lưu trên Cloud).'
+        );
       }
     } catch (err) {
       console.error('Lỗi tải ảnh:', err);
-      // Fallback local reader
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        setFormAvatarUrl(event.target?.result as string);
-      };
-      reader.readAsDataURL(file);
-      showToast('Đã lưu ảnh cục bộ (không thể đồng bộ Drive).', 'error');
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể tối ưu hoặc tải ảnh đại diện.'
+      );
+      showToast('Không thể xử lý ảnh đại diện.', 'error');
     } finally {
       setIsUploadingAvatar(false);
+    }
+  };
+
+  const handleDownloadSystemBackup = () => {
+    setIsExportingBackup(true);
+    setBackupRestoreError('');
+    try {
+      const { filename, payload } = downloadSystemBackupJson({
+        machines,
+        tasks,
+        overtimeEntries,
+        materials,
+        incidents,
+        members,
+        auditLogs,
+        exportedBy: `${currentUser.name} (@${currentUser.username})`,
+      });
+      const timeLabel = new Date().toLocaleString('vi-VN');
+      setLastBackupInfo({
+        filename,
+        totalRecords: payload.counts.totalRecords,
+        timeLabel,
+      });
+      onAuditLog?.(
+        'export',
+        'system',
+        'full-system-backup',
+        filename,
+        `Tải bản sao lưu toàn hệ thống (${filename}) gồm ${payload.counts.machines} máy, ${payload.counts.tasks} công việc, ${payload.counts.overtimeEntries} tăng ca, ${payload.counts.purchaseMaterials} vật tư, ${payload.counts.spareParts} linh kiện dự phòng, ${payload.counts.incidents} sự cố, ${payload.counts.members} nhân sự.`
+      );
+      showToast(`Đã tải xuống bản sao lưu ${filename} thành công!`);
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? `Lỗi tạo file sao lưu: ${err.message}`
+          : 'Không thể tạo bản sao lưu hệ thống.',
+        'error'
+      );
+    } finally {
+      setIsExportingBackup(false);
+    }
+  };
+
+  const handleRestoreFileSelected = async (
+    e: ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupRestoreError('');
+    try {
+      const text = await file.text();
+      const parsed = parseSystemBackupJson(text);
+      setPendingRestorePayload(parsed);
+      setPendingRestoreFileName(file.name);
+    } catch (err) {
+      setPendingRestorePayload(null);
+      setPendingRestoreFileName('');
+      setBackupRestoreError(
+        err instanceof Error
+          ? err.message
+          : 'File sao lưu không hợp lệ hoặc bị hỏng.'
+      );
+    }
+  };
+
+  const handleConfirmRestoreBackup = async () => {
+    if (!pendingRestorePayload || !onRestoreBackup) return;
+    setIsRestoringBackup(true);
+    setBackupRestoreError('');
+    try {
+      await onRestoreBackup(pendingRestorePayload);
+      onAuditLog?.(
+        'import',
+        'system',
+        'full-system-restore',
+        pendingRestoreFileName || 'backup.json',
+        `Khôi phục dữ liệu toàn hệ thống từ file sao lưu "${pendingRestoreFileName}".`
+      );
+      showToast(
+        `Đã khôi phục dữ liệu thành công từ "${pendingRestoreFileName}"!`
+      );
+      setPendingRestorePayload(null);
+      setPendingRestoreFileName('');
+    } catch (err) {
+      setBackupRestoreError(
+        err instanceof Error
+          ? err.message
+          : 'Lỗi khi khôi phục dữ liệu từ file sao lưu.'
+      );
+    } finally {
+      setIsRestoringBackup(false);
     }
   };
 
@@ -1074,7 +1217,24 @@ export function SystemSettingsView({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('connections');
+                window.setTimeout(() => {
+                  document
+                    .getElementById('system-backup-card')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 60);
+              }}
+              className="flex items-center gap-1.5 bg-white/15 hover:bg-white/25 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/25 text-xs font-semibold text-white transition-colors cursor-pointer"
+              title="Đi tới mục Sao lưu dữ liệu định kỳ (.json)"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Sao lưu (.json)</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setActiveTab('connections')}
@@ -1157,7 +1317,7 @@ export function SystemSettingsView({
             }`}
           >
             <Database className="w-4 h-4" />
-            <span>5. Kết nối Supabase &amp; Drive</span>
+            <span>5. Kết nối Supabase, Drive &amp; Sao lưu</span>
           </button>
         </div>
       </div>
@@ -2323,6 +2483,173 @@ export function SystemSettingsView({
               </div>
             </form>
           </div>
+
+          {/* Card 3: Sao lưu dữ liệu định kỳ (Backup) - Admin Only */}
+          <section
+            id="system-backup-card"
+            data-testid="system-backup-card"
+            aria-label="Sao lưu dữ liệu định kỳ (Backup)"
+            className="lg:col-span-2 bg-white rounded-2xl border border-sky-200/80 shadow-xs overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-center shrink-0">
+                  <FileJson className="w-4 h-4 text-indigo-700" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Sao lưu dữ liệu định kỳ (Backup)
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Đóng gói toàn bộ dữ liệu vận hành hiện tại thành 1 file JSON chuẩn để lưu trữ an toàn trên máy tính hoặc USB
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 whitespace-nowrap shrink-0">
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Chỉ dành cho Quản trị viên (Admin)</span>
+              </span>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {/* Record Counts Summary */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+                {[
+                  { label: 'Máy / Dự án', value: backupCounts.machines },
+                  { label: 'Kế hoạch công việc', value: backupCounts.tasks },
+                  { label: 'Tăng ca (OT)', value: backupCounts.overtimeEntries },
+                  { label: 'Vật tư mua hàng', value: backupCounts.purchaseMaterials },
+                  { label: 'Kho dự phòng', value: backupCounts.spareParts },
+                  { label: 'Nhật ký sự cố', value: backupCounts.incidents },
+                  { label: 'Thành viên & RBAC', value: backupCounts.members },
+                ].map((stat) => (
+                  <div
+                    key={stat.label}
+                    className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2.5"
+                  >
+                    <p className="text-[11px] font-medium text-slate-500 truncate">
+                      {stat.label}
+                    </p>
+                    <p className="mt-1 text-lg font-extrabold font-mono tabular-nums text-slate-900">
+                      {stat.value}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              {lastBackupInfo && (
+                <div
+                  role="status"
+                  className="rounded-xl px-3.5 py-2.5 bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    Đã tạo và tải xuống{' '}
+                    <strong className="font-mono">{lastBackupInfo.filename}</strong> (
+                    {lastBackupInfo.totalRecords} bản ghi) lúc {lastBackupInfo.timeLabel}.
+                  </span>
+                </div>
+              )}
+
+              {backupRestoreError && (
+                <div
+                  role="alert"
+                  className="rounded-xl px-3.5 py-2.5 bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{backupRestoreError}</span>
+                </div>
+              )}
+
+              {pendingRestorePayload && (
+                <div className="rounded-xl p-3.5 bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-2.5">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-bold">
+                        Xác nhận khôi phục từ file{' '}
+                        <span className="font-mono">{pendingRestoreFileName}</span>
+                      </p>
+                      <p className="text-amber-900">
+                        File chứa {pendingRestorePayload.machines?.length ?? 0} máy/dự án,{' '}
+                        {pendingRestorePayload.tasks.length} công việc,{' '}
+                        {pendingRestorePayload.overtimeEntries.length} bản ghi tăng ca,{' '}
+                        {pendingRestorePayload.materials?.length ?? 0} vật tư &amp; linh kiện,{' '}
+                        {pendingRestorePayload.incidents?.length ?? 0} sự cố và{' '}
+                        {pendingRestorePayload.members.length} thành viên. Thao tác này sẽ ghi đè dữ liệu hiện tại.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={isRestoringBackup}
+                      onClick={() => {
+                        setPendingRestorePayload(null);
+                        setPendingRestoreFileName('');
+                      }}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isRestoringBackup}
+                      onClick={() => void handleConfirmRestoreBackup()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 cursor-pointer disabled:opacity-50"
+                    >
+                      {isRestoringBackup && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      )}
+                      <span>
+                        {isRestoringBackup
+                          ? 'Đang khôi phục...'
+                          : 'Xác nhận khôi phục dữ liệu'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-xs text-slate-500">
+                  Khuyến nghị tải bản sao lưu định kỳ mỗi tuần hoặc cuối tháng. Định dạng tên file:{' '}
+                  <code className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[11px]">
+                    AUTO1_Backup_YYYY-MM-DD.json
+                  </code>
+                </p>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {onRestoreBackup && (
+                    <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer">
+                      <UploadCloud className="w-4 h-4 text-slate-500" aria-hidden="true" />
+                      <span>Khôi phục từ file .json</span>
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        onChange={(e) => void handleRestoreFileSelected(e)}
+                        className="sr-only"
+                      />
+                    </label>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={isExportingBackup}
+                    onClick={handleDownloadSystemBackup}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {isExportingBackup ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Download className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span>Tải bản sao lưu toàn hệ thống (.json)</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       )}
 
@@ -2384,7 +2711,11 @@ export function SystemSettingsView({
                   <div className="flex items-center gap-2">
                     <label className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-sky-100 text-sky-700 border border-sky-300 transition-colors cursor-pointer inline-flex items-center gap-1.5">
                       <UploadCloud className="w-3.5 h-3.5" />
-                      <span>{isUploadingAvatar ? 'Đang tải...' : 'Tải ảnh lên'}</span>
+                      <span>
+                        {isUploadingAvatar
+                          ? IMAGE_OPTIMIZE_PROGRESS_TEXT
+                          : 'Tải ảnh lên'}
+                      </span>
                       <input
                         type="file"
                         accept="image/*"

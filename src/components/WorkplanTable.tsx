@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Calendar,
@@ -43,6 +43,17 @@ import {
 } from '../utils/imageCompressor';
 import { isDriveAttachment } from '../services/googleDriveWebhook';
 import { ProgressControl } from './ProgressControl';
+import {
+  DEFAULT_PAGE_SIZE,
+  MOBILE_LOAD_MORE_STEP,
+  PageSizeOption,
+  paginateItems,
+  sliceMobileVisibleItems,
+} from '../utils/listPagination';
+import {
+  DesktopPaginationBar,
+  MobileLoadMoreFooter,
+} from './TablePaginationBar';
 import {
   ResponsiveTableScrollContainer,
   shouldHandleRowDoubleClick,
@@ -102,6 +113,27 @@ export function WorkplanTable({
   const [mobileProgressTask, setMobileProgressTask] =
     useState<WorkTask | null>(null);
   const [mobileDraftProgress, setMobileDraftProgress] = useState<number>(0);
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
+  const [mobileVisibleCount, setMobileVisibleCount] = useState<number>(
+    MOBILE_LOAD_MORE_STEP
+  );
+
+  const tasksKey = `${tasks.length}:${tasks[0]?.id ?? ''}:${tasks[tasks.length - 1]?.id ?? ''}`;
+  useEffect(() => {
+    setPage(1);
+    setMobileVisibleCount(MOBILE_LOAD_MORE_STEP);
+  }, [tasksKey]);
+
+  const desktopPage = useMemo(
+    () => paginateItems(tasks, page, pageSize),
+    [tasks, page, pageSize]
+  );
+
+  const mobileSlice = useMemo(
+    () => sliceMobileVisibleItems(tasks, mobileVisibleCount),
+    [tasks, mobileVisibleCount]
+  );
 
   const openMobileProgressSheet = (task: WorkTask) => {
     setMobileProgressTask(task);
@@ -198,7 +230,7 @@ export function WorkplanTable({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200/80">
-            {tasks.map((task, index) => {
+            {desktopPage.items.map((task, index) => {
               const assignees = getTaskAssignees(task, members);
               const canEdit = canEditTask(currentUser, task);
               const canDelete = canDeleteTask(currentUser, task);
@@ -208,7 +240,7 @@ export function WorkplanTable({
                 task.mainContent
               );
               const overdue = isTaskOverdue(task);
-              const rowNumber = index + 1;
+              const rowNumber = desktopPage.offset + index + 1;
 
               return (
                 <tr
@@ -572,9 +604,24 @@ export function WorkplanTable({
         </table>
       </ResponsiveTableScrollContainer>
 
+      <DesktopPaginationBar
+        page={desktopPage.page}
+        pageSize={pageSize}
+        totalItems={desktopPage.totalItems}
+        totalPages={desktopPage.totalPages}
+        startIndex={desktopPage.startIndex}
+        endIndex={desktopPage.endIndex}
+        itemLabel="công việc"
+        onPageChange={setPage}
+        onPageSizeChange={(nextSize) => {
+          setPageSize(nextSize);
+          setPage(1);
+        }}
+      />
+
       {/* Mobile Card View (< 768px) */}
       <div className="md:hidden space-y-3">
-        {tasks.map((task, index) => {
+        {mobileSlice.items.map((task, index) => {
           const assignees = getTaskAssignees(task, members);
           const canEdit = canEditTask(currentUser, task);
           const canDelete = canDeleteTask(currentUser, task);
@@ -849,6 +896,16 @@ export function WorkplanTable({
             </article>
           );
         })}
+
+        <MobileLoadMoreFooter
+          visibleCount={mobileSlice.visibleCount}
+          totalItems={tasks.length}
+          remainingCount={mobileSlice.remainingCount}
+          itemLabel="công việc"
+          onLoadMore={() =>
+            setMobileVisibleCount((prev) => prev + MOBILE_LOAD_MORE_STEP)
+          }
+        />
       </div>
 
       {/* Mobile Progress Quick Sheet */}

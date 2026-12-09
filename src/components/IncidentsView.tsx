@@ -1,13 +1,15 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
   Circle,
   Clock,
+  Copy,
   Eye,
   Image as ImageIcon,
   Info,
+  Package,
   Paperclip,
   Pencil,
   Plus,
@@ -39,8 +41,26 @@ import {
   getIncidentSeverity,
 } from '../utils/operations';
 import { formatDateVi, formatFileSize } from '../utils/workplan';
+import { formatUsedSparePartLabel } from '../utils/incidentSpareParts';
 import { isImageFile } from '../utils/imageCompressor';
 import { hasPermission } from '../utils/rbac';
+import {
+  buildIncidentZaloMessage,
+  copyTextToClipboard,
+} from '../utils/zaloReport';
+import {
+  DEFAULT_PAGE_SIZE,
+  DEFAULT_TIME_RANGE,
+  MOBILE_LOAD_MORE_STEP,
+  PageSizeOption,
+  paginateItems,
+  sliceMobileVisibleItems,
+} from '../utils/listPagination';
+import {
+  DesktopPaginationBar,
+  MobileLoadMoreFooter,
+  TimeRangeFilterControl,
+} from './TablePaginationBar';
 import {
   ResponsiveTableScrollContainer,
   shouldHandleRowDoubleClick,
@@ -97,11 +117,32 @@ export function IncidentsView({
     assigneeId: 'all',
     machineId: 'all',
     search: '',
+    timeRange: DEFAULT_TIME_RANGE,
   });
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
+  const [mobileVisibleCount, setMobileVisibleCount] = useState<number>(
+    MOBILE_LOAD_MORE_STEP
+  );
   const [deletingEntry, setDeletingEntry] = useState<IncidentEntry | null>(
     null
   );
   const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
+  const [copiedIncidentId, setCopiedIncidentId] = useState<string | null>(null);
+
+  const handleCopyIncidentZalo = async (
+    entry: IncidentEntry,
+    assigneeName?: string
+  ) => {
+    const message = buildIncidentZaloMessage(entry, { assigneeName });
+    const ok = await copyTextToClipboard(message);
+    if (ok) {
+      setCopiedIncidentId(entry.id);
+      window.setTimeout(() => {
+        setCopiedIncidentId((cur) => (cur === entry.id ? null : cur));
+      }, 2000);
+    }
+  };
 
   const memberMap = useMemo(
     () => new Map(members.map((m) => [m.id, m])),
@@ -131,11 +172,36 @@ export function IncidentsView({
     [entries, filter, members, machines]
   );
 
+  const activeTimeRange = filter.timeRange ?? DEFAULT_TIME_RANGE;
+
+  useEffect(() => {
+    setPage(1);
+    setMobileVisibleCount(MOBILE_LOAD_MORE_STEP);
+  }, [
+    filter.status,
+    filter.severity,
+    filter.assigneeId,
+    filter.machineId,
+    filter.search,
+    activeTimeRange,
+  ]);
+
+  const desktopPage = useMemo(
+    () => paginateItems(filteredEntries, page, pageSize),
+    [filteredEntries, page, pageSize]
+  );
+
+  const mobileSlice = useMemo(
+    () => sliceMobileVisibleItems(filteredEntries, mobileVisibleCount),
+    [filteredEntries, mobileVisibleCount]
+  );
+
   const hasActiveFilter =
     filter.status !== 'all' ||
     (filter.severity && filter.severity !== 'all') ||
     filter.assigneeId !== 'all' ||
     filter.machineId !== 'all' ||
+    activeTimeRange !== DEFAULT_TIME_RANGE ||
     filter.search.trim().length > 0;
 
   return (
@@ -245,8 +311,9 @@ export function IncidentsView({
       {/* Filter Toolbar */}
       <section
         aria-label="Bộ lọc nhật ký sự cố"
-        className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+        className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4 space-y-3"
       >
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <div
             role="group"
@@ -399,6 +466,7 @@ export function IncidentsView({
                   assigneeId: 'all',
                   machineId: 'all',
                   search: '',
+                  timeRange: DEFAULT_TIME_RANGE,
                 })
               }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
@@ -418,6 +486,18 @@ export function IncidentsView({
               <span>+ Báo sự cố</span>
             </button>
           )}
+        </div>
+        </div>
+
+        <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <TimeRangeFilterControl
+            id="incidents-time-range"
+            ariaLabel="Lọc nhật ký sự cố theo thời gian"
+            value={activeTimeRange}
+            onChange={(timeRange) =>
+              setFilter((prev) => ({ ...prev, timeRange }))
+            }
+          />
         </div>
       </section>
 
@@ -445,6 +525,7 @@ export function IncidentsView({
                     assigneeId: 'all',
                     machineId: 'all',
                     search: '',
+                    timeRange: 'all',
                   })
                 }
                 className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
@@ -502,14 +583,14 @@ export function IncidentsView({
                   </th>
                   <th
                     scope="col"
-                    className="sticky right-0 z-20 bg-slate-100 py-3 px-2.5 text-right w-[74px] whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80"
+                    className="sticky right-0 z-20 bg-slate-100 py-3 px-2.5 text-right w-[186px] whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80"
                   >
                     Thao tác
                   </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80">
-                {filteredEntries.map((entry, idx) => {
+                {desktopPage.items.map((entry, idx) => {
                   const member = memberMap.get(entry.assigneeId);
                   const linkedMachine = findMachineForRecord(
                     machines,
@@ -549,7 +630,7 @@ export function IncidentsView({
                             : 'text-slate-500'
                         }`}
                       >
-                        {idx + 1}
+                        {desktopPage.offset + idx + 1}
                       </td>
                       <td className="py-3 px-2.5 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
                         {formatDateVi(entry.occurredAt)}
@@ -591,7 +672,25 @@ export function IncidentsView({
                         {entry.description}
                       </td>
                       <td className="py-3 px-2.5 text-xs text-slate-600 leading-relaxed whitespace-pre-line break-words max-w-[230px]">
-                        {entry.resolution || '—'}
+                        <div>{entry.resolution || '—'}</div>
+                        {(entry.usedSpareParts ?? []).length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {(entry.usedSpareParts ?? []).map((sp) => (
+                              <span
+                                key={sp.sparePartId}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200/80 whitespace-normal"
+                              >
+                                <Package
+                                  className="w-3 h-3 shrink-0 text-indigo-600"
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  Đã thay: {formatUsedSparePartLabel(sp)}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-2.5 whitespace-normal break-words">
                         {member ? (
@@ -706,30 +805,53 @@ export function IncidentsView({
                             : 'bg-white group-hover:bg-[#f0f7ff]'
                         }`}
                       >
-                        {(canUpdate || canDelete) && (
-                          <div className="inline-flex items-center justify-end gap-0.5">
-                            {canUpdate && (
-                              <button
-                                type="button"
-                                onClick={() => onEditEntry(entry)}
-                                aria-label={`Sửa sự cố "${entry.machineName}"`}
-                                className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
-                              >
-                                <Pencil className="w-4 h-4" aria-hidden="true" />
-                              </button>
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleCopyIncidentZalo(entry, member?.name)
+                            }
+                            aria-label={`Copy tin báo Zalo sự cố "${entry.machineName}"`}
+                            title="Copy nhanh tin báo sự cố để dán gửi nhóm Zalo"
+                            className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md border transition-colors cursor-pointer ${
+                              copiedIncidentId === entry.id
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
+                            }`}
+                          >
+                            {copiedIncidentId === entry.id ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                                <span>Đã copy</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" aria-hidden="true" />
+                                <span>Copy Zalo</span>
+                              </>
                             )}
-                            {canDelete && (
-                              <button
-                                type="button"
-                                onClick={() => setDeletingEntry(entry)}
-                                aria-label={`Xóa sự cố "${entry.machineName}"`}
-                                className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
-                              >
-                                <Trash2 className="w-4 h-4" aria-hidden="true" />
-                              </button>
-                            )}
-                          </div>
-                        )}
+                          </button>
+                          {canUpdate && (
+                            <button
+                              type="button"
+                              onClick={() => onEditEntry(entry)}
+                              aria-label={`Sửa sự cố "${entry.machineName}"`}
+                              className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingEntry(entry)}
+                              aria-label={`Xóa sự cố "${entry.machineName}"`}
+                              className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -738,9 +860,24 @@ export function IncidentsView({
             </table>
           </ResponsiveTableScrollContainer>
 
+          <DesktopPaginationBar
+            page={desktopPage.page}
+            pageSize={pageSize}
+            totalItems={desktopPage.totalItems}
+            totalPages={desktopPage.totalPages}
+            startIndex={desktopPage.startIndex}
+            endIndex={desktopPage.endIndex}
+            itemLabel="sự cố"
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+          />
+
           {/* Mobile Card View (< 768px) */}
           <div className="md:hidden space-y-3">
-            {filteredEntries.map((entry, idx) => {
+            {mobileSlice.items.map((entry, idx) => {
               const member = memberMap.get(entry.assigneeId);
               const linkedMachine = findMachineForRecord(
                 machines,
@@ -830,6 +967,24 @@ export function IncidentsView({
                         </span>
                         {entry.resolution}
                       </p>
+                    )}
+                    {(entry.usedSpareParts ?? []).length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {(entry.usedSpareParts ?? []).map((sp) => (
+                          <span
+                            key={sp.sparePartId}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200/80"
+                          >
+                            <Package
+                              className="w-3 h-3 shrink-0 text-indigo-600"
+                              aria-hidden="true"
+                            />
+                            <span>
+                              Đã thay: {formatUsedSparePartLabel(sp)}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
                     )}
                   </div>
 
@@ -978,24 +1133,62 @@ export function IncidentsView({
                     </div>
                   )}
 
-                  {/* Thumb-Friendly Primary Action */}
-                  {canUpdate && (
+                  {/* Thumb-Friendly Primary Actions */}
+                  <div className="flex items-center gap-2">
+                    {canUpdate && (
+                      <button
+                        type="button"
+                        onClick={() => onEditEntry(entry)}
+                        className={`flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                          isCritical && entry.status !== 'Đã khắc phục'
+                            ? 'bg-[#DC2626] hover:bg-red-700 text-white shadow-xs'
+                            : 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                        }`}
+                      >
+                        <Wrench className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Cập nhật xử lý</span>
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => onEditEntry(entry)}
-                      className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
-                        isCritical && entry.status !== 'Đã khắc phục'
-                          ? 'bg-[#DC2626] hover:bg-red-700 text-white shadow-xs'
-                          : 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                      onClick={() =>
+                        void handleCopyIncidentZalo(entry, member?.name)
+                      }
+                      aria-label={`Copy tin báo Zalo sự cố "${entry.machineName}"`}
+                      className={`${
+                        canUpdate ? 'shrink-0' : 'flex-1'
+                      } min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                        copiedIncidentId === entry.id
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                          : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
                       }`}
                     >
-                      <Wrench className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span>Cập nhật xử lý</span>
+                      {copiedIncidentId === entry.id ? (
+                        <>
+                          <Check className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                          <span>Đã copy</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>Copy tin báo Zalo</span>
+                        </>
+                      )}
                     </button>
-                  )}
+                  </div>
                 </article>
               );
             })}
+
+            <MobileLoadMoreFooter
+              visibleCount={mobileSlice.visibleCount}
+              totalItems={filteredEntries.length}
+              remainingCount={mobileSlice.remainingCount}
+              itemLabel="sự cố"
+              onLoadMore={() =>
+                setMobileVisibleCount((prev) => prev + MOBILE_LOAD_MORE_STEP)
+              }
+            />
           </div>
         </div>
       )}

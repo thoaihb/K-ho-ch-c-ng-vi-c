@@ -1,11 +1,28 @@
-import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
-import { Camera, Trash2, X } from 'lucide-react';
+import {
+  ChangeEvent,
+  ClipboardEvent as ReactClipboardEvent,
+  FormEvent,
+  useEffect,
+  useState,
+} from 'react';
+import { Camera, Loader2, Trash2, X } from 'lucide-react';
 import {
   KoreanRank,
   OrgMemberNode,
   OrgMemberOverride,
   OrgTier,
 } from '../../utils/monthlyReport';
+import {
+  IMAGE_OPTIMIZE_PROGRESS_TEXT,
+  compressImageFile,
+  isImageFile,
+} from '../../utils/imageCompressor';
+import {
+  MATERIAL_DRIVE_FOLDER_NAME,
+  extractClipboardImagesFromDataTransfer,
+  getGoogleDriveWebhookUrl,
+  uploadAttachmentToGoogleDriveWebhook,
+} from '../../services/googleDriveWebhook';
 
 interface OrgMemberEditModalProps {
   member: OrgMemberNode | null;
@@ -26,35 +43,6 @@ const TIER_OPTIONS: { value: OrgTier; label: string }[] = [
   { value: 'staff', label: 'Cấp 3 · Kỹ sư thực hiện' },
 ];
 
-async function resizeAvatarToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const size = 180;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Không thể xử lý ảnh.'));
-          return;
-        }
-        const minSide = Math.min(img.width, img.height);
-        const sx = (img.width - minSide) / 2;
-        const sy = (img.height - minSide) / 2;
-        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-        resolve(canvas.toDataURL('image/jpeg', 0.82));
-      };
-      img.onerror = () => reject(new Error('File ảnh không hợp lệ.'));
-      img.src = String(reader.result || '');
-    };
-    reader.onerror = () => reject(new Error('Không đọc được file ảnh.'));
-    reader.readAsDataURL(file);
-  });
-}
-
 export function OrgMemberEditModal({
   member,
   onClose,
@@ -67,6 +55,8 @@ export function OrgMemberEditModal({
   const [email, setEmail] = useState('');
   const [joinDate, setJoinDate] = useState('');
   const [photoUrl, setPhotoUrl] = useState<string>('');
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -78,24 +68,73 @@ export function OrgMemberEditModal({
     setEmail(member.email);
     setJoinDate(member.joinDate);
     setPhotoUrl(member.photoUrl || '');
+    setIsUploadingPhoto(false);
+    setUploadStatus(null);
     setUploadError(null);
   }, [member]);
 
   if (!member) return null;
 
+  const processAvatarFile = async (file: File) => {
+    if (!isImageFile(file.name, file.type)) {
+      setUploadError('Vui lòng chọn tệp hình ảnh hợp lệ (JPG, PNG, WEBP).');
+      return;
+    }
+
+    setIsUploadingPhoto(true);
+    setUploadError(null);
+    setUploadStatus(IMAGE_OPTIMIZE_PROGRESS_TEXT);
+
+    try {
+      const compressed = await compressImageFile(file);
+      const webhookUrl = getGoogleDriveWebhookUrl();
+
+      if (webhookUrl) {
+        try {
+          const uploaded = await uploadAttachmentToGoogleDriveWebhook(
+            compressed.file,
+            {
+              folderName: MATERIAL_DRIVE_FOLDER_NAME,
+              subFolder: 'SO_DO_TO_CHUC',
+              onProgress: (msg) => setUploadStatus(msg),
+            }
+          );
+          const resolvedUrl =
+            uploaded.directImageUrl || uploaded.viewUrl || uploaded.externalUrl;
+          if (resolvedUrl && /^https?:\/\//i.test(resolvedUrl)) {
+            setPhotoUrl(resolvedUrl);
+            setUploadStatus('✓ Đã tối ưu và tải ảnh lên Google Drive.');
+            return;
+          }
+        } catch {
+          // Fallback to optimized local data URL so user never loses their avatar upload
+        }
+      }
+
+      setPhotoUrl(`data:${compressed.mimeType};base64,${compressed.base64}`);
+      setUploadStatus('✓ Đã tối ưu kích thước ảnh thẻ.');
+    } catch (err) {
+      setUploadStatus(null);
+      setUploadError(
+        err instanceof Error ? err.message : 'Không thể xử lý ảnh đại diện.'
+      );
+    } finally {
+      setIsUploadingPhoto(false);
+    }
+  };
+
   const handlePhotoChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const dataUrl = await resizeAvatarToDataUrl(file);
-      setPhotoUrl(dataUrl);
-      setUploadError(null);
-    } catch (err) {
-      setUploadError(
-        err instanceof Error ? err.message : 'Không thể tải ảnh đại diện.'
-      );
-    }
     e.target.value = '';
+    if (!file) return;
+    await processAvatarFile(file);
+  };
+
+  const handlePaste = (e: ReactClipboardEvent<HTMLDivElement>) => {
+    const files = extractClipboardImagesFromDataTransfer(e.clipboardData);
+    if (files.length === 0) return;
+    e.preventDefault();
+    void processAvatarFile(files[0]);
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -113,7 +152,10 @@ export function OrgMemberEditModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 no-print-chrome">
+    <div
+      onPaste={handlePaste}
+      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 no-print-chrome"
+    >
       <div className="bg-white border border-slate-200 rounded-xl shadow-xl w-full max-w-md overflow-hidden">
         <div className="bg-[#1E3A8A] text-white px-5 py-3.5 flex items-center justify-between">
           <div>
@@ -138,6 +180,7 @@ export function OrgMemberEditModal({
               <img
                 src={photoUrl}
                 alt={member.name}
+                referrerPolicy="no-referrer"
                 className="w-14 h-14 rounded-full object-cover border border-slate-200 shrink-0"
               />
             ) : (
@@ -156,12 +199,21 @@ export function OrgMemberEditModal({
             )}
             <div className="flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium cursor-pointer">
-                  <Camera className="w-3.5 h-3.5" />
-                  Chọn ảnh thẻ
+                <label
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium cursor-pointer ${
+                    isUploadingPhoto ? 'opacity-60 pointer-events-none' : ''
+                  }`}
+                >
+                  {isUploadingPhoto ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                  ) : (
+                    <Camera className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isUploadingPhoto ? 'Đang xử lý...' : 'Chọn ảnh thẻ'}</span>
                   <input
                     type="file"
                     accept="image/*"
+                    disabled={isUploadingPhoto}
                     onChange={handlePhotoChange}
                     className="hidden"
                   />
@@ -169,8 +221,12 @@ export function OrgMemberEditModal({
                 {photoUrl && (
                   <button
                     type="button"
-                    onClick={() => setPhotoUrl('')}
-                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-red-600 hover:bg-red-50"
+                    disabled={isUploadingPhoto}
+                    onClick={() => {
+                      setPhotoUrl('');
+                      setUploadStatus(null);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-red-600 hover:bg-red-50 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Xóa ảnh
@@ -178,8 +234,23 @@ export function OrgMemberEditModal({
                 )}
               </div>
               <p className="text-[11px] text-slate-500">
-                Ảnh hiển thị trên Slide 1 và nhúng vào file PowerPoint (.pptx).
+                Hỗ trợ chọn ảnh hoặc dán <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[10px] font-mono">Ctrl+V</kbd>. Ảnh tự động tối ưu dung lượng trước khi tải lên.
               </p>
+              {uploadStatus && (
+                <p
+                  role="status"
+                  className={`text-[11px] font-medium flex items-center gap-1.5 ${
+                    uploadStatus.startsWith('✓')
+                      ? 'text-emerald-700'
+                      : 'text-blue-700'
+                  }`}
+                >
+                  {isUploadingPhoto && (
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                  )}
+                  <span>{uploadStatus}</span>
+                </p>
+              )}
               {uploadError && (
                 <p className="text-[11px] text-red-600">{uploadError}</p>
               )}
@@ -283,7 +354,8 @@ export function OrgMemberEditModal({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-[#1E3A8A] hover:bg-blue-900 rounded-lg"
+              disabled={isUploadingPhoto}
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#1E3A8A] hover:bg-blue-900 rounded-lg disabled:opacity-50"
             >
               Lưu hồ sơ tổ chức
             </button>

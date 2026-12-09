@@ -57,4 +57,34 @@
     page-break-after: auto;
     break-after: auto;
   }
+
+  body.printing-qr-label {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body.printing-qr-label * {
+    visibility: hidden !important;
+  }
+
+  body.printing-qr-label #machine-qr-print-sheet,
+  body.printing-qr-label #machine-qr-print-sheet * {
+    visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-qr-label #machine-qr-print-sheet {
+    position: fixed !important;
+    top: 8mm !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    width: 90mm !important;
+    max-width: 90mm !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: 2px solid #0f172a !important;
+    background: #ffffff !important;
+  }
 }

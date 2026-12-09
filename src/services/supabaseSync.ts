@@ -31,6 +31,7 @@ import {
   parseMachineDescriptionAndAttachments,
 } from '../utils/machines';
 import { normalizeIncidentSeverity } from '../utils/operations';
+import { normalizeIncidentSparePartUsages } from '../utils/incidentSpareParts';
 import {
   MemberRoleMetaPayload,
   attachMemberPermMeta,
@@ -270,6 +271,7 @@ export function mapMachineFromRow(row: MachineRow): MachineProject {
     ...(parsed.attachments.length > 0
       ? { attachments: parsed.attachments }
       : {}),
+    ...(parsed.stageProgress ? { stageProgress: parsed.stageProgress } : {}),
     updatedAt: toIsoDateOnly(row.updated_at, today),
   };
 }
@@ -283,7 +285,8 @@ export function mapMachineToRow(
     name: machine.name.trim(),
     description: encodeMachineDescriptionWithAttachments(
       machine.description ?? '',
-      machine.attachments
+      machine.attachments,
+      machine.stageProgress
     ),
     start_date: toIsoDateOnly(machine.startDate, getTodayIsoDate()),
     status: machine.status,
@@ -510,32 +513,56 @@ export function stripIncidentSeverityMarker(rawResolution: string): string {
 
 export function encodeIncidentResolutionWithSeverity(
   resolution: string,
-  severity: IncidentSeverity
+  severity: IncidentSeverity,
+  usedSpareParts?: IncidentEntry['usedSpareParts'],
+  options?: { omitSeverity?: boolean }
 ): string {
   const cleanRes = stripIncidentSeverityMarker(resolution);
-  if (severity !== 'critical') {
+  const normalizedParts = normalizeIncidentSparePartUsages(usedSpareParts);
+  const payload: Record<string, unknown> = {};
+
+  if (!options?.omitSeverity && severity === 'critical') {
+    payload.severity = 'critical';
+  }
+  if (normalizedParts.length > 0) {
+    payload.usedSpareParts = normalizedParts;
+  }
+
+  if (Object.keys(payload).length === 0) {
     return cleanRes;
   }
-  const meta = `<!--INC_META:${JSON.stringify({ severity: 'critical' })}-->`;
+
+  const meta = `<!--INC_META:${JSON.stringify(payload)}-->`;
   return cleanRes ? `${cleanRes}\n${meta}` : meta;
 }
 
 export function parseIncidentResolutionAndSeverity(
   rawResolution: string | null | undefined,
   rawSeverityCol?: unknown
-): { resolution: string; severity: IncidentSeverity } {
+): {
+  resolution: string;
+  severity: IncidentSeverity;
+  usedSpareParts: NonNullable<IncidentEntry['usedSpareParts']>;
+} {
   const text = typeof rawResolution === 'string' ? rawResolution : '';
   const match = INCIDENT_META_REGEX.exec(text);
   let markerSeverity: IncidentSeverity | undefined;
+  let usedSpareParts: NonNullable<IncidentEntry['usedSpareParts']> = [];
   const cleanResolution = match
     ? text.slice(0, match.index).trimEnd()
     : text;
 
   if (match?.[1]) {
     try {
-      const parsed = JSON.parse(match[1]) as { severity?: unknown };
+      const parsed = JSON.parse(match[1]) as {
+        severity?: unknown;
+        usedSpareParts?: unknown;
+      };
       if (parsed && parsed.severity !== undefined) {
         markerSeverity = normalizeIncidentSeverity(parsed.severity);
+      }
+      if (parsed && Array.isArray(parsed.usedSpareParts)) {
+        usedSpareParts = normalizeIncidentSparePartUsages(parsed.usedSpareParts);
       }
     } catch {
       // Ignore malformed marker gracefully
@@ -550,6 +577,7 @@ export function parseIncidentResolutionAndSeverity(
   return {
     resolution: cleanResolution,
     severity: colSeverity ?? markerSeverity ?? 'normal',
+    usedSpareParts,
   };
 }
 
@@ -577,6 +605,9 @@ export function mapIncidentFromRow(
     status,
     severity: parsed.severity,
     attachments,
+    ...(parsed.usedSpareParts.length > 0
+      ? { usedSpareParts: parsed.usedSpareParts }
+      : {}),
   };
 }
 
@@ -608,9 +639,12 @@ export function mapIncidentToRow(
     machine_id: machineId,
     machine_name: entry.machineName.trim(),
     description: entry.description.trim(),
-    resolution: includeSeverityCol
-      ? stripIncidentSeverityMarker(entry.resolution ?? '')
-      : encodeIncidentResolutionWithSeverity(entry.resolution ?? '', severity),
+    resolution: encodeIncidentResolutionWithSeverity(
+      entry.resolution ?? '',
+      severity,
+      entry.usedSpareParts,
+      { omitSeverity: includeSeverityCol }
+    ),
     assignee_id: assigneeId,
     status: entry.status,
   };

@@ -188,14 +188,13 @@ export function useDriveAttachmentUpload({
       const preparedFiles = isFromCamera
         ? createCameraCaptureFiles(files)
         : files;
+      const hasAnyImage = preparedFiles.some((f) => isImageFile(f.name, f.type));
 
       setIsUploadingFiles(true);
       setFileNotice(
-        isFromCamera
-          ? 'Đang tải ảnh chụp lên Google Drive...'
-          : isFromClipboard
-          ? 'Đang tải ảnh dán lên Google Drive...'
-          : 'Đang nén ảnh và chuẩn bị tải lên Google Drive...'
+        hasAnyImage || isFromCamera || isFromClipboard
+          ? 'Đang tối ưu & tải ảnh lên Drive...'
+          : 'Đang chuẩn bị tải tệp lên Google Drive...'
       );
 
       try {
@@ -204,11 +203,12 @@ export function useDriveAttachmentUpload({
 
         for (let i = 0; i < preparedFiles.length; i++) {
           const file = preparedFiles[i];
+          const fileIsImage = isImageFile(file.name, file.type);
           setFileNotice(
-            isFromCamera
-              ? 'Đang tải ảnh chụp lên Google Drive...'
-              : isFromClipboard
-              ? `Đang tải ảnh dán lên Google Drive... (${file.name})`
+            fileIsImage || isFromCamera || isFromClipboard
+              ? preparedFiles.length > 1
+                ? `Đang tối ưu & tải ảnh lên Drive... (${i + 1}/${preparedFiles.length})`
+                : 'Đang tối ưu & tải ảnh lên Drive...'
               : `Đang tải lên Google Drive (${i + 1}/${preparedFiles.length}): ${file.name}...`
           );
 
@@ -218,12 +218,10 @@ export function useDriveAttachmentUpload({
             isCameraCapture: isFromCamera,
             onProgress: (statusMsg) =>
               setFileNotice(
-                isFromCamera
-                  ? statusMsg.includes('Đang nén')
-                    ? statusMsg
-                    : 'Đang tải ảnh chụp lên Google Drive...'
-                  : isFromClipboard
-                  ? `Đang tải ảnh dán lên Google Drive... (${statusMsg})`
+                fileIsImage || isFromCamera || isFromClipboard
+                  ? preparedFiles.length > 1
+                    ? `${statusMsg} (${i + 1}/${preparedFiles.length})`
+                    : statusMsg
                   : statusMsg
               ),
           });

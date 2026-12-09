@@ -1,11 +1,9 @@
 import { AttachmentItem } from '../types/workplan';
 import {
-  CAMERA_JPEG_QUALITY,
-  CAMERA_MAX_WIDTH,
+  IMAGE_OPTIMIZE_PROGRESS_TEXT,
   compressImageFile,
   fileToBase64,
   isImageFile,
-  shouldCompressCameraImage,
 } from '../utils/imageCompressor';
 import { getTodayIsoDate } from '../utils/workplan';
 
@@ -156,30 +154,14 @@ export async function uploadFileToGoogleDriveWebhook(
 
   let base64Data = '';
   let mimeType = file.type || 'application/octet-stream';
+  let uploadFileName = file.name;
   let originalSize = file.size;
   let compressedSize = file.size;
+  const fileIsImage =
+    Boolean(options.isCameraCapture) || isImageFile(file.name, file.type);
 
-  if (options.isCameraCapture) {
-    if (shouldCompressCameraImage(file.size)) {
-      options.onProgress?.(
-        `Đang nén ảnh chụp ${file.name} trước khi tải lên Google Drive...`
-      );
-      const compressed = await compressImageFile(file, {
-        maxWidth: options.maxWidth ?? CAMERA_MAX_WIDTH,
-        maxHeight: options.maxHeight ?? CAMERA_MAX_WIDTH,
-        quality: options.quality ?? CAMERA_JPEG_QUALITY,
-        forceJpeg: true,
-      });
-      base64Data = compressed.base64;
-      mimeType = compressed.mimeType;
-      originalSize = compressed.originalSize;
-      compressedSize = compressed.compressedSize;
-    } else {
-      options.onProgress?.('Đang tải ảnh chụp lên Google Drive...');
-      base64Data = await fileToBase64(file);
-    }
-  } else if (isImageFile(file.name, file.type)) {
-    options.onProgress?.(`Đang nén ảnh ${file.name} trước khi tải lên...`);
+  if (fileIsImage) {
+    options.onProgress?.(IMAGE_OPTIMIZE_PROGRESS_TEXT);
     const compressed = await compressImageFile(file, {
       ...(options.maxWidth ? { maxWidth: options.maxWidth } : {}),
       ...(options.maxHeight ? { maxHeight: options.maxHeight } : {}),
@@ -187,6 +169,7 @@ export async function uploadFileToGoogleDriveWebhook(
     });
     base64Data = compressed.base64;
     mimeType = compressed.mimeType;
+    uploadFileName = compressed.fileName || file.name;
     originalSize = compressed.originalSize;
     compressedSize = compressed.compressedSize;
   } else {
@@ -195,9 +178,9 @@ export async function uploadFileToGoogleDriveWebhook(
   }
 
   options.onProgress?.(
-    options.isCameraCapture
-      ? 'Đang tải ảnh chụp lên Google Drive...'
-      : `Đang gửi ${file.name} tới Google Drive Webhook...`
+    fileIsImage
+      ? IMAGE_OPTIMIZE_PROGRESS_TEXT
+      : `Đang gửi ${uploadFileName} tới Google Drive Webhook...`
   );
 
   const response = await fetch(webhookUrl, {
@@ -206,7 +189,7 @@ export async function uploadFileToGoogleDriveWebhook(
       'Content-Type': 'text/plain;charset=utf-8',
     },
     body: JSON.stringify({
-      fileName: file.name,
+      fileName: uploadFileName,
       mimeType,
       folderName: options.folderName,
       subFolder: options.subFolder || '',
@@ -271,7 +254,7 @@ export async function uploadFileToGoogleDriveWebhook(
     name:
       typeof parsed.fileName === 'string' && parsed.fileName
         ? parsed.fileName
-        : file.name,
+        : uploadFileName,
     size: compressedSize,
     originalSize,
     compressedSize,
@@ -326,13 +309,6 @@ export async function uploadMaterialImageToDrive(
     folderName: MATERIAL_DRIVE_FOLDER_NAME,
     subFolder: MATERIAL_DRIVE_SUBFOLDER_NAME,
     isCameraCapture: options?.isCameraCapture,
-    ...(options?.isCameraCapture
-      ? {
-          maxWidth: CAMERA_MAX_WIDTH,
-          maxHeight: CAMERA_MAX_WIDTH,
-          quality: CAMERA_JPEG_QUALITY,
-        }
-      : {}),
     onProgress: options?.onProgress,
   });
 

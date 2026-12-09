@@ -285,11 +285,7 @@ export function SparePartFormModal({
       : file;
 
     setIsUploadingImage(true);
-    setImageNotice(
-      isCameraCapture
-        ? 'Đang tải ảnh chụp lên Google Drive...'
-        : `Đang tải ảnh "${preparedFile.name}" lên thư mục ${MATERIAL_DRIVE_FOLDER_NAME}/${MATERIAL_DRIVE_SUBFOLDER_NAME}...`
-    );
+    setImageNotice('Đang tối ưu & tải ảnh lên Drive...');
 
     try {
       const uploaded = await uploadMaterialImageToDrive(preparedFile, {

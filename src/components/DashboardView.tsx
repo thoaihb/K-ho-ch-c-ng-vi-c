@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Copy,
   History,
   Package,
   Pencil,
@@ -36,6 +37,10 @@ import { computeMachineProfile, findMachineForRecord } from '../utils/machines';
 import { getIncidentSeverity } from '../utils/operations';
 import { canEditTask, hasPermission, isUserAdmin } from '../utils/rbac';
 import { clampProgress, formatDateVi, getTodayIsoDate } from '../utils/workplan';
+import {
+  buildDashboardZaloReportText,
+  copyTextToClipboard,
+} from '../utils/zaloReport';
 
 interface DashboardViewProps {
   currentUser: TeamMember;
@@ -98,6 +103,7 @@ export function DashboardView({
   onOpenMachineDetail,
 }: DashboardViewProps) {
   const [showAllMyTasks, setShowAllMyTasks] = useState(false);
+  const [copiedZaloReport, setCopiedZaloReport] = useState(false);
 
   const todayIso = getTodayIsoDate();
   const todayLabel = useMemo(() => formatVietnameseTodayLabel(), []);
@@ -183,6 +189,22 @@ export function DashboardView({
 
   const recentAuditLogs = useMemo(() => auditLogs.slice(0, 5), [auditLogs]);
 
+  const handleCopyDashboardZaloReport = async () => {
+    const reportText = buildDashboardZaloReportText({
+      todayIso,
+      tasks,
+      machines,
+      incidents,
+      sparePartMaterials,
+      members,
+    });
+    const ok = await copyTextToClipboard(reportText);
+    if (ok) {
+      setCopiedZaloReport(true);
+      window.setTimeout(() => setCopiedZaloReport(false), 2400);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* 1. Thanh chào mừng & 3 Nút thao tác nhanh */}
@@ -246,6 +268,28 @@ export function DashboardView({
               <span>Chấm giờ tăng ca</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => void handleCopyDashboardZaloReport()}
+            className={`h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
+              copiedZaloReport
+                ? 'text-emerald-800 bg-emerald-50 border-emerald-300 focus-visible:outline-emerald-600'
+                : 'text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border-indigo-200 focus-visible:outline-indigo-600'
+            }`}
+            title="Copy nhanh báo cáo tổng hợp ngày (tiến độ, sự cố, linh kiện cần mua bù) để dán vào nhóm Zalo"
+          >
+            {copiedZaloReport ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                <span>Đã copy báo cáo Zalo</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5 text-indigo-700" aria-hidden="true" />
+                <span>Copy báo cáo nhanh Zalo</span>
+              </>
+            )}
+          </button>
         </div>
       </section>
 

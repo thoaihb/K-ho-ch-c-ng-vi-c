@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -29,6 +29,20 @@ import {
 } from '../utils/auditLog';
 import { escapeCsvCell, triggerTextDownload } from '../utils/overtime';
 import { getTodayIsoDate } from '../utils/workplan';
+import {
+  DEFAULT_PAGE_SIZE,
+  DEFAULT_TIME_RANGE,
+  MOBILE_LOAD_MORE_STEP,
+  PageSizeOption,
+  isIsoDateInTimeRange,
+  paginateItems,
+  sliceMobileVisibleItems,
+} from '../utils/listPagination';
+import {
+  DesktopPaginationBar,
+  MobileLoadMoreFooter,
+  TimeRangeFilterControl,
+} from './TablePaginationBar';
 
 interface AuditLogViewProps {
   logs: AuditLogEntry[];
@@ -46,6 +60,7 @@ const INITIAL_AUDIT_FILTER: AuditFilter = {
   targetType: 'all',
   machineId: 'all',
   action: 'all',
+  timeRange: DEFAULT_TIME_RANGE,
   startDate: '',
   endDate: '',
   search: '',
@@ -78,6 +93,11 @@ export function AuditLogView({
   onRefresh,
 }: AuditLogViewProps) {
   const [filter, setFilter] = useState<AuditFilter>(INITIAL_AUDIT_FILTER);
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(DEFAULT_PAGE_SIZE);
+  const [mobileVisibleCount, setMobileVisibleCount] = useState<number>(
+    MOBILE_LOAD_MORE_STEP
+  );
   const [copiedSql, setCopiedSql] = useState(false);
   const [showSqlPreview, setShowSqlPreview] = useState(true);
 
@@ -197,6 +217,15 @@ export function AuditLogView({
       }
 
       const logDate = log.timestamp.slice(0, 10);
+      const activeRange = filter.timeRange ?? DEFAULT_TIME_RANGE;
+      if (
+        !filter.startDate &&
+        !filter.endDate &&
+        activeRange !== 'all' &&
+        !isIsoDateInTimeRange(logDate, activeRange)
+      ) {
+        return false;
+      }
       if (filter.startDate && logDate < filter.startDate) return false;
       if (filter.endDate && logDate > filter.endDate) return false;
 
@@ -218,11 +247,38 @@ export function AuditLogView({
     });
   }, [logs, filter, selectedMachine, members]);
 
+  const activeTimeRange = filter.timeRange ?? DEFAULT_TIME_RANGE;
+
+  useEffect(() => {
+    setPage(1);
+    setMobileVisibleCount(MOBILE_LOAD_MORE_STEP);
+  }, [
+    filter.userId,
+    filter.targetType,
+    filter.machineId,
+    filter.action,
+    activeTimeRange,
+    filter.startDate,
+    filter.endDate,
+    filter.search,
+  ]);
+
+  const desktopPage = useMemo(
+    () => paginateItems(filteredLogs, page, pageSize),
+    [filteredLogs, page, pageSize]
+  );
+
+  const mobileSlice = useMemo(
+    () => sliceMobileVisibleItems(filteredLogs, mobileVisibleCount),
+    [filteredLogs, mobileVisibleCount]
+  );
+
   const hasActiveFilter =
     filter.userId !== 'all' ||
     filter.targetType !== 'all' ||
     filter.machineId !== 'all' ||
     filter.action !== 'all' ||
+    activeTimeRange !== DEFAULT_TIME_RANGE ||
     filter.startDate !== '' ||
     filter.endDate !== '' ||
     filter.search.trim() !== '';
@@ -480,14 +536,32 @@ export function AuditLogView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+          <TimeRangeFilterControl
+            id="audit-time-range"
+            ariaLabel="Lọc lịch sử thay đổi theo thời gian"
+            value={activeTimeRange}
+            onChange={(timeRange) =>
+              setFilter((prev) => ({
+                ...prev,
+                timeRange,
+                startDate: '',
+                endDate: '',
+              }))
+            }
+          />
+
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
             <span>Từ ngày:</span>
             <input
               type="date"
               value={filter.startDate}
               onChange={(e) =>
-                setFilter((prev) => ({ ...prev, startDate: e.target.value }))
+                setFilter((prev) => ({
+                  ...prev,
+                  startDate: e.target.value,
+                  timeRange: e.target.value ? 'all' : prev.timeRange,
+                }))
               }
               className="h-8 px-2 text-xs font-mono border border-slate-300 rounded-md"
             />
@@ -496,22 +570,26 @@ export function AuditLogView({
               type="date"
               value={filter.endDate}
               onChange={(e) =>
-                setFilter((prev) => ({ ...prev, endDate: e.target.value }))
+                setFilter((prev) => ({
+                  ...prev,
+                  endDate: e.target.value,
+                  timeRange: e.target.value ? 'all' : prev.timeRange,
+                }))
               }
               className="h-8 px-2 text-xs font-mono border border-slate-300 rounded-md"
             />
-          </div>
 
-          {hasActiveFilter && (
-            <button
-              type="button"
-              onClick={() => setFilter(INITIAL_AUDIT_FILTER)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Xóa bộ lọc</span>
-            </button>
-          )}
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={() => setFilter(INITIAL_AUDIT_FILTER)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Xóa bộ lọc</span>
+              </button>
+            )}
+          </div>
         </div>
       </section>
 
@@ -526,10 +604,27 @@ export function AuditLogView({
           <p className="mt-1 text-xs text-slate-500">
             Mọi thao tác thêm, sửa, xóa, đổi trạng thái hoặc đồng bộ sẽ tự động được ghi nhận tại đây.
           </p>
+          {logs.length > 0 && activeTimeRange !== 'all' && (
+            <button
+              type="button"
+              onClick={() =>
+                setFilter((prev) => ({
+                  ...prev,
+                  timeRange: 'all',
+                  startDate: '',
+                  endDate: '',
+                }))
+              }
+              className="mt-4 px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
+            >
+              Xem tất cả thời gian ({logs.length} bản ghi)
+            </button>
+          )}
         </div>
       ) : (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
-          <div className="overflow-x-auto">
+        <div className="md:bg-white md:border md:border-slate-200 md:rounded-xl md:overflow-hidden md:shadow-2xs">
+          {/* Desktop Table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
@@ -542,7 +637,7 @@ export function AuditLogView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredLogs.map((log) => (
+                {desktopPage.items.map((log) => (
                   <tr key={log.id} className="align-top hover:bg-slate-50/70">
                     <td className="py-3 px-3 font-mono text-slate-600 whitespace-nowrap">
                       {log.formattedTime}
@@ -587,6 +682,80 @@ export function AuditLogView({
                 ))}
               </tbody>
             </table>
+          </div>
+
+          <DesktopPaginationBar
+            page={desktopPage.page}
+            pageSize={pageSize}
+            totalItems={desktopPage.totalItems}
+            totalPages={desktopPage.totalPages}
+            startIndex={desktopPage.startIndex}
+            endIndex={desktopPage.endIndex}
+            itemLabel="nhật ký"
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+          />
+
+          {/* Mobile Card List (< 768px) */}
+          <div className="md:hidden space-y-2.5">
+            {mobileSlice.items.map((log) => (
+              <article
+                key={log.id}
+                data-testid={`audit-card-${log.id}`}
+                className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-block px-2 py-0.5 text-[10px] font-semibold rounded border ${getActionBadgeClass(
+                        log.action
+                      )}`}
+                    >
+                      {AUDIT_ACTION_LABELS[log.action] ?? log.action}
+                    </span>
+                    <span className="text-[11px] font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
+                      {AUDIT_TARGET_LABELS[log.targetType] ?? log.targetType}
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-500">
+                    {log.formattedTime}
+                  </span>
+                </div>
+
+                <div className="text-xs font-semibold text-slate-900 break-words">
+                  {log.targetName}
+                  {log.machineCode && (
+                    <span className="ml-1.5 text-[10px] font-mono text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                      {log.machineCode}
+                    </span>
+                  )}
+                </div>
+
+                <p className="text-xs text-slate-700 leading-relaxed break-words">
+                  {log.details}
+                </p>
+
+                <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                  <span className="font-semibold text-slate-700">
+                    {log.userName}
+                  </span>
+                  <span>{log.userRole || `@${log.userUsername}`}</span>
+                </div>
+              </article>
+            ))}
+
+            <MobileLoadMoreFooter
+              visibleCount={mobileSlice.visibleCount}
+              totalItems={filteredLogs.length}
+              remainingCount={mobileSlice.remainingCount}
+              itemLabel="nhật ký"
+              onLoadMore={() =>
+                setMobileVisibleCount((prev) => prev + MOBILE_LOAD_MORE_STEP)
+              }
+            />
           </div>
         </div>
       )}
