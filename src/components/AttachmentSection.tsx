@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 import {
+  Camera,
   ClipboardPaste,
   Cloud,
   ExternalLink,
@@ -33,6 +34,7 @@ import {
 } from '../utils/imageCompressor';
 import {
   MATERIAL_DRIVE_FOLDER_NAME,
+  createCameraCaptureFiles,
   extractClipboardImagesFromDataTransfer,
   extractGoogleDriveFileId,
   getGoogleDriveDirectImageUrl,
@@ -40,6 +42,7 @@ import {
   getGoogleDriveLh3ImageUrl,
   getGoogleDriveWebhookUrl,
   isDriveAttachment,
+  isTouchOrSmallViewport,
   readImagesFromNavigatorClipboard,
   uploadAttachmentToGoogleDriveWebhook,
 } from '../services/googleDriveWebhook';
@@ -165,7 +168,10 @@ export function useDriveAttachmentUpload({
   }, [isOpen]);
 
   const uploadFilesToDrive = useCallback(
-    async (files: File[], isFromClipboard = false) => {
+    async (
+      files: File[],
+      source: 'file' | 'clipboard' | 'camera' = 'file'
+    ) => {
       if (files.length === 0) return;
 
       setFileNotice('');
@@ -177,9 +183,17 @@ export function useDriveAttachmentUpload({
         return;
       }
 
+      const isFromClipboard = source === 'clipboard';
+      const isFromCamera = source === 'camera';
+      const preparedFiles = isFromCamera
+        ? createCameraCaptureFiles(files)
+        : files;
+
       setIsUploadingFiles(true);
       setFileNotice(
-        isFromClipboard
+        isFromCamera
+          ? 'Đang tải ảnh chụp lên Google Drive...'
+          : isFromClipboard
           ? 'Đang tải ảnh dán lên Google Drive...'
           : 'Đang nén ảnh và chuẩn bị tải lên Google Drive...'
       );
@@ -188,20 +202,27 @@ export function useDriveAttachmentUpload({
         const uploadedItems: AttachmentItem[] = [];
         const targetSubFolder = subFolderRef.current.trim() || 'Chung';
 
-        for (let i = 0; i < files.length; i++) {
-          const file = files[i];
+        for (let i = 0; i < preparedFiles.length; i++) {
+          const file = preparedFiles[i];
           setFileNotice(
-            isFromClipboard
+            isFromCamera
+              ? 'Đang tải ảnh chụp lên Google Drive...'
+              : isFromClipboard
               ? `Đang tải ảnh dán lên Google Drive... (${file.name})`
-              : `Đang tải lên Google Drive (${i + 1}/${files.length}): ${file.name}...`
+              : `Đang tải lên Google Drive (${i + 1}/${preparedFiles.length}): ${file.name}...`
           );
 
           const att = await uploadAttachmentToGoogleDriveWebhook(file, {
             folderName: MATERIAL_DRIVE_FOLDER_NAME,
             subFolder: targetSubFolder,
+            isCameraCapture: isFromCamera,
             onProgress: (statusMsg) =>
               setFileNotice(
-                isFromClipboard
+                isFromCamera
+                  ? statusMsg.includes('Đang nén')
+                    ? statusMsg
+                    : 'Đang tải ảnh chụp lên Google Drive...'
+                  : isFromClipboard
                   ? `Đang tải ảnh dán lên Google Drive... (${statusMsg})`
                   : statusMsg
               ),
@@ -211,7 +232,11 @@ export function useDriveAttachmentUpload({
 
         onChangeRef.current((prev) => [...prev, ...uploadedItems]);
         setFileNotice(
-          isFromClipboard
+          isFromCamera
+            ? `✓ Đã tải ảnh chụp lên Google Drive thành công (${uploadedItems
+                .map((u) => u.name)
+                .join(', ')})!`
+            : isFromClipboard
             ? `✓ Đã tải ảnh dán lên Google Drive thành công (${uploadedItems
                 .map((u) => u.name)
                 .join(', ')})!`
@@ -232,7 +257,17 @@ export function useDriveAttachmentUpload({
       const files = Array.from(e.target.files ?? []);
       e.target.value = '';
       if (files.length === 0) return;
-      await uploadFilesToDrive(files, false);
+      await uploadFilesToDrive(files, 'file');
+    },
+    [uploadFilesToDrive]
+  );
+
+  const handleCameraInputUpload = useCallback(
+    async (e: ChangeEvent<HTMLInputElement>) => {
+      const files = Array.from(e.target.files ?? []);
+      e.target.value = '';
+      if (files.length === 0) return;
+      await uploadFilesToDrive(files, 'camera');
     },
     [uploadFilesToDrive]
   );
@@ -247,7 +282,7 @@ export function useDriveAttachmentUpload({
       if (e.nativeEvent) {
         handledPasteEventsRef.current.add(e.nativeEvent);
       }
-      void uploadFilesToDrive(files, true);
+      void uploadFilesToDrive(files, 'clipboard');
     },
     [isDrivePickerOpen, uploadFilesToDrive]
   );
@@ -261,7 +296,7 @@ export function useDriveAttachmentUpload({
 
       e.preventDefault();
       handledPasteEventsRef.current.add(e);
-      void uploadFilesToDrive(files, true);
+      void uploadFilesToDrive(files, 'clipboard');
     };
     window.addEventListener('paste', handleWindowPaste);
     return () => window.removeEventListener('paste', handleWindowPaste);
@@ -271,7 +306,7 @@ export function useDriveAttachmentUpload({
     if (isUploadingFiles) return;
     const result = await readImagesFromNavigatorClipboard();
     if (result.status === 'ok') {
-      await uploadFilesToDrive(result.files, true);
+      await uploadFilesToDrive(result.files, 'clipboard');
       return;
     }
     if (result.status === 'empty') {
@@ -326,6 +361,7 @@ export function useDriveAttachmentUpload({
     isUploadingFiles,
     driveWebhookUrl,
     handleFileInputUpload,
+    handleCameraInputUpload,
     handleModalPaste,
     handlePasteButtonClick,
     handleAddCustomAttachment,
@@ -344,6 +380,7 @@ interface AttachmentSectionProps {
   driveWebhookUrl: string;
   driveAuth?: DriveAuthProps;
   onFileInputUpload: (e: ChangeEvent<HTMLInputElement>) => void;
+  onCameraInputUpload?: (e: ChangeEvent<HTMLInputElement>) => void;
   onPasteButtonClick: () => void;
   onAddCustomAttachment: () => void;
   onRemoveAttachment: (attId: string) => void;
@@ -362,6 +399,7 @@ export function AttachmentSection({
   driveWebhookUrl,
   driveAuth,
   onFileInputUpload,
+  onCameraInputUpload,
   onPasteButtonClick,
   onAddCustomAttachment,
   onRemoveAttachment,
@@ -369,6 +407,16 @@ export function AttachmentSection({
   onOpenDriveWebhookModal,
 }: AttachmentSectionProps) {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [isTouchOrMobile, setIsTouchOrMobile] = useState(() =>
+    isTouchOrSmallViewport()
+  );
+
+  useEffect(() => {
+    const update = () => setIsTouchOrMobile(isTouchOrSmallViewport());
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
 
   const imageAttachments = useMemo(
     () => attachments.filter((a) => isImageFile(a.name, a.mimeType)),
@@ -439,6 +487,33 @@ export function AttachmentSection({
             className="sr-only"
           />
         </label>
+
+        {onCameraInputUpload && (
+          <label
+            title="Mở Camera sau chụp ảnh hiện trường và tải thẳng lên Google Drive"
+            className={`inline-flex items-center justify-center gap-2 px-3.5 h-10 text-xs rounded-lg cursor-pointer shrink-0 border transition-colors ${
+              isTouchOrMobile
+                ? 'font-semibold text-white bg-emerald-600 border-emerald-700 hover:bg-emerald-700 shadow-xs'
+                : 'font-semibold text-white bg-emerald-600 border-emerald-700 hover:bg-emerald-700 lg:font-medium lg:text-slate-600 lg:bg-white lg:border-slate-200 lg:hover:bg-slate-50 lg:shadow-none'
+            } ${isUploadingFiles ? 'opacity-60 pointer-events-none' : ''}`}
+          >
+            {isUploadingFiles ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Camera className="w-4 h-4" aria-hidden="true" />
+            )}
+            <span>Chụp ảnh</span>
+            <input
+              id={`${idPrefix}-camera-capture`}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              disabled={isUploadingFiles}
+              onChange={onCameraInputUpload}
+              className="hidden"
+            />
+          </label>
+        )}
 
         {driveAuth && onOpenDrivePicker && (
           <button

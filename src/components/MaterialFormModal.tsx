@@ -7,6 +7,7 @@ import {
   useState,
 } from 'react';
 import {
+  Camera,
   Check,
   Circle,
   ExternalLink,
@@ -20,11 +21,13 @@ import {
 import {
   MATERIAL_DRIVE_FOLDER_NAME,
   MATERIAL_DRIVE_SUBFOLDER_NAME,
+  createCameraCaptureFiles,
   extractGoogleDriveFileId,
   getGoogleDriveDirectImageUrl,
   getGoogleDriveLh3ImageUrl,
   getGoogleDriveWebhookUrl,
   isGoogleDriveImageUrl,
+  isTouchOrSmallViewport,
   uploadMaterialImageToDrive,
 } from '../services/googleDriveWebhook';
 import {
@@ -91,9 +94,21 @@ export function MaterialFormModal({
   const [imageNotice, setImageNotice] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
+  const [isTouchOrMobile, setIsTouchOrMobile] = useState(() =>
+    isTouchOrSmallViewport()
+  );
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const machinesRef = useRef(machines);
   machinesRef.current = machines;
+
+  useEffect(() => {
+    const update = () => setIsTouchOrMobile(isTouchOrSmallViewport());
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
 
   useEffect(() => {
     setDriveWebhookUrl(getGoogleDriveWebhookUrl());
@@ -158,7 +173,7 @@ export function MaterialFormModal({
 
   if (!isOpen) return null;
 
-  const processImageFile = async (file: File) => {
+  const processImageFile = async (file: File, isCameraCapture = false) => {
     if (!isImageFile(file.name, file.type)) {
       setImageNotice('Lỗi: Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, WEBP...).');
       return;
@@ -172,14 +187,21 @@ export function MaterialFormModal({
       return;
     }
 
+    const preparedFile = isCameraCapture
+      ? createCameraCaptureFiles([file])[0]
+      : file;
+
     setIsUploadingImage(true);
     setImageNotice(
-      `Đang tải ảnh "${file.name}" lên thư mục ${MATERIAL_DRIVE_FOLDER_NAME}/${MATERIAL_DRIVE_SUBFOLDER_NAME}...`
+      isCameraCapture
+        ? 'Đang tải ảnh chụp lên Google Drive...'
+        : `Đang tải ảnh "${preparedFile.name}" lên thư mục ${MATERIAL_DRIVE_FOLDER_NAME}/${MATERIAL_DRIVE_SUBFOLDER_NAME}...`
     );
 
     try {
-      const uploaded = await uploadMaterialImageToDrive(file, {
-        fileName: file.name,
+      const uploaded = await uploadMaterialImageToDrive(preparedFile, {
+        fileName: preparedFile.name,
+        isCameraCapture,
         onProgress: (msg) => setImageNotice(msg),
       });
 
@@ -190,7 +212,9 @@ export function MaterialFormModal({
         return rest;
       });
       setImageNotice(
-        `✓ Đã tải ảnh lên Google Drive (${MATERIAL_DRIVE_SUBFOLDER_NAME}) thành công!`
+        isCameraCapture
+          ? `✓ Đã tải ảnh chụp (${preparedFile.name}) lên Google Drive (${MATERIAL_DRIVE_SUBFOLDER_NAME}) thành công!`
+          : `✓ Đã tải ảnh lên Google Drive (${MATERIAL_DRIVE_SUBFOLDER_NAME}) thành công!`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -206,7 +230,14 @@ export function MaterialFormModal({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    await processImageFile(file);
+    await processImageFile(file, false);
+  };
+
+  const handleCameraFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processImageFile(file, true);
   };
 
   const handleModalPaste = (e: ClipboardEvent<HTMLDivElement>) => {
@@ -575,6 +606,14 @@ export function MaterialFormModal({
                       onChange={(e) => void handleImageFileChange(e)}
                       className="hidden"
                     />
+                    <input
+                      ref={cameraInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={(e) => void handleCameraFileChange(e)}
+                      className="hidden"
+                    />
                     <button
                       type="button"
                       disabled={isUploadingImage}
@@ -589,6 +628,24 @@ export function MaterialFormModal({
                       <span>
                         {isUploadingImage ? 'Đang tải lên Drive...' : 'Chọn ảnh từ máy'}
                       </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isUploadingImage}
+                      onClick={() => cameraInputRef.current?.click()}
+                      title="Mở Camera sau chụp ảnh linh kiện và tải thẳng lên Google Drive"
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border cursor-pointer disabled:opacity-50 transition-colors ${
+                        isTouchOrMobile
+                          ? 'font-semibold text-white bg-emerald-600 border-emerald-700 hover:bg-emerald-700 shadow-xs'
+                          : 'font-semibold text-white bg-emerald-600 border-emerald-700 hover:bg-emerald-700 lg:font-medium lg:text-slate-600 lg:bg-white lg:border-slate-300 lg:hover:bg-slate-50 lg:shadow-none'
+                      }`}
+                    >
+                      {isUploadingImage ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      <span>Chụp ảnh</span>
                     </button>
                     <span className="text-[11px] text-slate-500">
                       hoặc bấm <kbd className="px-1.5 py-0.5 bg-white border border-slate-300 rounded text-[10px] font-mono">Ctrl+V</kbd> để dán ảnh và tải lên Google Drive

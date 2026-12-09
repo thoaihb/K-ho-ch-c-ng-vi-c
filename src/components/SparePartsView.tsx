@@ -13,6 +13,7 @@ import {
   ArrowDownCircle,
   ArrowUpCircle,
   Boxes,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -38,6 +39,7 @@ import {
 } from 'lucide-react';
 import {
   MATERIAL_DRIVE_SUBFOLDER_NAME,
+  createCameraCaptureFiles,
   extractGoogleDriveFileId,
   getGoogleDriveDirectImageUrl,
   getGoogleDriveWebhookUrl,
@@ -533,7 +535,8 @@ export function SparePartsView({
 
   const uploadInlineImageForItem = async (
     item: SparePartViewItem,
-    file: File
+    file: File,
+    isCameraCapture = false
   ) => {
     if (!isImageFile(file.name, file.type)) {
       setInlineNotice({
@@ -551,11 +554,28 @@ export function SparePartsView({
       return;
     }
 
+    const preparedFile = isCameraCapture
+      ? createCameraCaptureFiles([file])[0]
+      : file;
+
     setUploadingImageRowId(item.id);
-    setInlineNotice(null);
+    setInlineNotice(
+      isCameraCapture
+        ? {
+            isError: false,
+            message: 'Đang tải ảnh chụp lên Google Drive...',
+          }
+        : null
+    );
     try {
-      const uploaded = await uploadMaterialImageToDrive(file, {
-        fileName: `${item.partCode}-${file.name}`,
+      const uploaded = await uploadMaterialImageToDrive(preparedFile, {
+        fileName: isCameraCapture
+          ? preparedFile.name
+          : `${item.partCode}-${preparedFile.name}`,
+        isCameraCapture,
+        onProgress: isCameraCapture
+          ? (msg) => setInlineNotice({ isError: false, message: msg })
+          : undefined,
       });
       await onUpdateItemImage(item.raw, uploaded.directImageUrl);
       setBrokenImages((prev) => {
@@ -567,7 +587,9 @@ export function SparePartsView({
       setActivePasteRowId(null);
       setInlineNotice({
         isError: false,
-        message: `✓ Đã tải ảnh lên Google Drive (${MATERIAL_DRIVE_SUBFOLDER_NAME}) cho [${item.partCode}] ${item.name}.`,
+        message: isCameraCapture
+          ? `✓ Đã tải ảnh chụp (${preparedFile.name}) lên Google Drive (${MATERIAL_DRIVE_SUBFOLDER_NAME}) cho [${item.partCode}] ${item.name}.`
+          : `✓ Đã tải ảnh lên Google Drive (${MATERIAL_DRIVE_SUBFOLDER_NAME}) cho [${item.partCode}] ${item.name}.`,
       });
     } catch (err) {
       setInlineNotice({
@@ -583,12 +605,13 @@ export function SparePartsView({
 
   const handleRowFileSelected = async (
     item: SparePartViewItem,
-    e: ChangeEvent<HTMLInputElement>
+    e: ChangeEvent<HTMLInputElement>,
+    isCameraCapture = false
   ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    await uploadInlineImageForItem(item, file);
+    await uploadInlineImageForItem(item, file, isCameraCapture);
   };
 
   const handleRowPasteImage = (
@@ -1320,15 +1343,33 @@ export function SparePartsView({
                                 {isPasteActive ? 'Nhấn Ctrl+V' : 'Ctrl+V'}
                               </span>
                             </div>
-                            <label className="text-[10px] font-medium text-blue-600 hover:text-blue-800 hover:underline cursor-pointer">
-                              Chọn ảnh
-                              <input
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                onChange={(e) => void handleRowFileSelected(item, e)}
-                              />
-                            </label>
+                            <div className="flex items-center gap-2">
+                              <label className="text-[10px] font-medium text-blue-600 hover:text-blue-800 hover:underline cursor-pointer">
+                                Chọn ảnh
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  className="hidden"
+                                  onChange={(e) => void handleRowFileSelected(item, e)}
+                                />
+                              </label>
+                              <label
+                                title="Chụp ảnh linh kiện bằng Camera sau"
+                                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 lg:font-medium lg:text-slate-500 hover:text-emerald-800 hover:underline cursor-pointer"
+                              >
+                                <Camera className="w-3 h-3" aria-hidden="true" />
+                                <span>Chụp ảnh</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  capture="environment"
+                                  className="hidden"
+                                  onChange={(e) =>
+                                    void handleRowFileSelected(item, e, true)
+                                  }
+                                />
+                              </label>
+                            </div>
                           </div>
                         )}
                       </td>
@@ -1464,22 +1505,37 @@ export function SparePartsView({
                           )}
                         </div>
                       ) : (
-                        <label className="w-14 h-14 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center text-[10px] text-slate-400 shrink-0 cursor-pointer">
-                          {uploadingImageRowId === item.id ? (
-                            <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-                          ) : (
-                            <>
-                              <ImagePlus className="w-4 h-4" />
-                              <span className="text-[9px] mt-0.5">Ảnh</span>
-                            </>
-                          )}
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => void handleRowFileSelected(item, e)}
-                          />
-                        </label>
+                        <div className="flex flex-col items-center gap-1.5 shrink-0">
+                          <label className="w-14 h-14 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center text-[10px] text-slate-400 cursor-pointer">
+                            {uploadingImageRowId === item.id ? (
+                              <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                            ) : (
+                              <>
+                                <ImagePlus className="w-4 h-4" />
+                                <span className="text-[9px] mt-0.5">Chọn ảnh</span>
+                              </>
+                            )}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => void handleRowFileSelected(item, e)}
+                            />
+                          </label>
+                          <label className="inline-flex items-center justify-center gap-1 px-2 py-1 text-[10px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md shadow-xs cursor-pointer">
+                            <Camera className="w-3 h-3" aria-hidden="true" />
+                            <span>Chụp ảnh</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              className="hidden"
+                              onChange={(e) =>
+                                void handleRowFileSelected(item, e, true)
+                              }
+                            />
+                          </label>
+                        </div>
                       )}
 
                       <div className="min-w-0">

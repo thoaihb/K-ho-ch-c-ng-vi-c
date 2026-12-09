@@ -53,6 +53,7 @@ export function MachineFormModal({
     isUploadingFiles,
     driveWebhookUrl,
     handleFileInputUpload,
+    handleCameraInputUpload,
     handleModalPaste,
     handlePasteButtonClick,
     handleAddCustomAttachment,
@@ -298,6 +299,7 @@ export function MachineFormModal({
             driveWebhookUrl={driveWebhookUrl}
             driveAuth={driveAuth}
             onFileInputUpload={handleFileInputUpload}
+            onCameraInputUpload={handleCameraInputUpload}
             onPasteButtonClick={() => void handlePasteButtonClick()}
             onAddCustomAttachment={handleAddCustomAttachment}
             onRemoveAttachment={handleRemoveAttachment}

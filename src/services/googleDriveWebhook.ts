@@ -1,8 +1,11 @@
 import { AttachmentItem } from '../types/workplan';
 import {
+  CAMERA_JPEG_QUALITY,
+  CAMERA_MAX_WIDTH,
   compressImageFile,
   fileToBase64,
   isImageFile,
+  shouldCompressCameraImage,
 } from '../utils/imageCompressor';
 import { getTodayIsoDate } from '../utils/workplan';
 
@@ -135,6 +138,10 @@ export function isDriveAttachment(att: AttachmentItem): boolean {
 export interface UploadWebhookOptions {
   folderName: string;
   subFolder?: string;
+  isCameraCapture?: boolean;
+  maxWidth?: number;
+  maxHeight?: number;
+  quality?: number;
   onProgress?: (statusMsg: string) => void;
 }
 
@@ -152,9 +159,32 @@ export async function uploadFileToGoogleDriveWebhook(
   let originalSize = file.size;
   let compressedSize = file.size;
 
-  if (isImageFile(file.name, file.type)) {
+  if (options.isCameraCapture) {
+    if (shouldCompressCameraImage(file.size)) {
+      options.onProgress?.(
+        `Đang nén ảnh chụp ${file.name} trước khi tải lên Google Drive...`
+      );
+      const compressed = await compressImageFile(file, {
+        maxWidth: options.maxWidth ?? CAMERA_MAX_WIDTH,
+        maxHeight: options.maxHeight ?? CAMERA_MAX_WIDTH,
+        quality: options.quality ?? CAMERA_JPEG_QUALITY,
+        forceJpeg: true,
+      });
+      base64Data = compressed.base64;
+      mimeType = compressed.mimeType;
+      originalSize = compressed.originalSize;
+      compressedSize = compressed.compressedSize;
+    } else {
+      options.onProgress?.('Đang tải ảnh chụp lên Google Drive...');
+      base64Data = await fileToBase64(file);
+    }
+  } else if (isImageFile(file.name, file.type)) {
     options.onProgress?.(`Đang nén ảnh ${file.name} trước khi tải lên...`);
-    const compressed = await compressImageFile(file);
+    const compressed = await compressImageFile(file, {
+      ...(options.maxWidth ? { maxWidth: options.maxWidth } : {}),
+      ...(options.maxHeight ? { maxHeight: options.maxHeight } : {}),
+      ...(options.quality ? { quality: options.quality } : {}),
+    });
     base64Data = compressed.base64;
     mimeType = compressed.mimeType;
     originalSize = compressed.originalSize;
@@ -164,7 +194,11 @@ export async function uploadFileToGoogleDriveWebhook(
     base64Data = await fileToBase64(file);
   }
 
-  options.onProgress?.(`Đang gửi ${file.name} tới Google Drive Webhook...`);
+  options.onProgress?.(
+    options.isCameraCapture
+      ? 'Đang tải ảnh chụp lên Google Drive...'
+      : `Đang gửi ${file.name} tới Google Drive Webhook...`
+  );
 
   const response = await fetch(webhookUrl, {
     method: 'POST',
@@ -262,6 +296,7 @@ export async function uploadMaterialImageToDrive(
   input: File | Blob,
   options?: {
     fileName?: string;
+    isCameraCapture?: boolean;
     onProgress?: (statusMsg: string) => void;
   }
 ): Promise<UploadedMaterialImageResult> {
@@ -272,18 +307,32 @@ export async function uploadMaterialImageToDrive(
     );
   }
 
+  const resolvedFileName = options?.isCameraCapture
+    ? options?.fileName || buildCameraImageFileName()
+    : options?.fileName || `vat-tu-${Date.now()}.png`;
+
   const fileObj =
     input instanceof File
-      ? input
-      : new File(
-          [input],
-          options?.fileName || `vat-tu-${Date.now()}.png`,
-          { type: input.type || 'image/png' }
-        );
+      ? options?.isCameraCapture
+        ? new File([input], resolvedFileName, {
+            type: input.type || 'image/jpeg',
+          })
+        : input
+      : new File([input], resolvedFileName, {
+          type: input.type || (options?.isCameraCapture ? 'image/jpeg' : 'image/png'),
+        });
 
   const uploaded = await uploadFileToGoogleDriveWebhook(fileObj, {
     folderName: MATERIAL_DRIVE_FOLDER_NAME,
     subFolder: MATERIAL_DRIVE_SUBFOLDER_NAME,
+    isCameraCapture: options?.isCameraCapture,
+    ...(options?.isCameraCapture
+      ? {
+          maxWidth: CAMERA_MAX_WIDTH,
+          maxHeight: CAMERA_MAX_WIDTH,
+          quality: CAMERA_JPEG_QUALITY,
+        }
+      : {}),
     onProgress: options?.onProgress,
   });
 
@@ -338,6 +387,41 @@ export function buildClipboardImageFileName(
       : rawSubtype.replace(/[^a-z0-9]/g, '') || 'png';
   const suffix = duplicateIndex > 0 ? `_${duplicateIndex + 1}` : '';
   return `Clipboard_${yyyy}${mm}${dd}_${hh}${min}${ss}${suffix}.${ext}`;
+}
+
+export function buildCameraImageFileName(
+  now: Date = new Date(),
+  duplicateIndex = 0
+): string {
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const min = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  const suffix = duplicateIndex > 0 ? `_${duplicateIndex + 1}` : '';
+  return `Camera_${yyyy}${mm}${dd}_${hh}${min}${ss}${suffix}.jpg`;
+}
+
+export function createCameraCaptureFiles(
+  files: File[],
+  now: Date = new Date()
+): File[] {
+  return files.map((file, idx) => {
+    const fileName = buildCameraImageFileName(now, idx);
+    return new File([file], fileName, {
+      type: file.type || 'image/jpeg',
+    });
+  });
+}
+
+export function isTouchOrSmallViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  const smallViewport = window.innerWidth < 1024;
+  const coarsePointer =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  return smallViewport || coarsePointer;
 }
 
 export function createClipboardImageFile(

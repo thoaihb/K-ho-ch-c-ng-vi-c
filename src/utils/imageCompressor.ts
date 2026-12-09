@@ -110,13 +110,46 @@ export async function fileToBase64(file: Blob): Promise<string> {
   return readBlobAsBase64(file);
 }
 
+export const CAMERA_COMPRESS_THRESHOLD_BYTES = 2 * 1024 * 1024; // 2MB
+export const CAMERA_MAX_WIDTH = 1920;
+export const CAMERA_JPEG_QUALITY = 0.85;
+
+export function shouldCompressCameraImage(fileSizeBytes: number): boolean {
+  return fileSizeBytes > CAMERA_COMPRESS_THRESHOLD_BYTES;
+}
+
+export function computeResizedDimensions(
+  width: number,
+  height: number,
+  maxWidth: number,
+  maxHeight: number
+): { width: number; height: number } {
+  if (width <= 0 || height <= 0) {
+    return { width: 0, height: 0 };
+  }
+  if (width <= maxWidth && height <= maxHeight) {
+    return { width, height };
+  }
+  const ratio = Math.min(maxWidth / width, maxHeight / height);
+  return {
+    width: Math.max(1, Math.round(width * ratio)),
+    height: Math.max(1, Math.round(height * ratio)),
+  };
+}
+
 export async function compressImageFile(
   file: File,
-  options?: { maxWidth?: number; maxHeight?: number; quality?: number }
+  options?: {
+    maxWidth?: number;
+    maxHeight?: number;
+    quality?: number;
+    forceJpeg?: boolean;
+  }
 ): Promise<CompressedImageResult> {
   const maxWidth = options?.maxWidth ?? 1600;
   const maxHeight = options?.maxHeight ?? 1600;
   const quality = options?.quality ?? 0.82;
+  const forceJpeg = Boolean(options?.forceJpeg);
 
   if (
     typeof document === 'undefined' ||
@@ -141,12 +174,12 @@ export async function compressImageFile(
     img.onload = async () => {
       URL.revokeObjectURL(objectUrl);
       try {
-        let { width, height } = img;
-        if (width > maxWidth || height > maxHeight) {
-          const ratio = Math.min(maxWidth / width, maxHeight / height);
-          width = Math.max(1, Math.round(width * ratio));
-          height = Math.max(1, Math.round(height * ratio));
-        }
+        const { width, height } = computeResizedDimensions(
+          img.width,
+          img.height,
+          maxWidth,
+          maxHeight
+        );
 
         const canvas = document.createElement('canvas');
         canvas.width = width;
@@ -167,10 +200,11 @@ export async function compressImageFile(
         }
 
         ctx.drawImage(img, 0, 0, width, height);
-        const outputMime =
-          file.type === 'image/png' && file.size < 350 * 1024
-            ? 'image/png'
-            : 'image/jpeg';
+        const outputMime = forceJpeg
+          ? 'image/jpeg'
+          : file.type === 'image/png' && file.size < 350 * 1024
+          ? 'image/png'
+          : 'image/jpeg';
 
         canvas.toBlob(
           async (blob) => {

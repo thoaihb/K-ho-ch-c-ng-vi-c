@@ -83,6 +83,7 @@ export function TaskFormModal({
     isUploadingFiles,
     driveWebhookUrl,
     handleFileInputUpload,
+    handleCameraInputUpload,
     handleModalPaste,
     handlePasteButtonClick,
     handleAddCustomAttachment,
@@ -508,6 +509,7 @@ export function TaskFormModal({
             driveWebhookUrl={driveWebhookUrl}
             driveAuth={driveAuth}
             onFileInputUpload={handleFileInputUpload}
+            onCameraInputUpload={handleCameraInputUpload}
             onPasteButtonClick={() => void handlePasteButtonClick()}
             onAddCustomAttachment={handleAddCustomAttachment}
             onRemoveAttachment={handleRemoveAttachment}
