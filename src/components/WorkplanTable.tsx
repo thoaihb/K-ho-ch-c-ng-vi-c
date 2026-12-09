@@ -39,6 +39,10 @@ import {
 } from '../utils/imageCompressor';
 import { isDriveAttachment } from '../services/googleDriveWebhook';
 import { ProgressControl } from './ProgressControl';
+import {
+  ResponsiveTableScrollContainer,
+  shouldHandleRowDoubleClick,
+} from './ResponsiveTableScrollContainer';
 
 interface WorkplanTableProps {
   tasks: WorkTask[];
@@ -134,41 +138,44 @@ export function WorkplanTable({
   return (
     <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
       {/* Desktop & Tablet Table View */}
-      <div className="hidden md:block overflow-x-auto">
+      <ResponsiveTableScrollContainer>
         <table className="w-full border-collapse text-left text-sm">
           <thead>
-            <tr className="bg-slate-100/80 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
-              <th scope="col" className="py-3.5 px-3 text-center w-10">
+            <tr className="bg-slate-100 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
+              <th scope="col" className="py-3 px-2 text-center w-11">
                 STT
               </th>
-              <th scope="col" className="py-3.5 px-3 w-[86px] whitespace-nowrap">
+              <th scope="col" className="py-3 px-2.5 w-24 whitespace-nowrap">
                 Ngày tạo
               </th>
-              <th scope="col" className="py-3.5 px-3 min-w-[130px] w-[14%]">
+              <th scope="col" className="py-3 px-2.5 min-w-[140px] max-w-[190px]">
                 Nội dung chính
               </th>
-              <th scope="col" className="py-3.5 px-3 min-w-[145px] w-[17%]">
+              <th scope="col" className="py-3 px-2.5 min-w-[160px] max-w-[230px]">
                 Nội dung chi tiết
               </th>
-              <th scope="col" className="py-3.5 px-3 w-[92px]">
+              <th scope="col" className="py-3 px-2 w-24">
                 Kế hoạch hoàn thành
               </th>
-              <th scope="col" className="py-3.5 px-3 w-[116px]">
+              <th scope="col" className="py-3 px-2.5 w-[124px]">
                 Người đảm nhận
               </th>
-              <th scope="col" className="py-3.5 px-3 w-[124px]">
+              <th scope="col" className="py-3 px-2 w-[122px]">
                 Trạng thái
               </th>
-              <th scope="col" className="py-3.5 px-3 w-[92px] whitespace-nowrap">
+              <th scope="col" className="py-3 px-2 w-24 whitespace-nowrap">
                 Tiến độ (%)
               </th>
-              <th scope="col" className="py-3.5 px-3 w-[114px]">
+              <th scope="col" className="py-3 px-2 w-[130px]">
                 File đính kèm
               </th>
-              <th scope="col" className="py-3.5 px-3 min-w-[110px]">
+              <th scope="col" className="py-3 px-2.5 min-w-[130px] max-w-[200px]">
                 Ghi chú
               </th>
-              <th scope="col" className="py-3.5 px-3 text-right w-[68px] whitespace-nowrap">
+              <th
+                scope="col"
+                className="sticky right-0 z-20 bg-slate-100 py-3 px-2.5 text-right w-[74px] whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80"
+              >
                 Thao tác
               </th>
             </tr>
@@ -190,32 +197,51 @@ export function WorkplanTable({
                 <tr
                   key={task.id}
                   data-testid={`task-row-${task.id}`}
-                  className="align-top hover:bg-blue-50/30 transition-colors"
+                  onDoubleClick={(e) => {
+                    if (canEdit && shouldHandleRowDoubleClick(e.target)) {
+                      onEditTask(task);
+                    }
+                  }}
+                  title={
+                    canEdit ? 'Nhấn đúp vào dòng để chỉnh sửa nhanh' : undefined
+                  }
+                  className="group align-top hover:bg-blue-50/40 transition-colors"
                 >
-                  <td className="py-3.5 px-3 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
+                  <td className="py-3 px-2 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
                     {rowNumber}
                   </td>
 
-                  <td className="py-3.5 px-3 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
+                  <td className="py-3 px-2.5 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
                     {formatDateVi(task.createdAt)}
                   </td>
 
-                  <td className="py-3 px-2 text-[13px] font-semibold leading-snug">
+                  <td className="py-3 px-2.5 text-[13px] font-semibold leading-snug max-w-[190px] whitespace-normal break-words">
                     {linkedMachine ? (
                       <button
                         type="button"
                         onClick={() => onOpenMachineDetail(linkedMachine)}
-                        className="text-left text-[#2563EB] hover:text-blue-800 hover:underline cursor-pointer"
+                        className="text-left text-[#2563EB] hover:text-blue-800 hover:underline cursor-pointer whitespace-normal break-words"
                         title="Xem hồ sơ tổng hợp của máy"
                       >
                         {linkedMachine.name}
                       </button>
+                    ) : canEdit ? (
+                      <button
+                        type="button"
+                        onClick={() => onEditTask(task)}
+                        title="Nhấn để chỉnh sửa hạng mục"
+                        className="text-left text-slate-900 hover:text-[#2563EB] hover:underline cursor-pointer whitespace-normal break-words"
+                      >
+                        {task.mainContent}
+                      </button>
                     ) : (
-                      <span className="text-slate-900">{task.mainContent}</span>
+                      <span className="text-slate-900 whitespace-normal break-words">
+                        {task.mainContent}
+                      </span>
                     )}
                   </td>
 
-                  <td className="py-3 px-2 text-slate-600 text-xs leading-relaxed whitespace-pre-line">
+                  <td className="py-3 px-2.5 text-slate-600 text-xs leading-relaxed whitespace-pre-line break-words max-w-[230px]">
                     {task.detailContent || '—'}
                   </td>
 
@@ -478,11 +504,11 @@ export function WorkplanTable({
                     )}
                   </td>
 
-                  <td className="py-3 px-2 text-xs text-slate-600 leading-relaxed whitespace-pre-line">
+                  <td className="py-3 px-2.5 text-xs text-slate-600 leading-relaxed whitespace-pre-line break-words max-w-[200px]">
                     {task.notes || '—'}
                   </td>
 
-                  <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                  <td className="sticky right-0 z-10 bg-white group-hover:bg-[#f0f7ff] transition-colors py-2.5 px-2.5 text-right whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80">
                     <div className="inline-flex items-center justify-end gap-0.5">
                       <button
                         type="button"
@@ -527,7 +553,7 @@ export function WorkplanTable({
             })}
           </tbody>
         </table>
-      </div>
+      </ResponsiveTableScrollContainer>
 
       {/* Mobile List View (< 768px) */}
       <div className="md:hidden divide-y divide-slate-200">

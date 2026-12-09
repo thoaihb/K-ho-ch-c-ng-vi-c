@@ -75,6 +75,10 @@ import {
   MaterialExcelImportMode,
   MaterialsExcelImportModal,
 } from './MaterialsExcelImportModal';
+import {
+  ResponsiveTableScrollContainer,
+  shouldHandleRowDoubleClick,
+} from './ResponsiveTableScrollContainer';
 
 export interface AddToSparePartsInput {
   partCode: string;
@@ -1026,36 +1030,42 @@ export function MaterialsView({
       ) : (
         <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
           {/* Desktop Table */}
-          <div className="hidden md:block overflow-x-auto">
+          <ResponsiveTableScrollContainer>
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="bg-slate-100/80 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                  <th scope="col" className="py-3.5 px-4 text-center w-12">
+                <tr className="bg-slate-100 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                  <th scope="col" className="py-3 px-2.5 text-center w-11">
                     STT
                   </th>
-                  <th scope="col" className="py-3.5 px-4 min-w-[230px]">
+                  <th scope="col" className="py-3 px-3 min-w-[185px] max-w-[250px]">
                     Tên hàng (Việt - Trung)
                   </th>
-                  <th scope="col" className="py-3.5 px-4 min-w-[180px]">
+                  <th scope="col" className="py-3 px-3 min-w-[150px] max-w-[210px]">
                     Quy cách (Specs)
                   </th>
                   <th
                     scope="col"
-                    className="py-3.5 px-4 text-right w-28 whitespace-nowrap"
+                    className="py-3 px-3 text-right w-24 whitespace-nowrap"
                   >
                     SL &amp; Đơn vị
                   </th>
-                  <th scope="col" className="py-3.5 px-4 text-center w-32">
+                  <th scope="col" className="py-3 px-2.5 text-center w-28 whitespace-nowrap">
                     Nhà CC / Link
                   </th>
-                  <th scope="col" className="py-3.5 px-4 text-center w-24">
+                  <th scope="col" className="py-3 px-2.5 text-center w-24 whitespace-nowrap">
                     Hình ảnh
                   </th>
-                  <th scope="col" className="py-3.5 px-4 w-36">
+                  <th scope="col" className="py-3 px-2.5 w-36">
                     Trạng thái
                   </th>
-                  <th scope="col" className="py-3.5 px-4 min-w-[210px]">
-                    Ghi chú &amp; Thao tác
+                  <th scope="col" className="py-3 px-3 min-w-[160px] max-w-[240px]">
+                    Ghi chú
+                  </th>
+                  <th
+                    scope="col"
+                    className="sticky right-0 z-20 bg-slate-100 py-3 px-2.5 text-right w-[78px] whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80"
+                  >
+                    Thao tác
                   </th>
                 </tr>
               </thead>
@@ -1078,18 +1088,39 @@ export function MaterialsView({
                     <tr
                       key={item.id}
                       onPaste={(e) => handleRowPasteImage(item, e)}
-                      className="align-top hover:bg-blue-50/30 transition-colors"
+                      onDoubleClick={(e) => {
+                        if (canUpdate && shouldHandleRowDoubleClick(e.target)) {
+                          onEditItem(item);
+                        }
+                      }}
+                      title={
+                        canUpdate
+                          ? 'Nhấn đúp vào dòng để chỉnh sửa nhanh'
+                          : undefined
+                      }
+                      className="group align-top hover:bg-blue-50/40 transition-colors"
                     >
-                      <td className="py-3.5 px-4 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
+                      <td className="py-3 px-2.5 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
                         {idx + 1}
                       </td>
 
-                      <td className="py-3.5 px-3">
-                        <div className="font-bold text-slate-900 leading-snug">
-                          {item.name}
-                        </div>
+                      <td className="py-3 px-3 max-w-[250px] whitespace-normal break-words">
+                        {canUpdate ? (
+                          <button
+                            type="button"
+                            onClick={() => onEditItem(item)}
+                            title="Nhấn để chỉnh sửa vật tư"
+                            className="text-left font-bold text-slate-900 hover:text-[#2563EB] hover:underline leading-snug cursor-pointer whitespace-normal break-words"
+                          >
+                            {item.name}
+                          </button>
+                        ) : (
+                          <div className="font-bold text-slate-900 leading-snug whitespace-normal break-words">
+                            {item.name}
+                          </div>
+                        )}
                         {item.nameCn && (
-                          <div className="mt-1 text-xs text-slate-500 leading-relaxed whitespace-pre-line">
+                          <div className="mt-1 text-xs text-slate-500 leading-relaxed whitespace-pre-line break-words">
                             {item.nameCn}
                           </div>
                         )}
@@ -1100,7 +1131,7 @@ export function MaterialsView({
                         )}
                       </td>
 
-                      <td className="py-3.5 px-3 font-mono text-xs text-slate-700 leading-relaxed whitespace-pre-line">
+                      <td className="py-3 px-3 font-mono text-xs text-slate-700 leading-relaxed whitespace-pre-line break-words max-w-[210px]">
                         {item.specCode || '—'}
                       </td>
 
@@ -1307,60 +1338,60 @@ export function MaterialsView({
                         )}
                       </td>
 
-                      <td className="py-3 px-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="space-y-1 text-xs min-w-0">
-                            {linkedMachine ? (
+                      <td className="py-3 px-3 max-w-[240px] whitespace-normal break-words">
+                        <div className="space-y-1 text-xs min-w-0">
+                          {linkedMachine ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenMachineDetail(linkedMachine)}
+                              className="text-left text-[#2563EB] hover:text-blue-800 hover:underline cursor-pointer font-semibold block whitespace-normal break-words"
+                            >
+                              {linkedMachine.name}
+                            </button>
+                          ) : item.projectName ? (
+                            <div className="font-medium text-slate-800 whitespace-normal break-words">
+                              {item.projectName}
+                            </div>
+                          ) : null}
+
+                          <p className="text-slate-600 leading-relaxed whitespace-pre-line break-words">
+                            {item.notes || (linkedMachine || item.projectName ? '' : '—')}
+                          </p>
+                        </div>
+                      </td>
+
+                      <td className="sticky right-0 z-10 bg-white group-hover:bg-[#f0f7ff] transition-colors py-3 px-2.5 text-right whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80">
+                        {(canUpdate || canDelete) && (
+                          <div className="inline-flex items-center justify-end gap-0.5">
+                            {canUpdate && (
                               <button
                                 type="button"
-                                onClick={() => onOpenMachineDetail(linkedMachine)}
-                                className="text-left text-[#2563EB] hover:text-blue-800 hover:underline cursor-pointer font-semibold block"
+                                onClick={() => onEditItem(item)}
+                                aria-label={`Sửa vật tư "${item.name}"`}
+                                className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
                               >
-                                {linkedMachine.name}
+                                <Pencil className="w-4 h-4" aria-hidden="true" />
                               </button>
-                            ) : item.projectName ? (
-                              <div className="font-medium text-slate-800">
-                                {item.projectName}
-                              </div>
-                            ) : null}
-
-                            <p className="text-slate-600 leading-relaxed whitespace-pre-line">
-                              {item.notes || (linkedMachine || item.projectName ? '' : '—')}
-                            </p>
+                            )}
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => setDeletingItem(item)}
+                                aria-label={`Xóa vật tư "${item.name}"`}
+                                className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            )}
                           </div>
-
-                          {(canUpdate || canDelete) && (
-                            <div className="inline-flex items-center gap-0.5 shrink-0">
-                              {canUpdate && (
-                                <button
-                                  type="button"
-                                  onClick={() => onEditItem(item)}
-                                  aria-label={`Sửa vật tư "${item.name}"`}
-                                  className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
-                                >
-                                  <Pencil className="w-4 h-4" aria-hidden="true" />
-                                </button>
-                              )}
-                              {canDelete && (
-                                <button
-                                  type="button"
-                                  onClick={() => setDeletingItem(item)}
-                                  aria-label={`Xóa vật tư "${item.name}"`}
-                                  className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" aria-hidden="true" />
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
+                        )}
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-          </div>
+          </ResponsiveTableScrollContainer>
 
           {/* Mobile Card List */}
           <div className="md:hidden divide-y divide-slate-200">

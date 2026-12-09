@@ -84,6 +84,10 @@ import {
   StockAdjustDirection,
   StockAdjustmentPayload,
 } from './SparePartStockModal';
+import {
+  ResponsiveTableScrollContainer,
+  shouldHandleRowDoubleClick,
+} from './ResponsiveTableScrollContainer';
 
 interface SparePartsViewProps {
   rawItems: MaterialItem[];
@@ -1096,44 +1100,47 @@ export function SparePartsView({
       ) : (
         <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
           {/* Desktop 9-Column Table */}
-          <div className="hidden md:block overflow-x-auto">
+          <ResponsiveTableScrollContainer>
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="bg-slate-100/80 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                  <th scope="col" className="py-3.5 px-4 w-28 whitespace-nowrap">
+                <tr className="bg-slate-100 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                  <th scope="col" className="py-3 px-3 w-24 whitespace-nowrap">
                     STT &amp; Mã LK
                   </th>
-                  <th scope="col" className="py-3.5 px-4 min-w-[220px]">
+                  <th scope="col" className="py-3 px-3 min-w-[180px] max-w-[245px]">
                     Tên linh kiện (Việt - Trung)
                   </th>
-                  <th scope="col" className="py-3.5 px-4 min-w-[160px]">
+                  <th scope="col" className="py-3 px-3 min-w-[140px] max-w-[200px]">
                     Quy cách
                   </th>
-                  <th scope="col" className="py-3.5 px-4 min-w-[140px]">
+                  <th scope="col" className="py-3 px-3 min-w-[120px] max-w-[170px]">
                     Vị trí lưu kho
                   </th>
                   <th
                     scope="col"
-                    className="py-3.5 px-4 text-right w-32 whitespace-nowrap"
+                    className="py-3 px-3 text-right w-28 whitespace-nowrap"
                   >
                     Tồn thực tế
                   </th>
                   <th
                     scope="col"
-                    className="py-3.5 px-4 text-right w-28 whitespace-nowrap"
+                    className="py-3 px-3 text-right w-24 whitespace-nowrap"
                   >
                     Định mức min
                   </th>
                   <th
                     scope="col"
-                    className="py-3.5 px-4 text-center w-32 whitespace-nowrap"
+                    className="py-3 px-2.5 text-center w-28 whitespace-nowrap"
                   >
                     Link mua bổ sung
                   </th>
-                  <th scope="col" className="py-3.5 px-4 text-center w-24">
+                  <th scope="col" className="py-3 px-2.5 text-center w-24 whitespace-nowrap">
                     Hình ảnh
                   </th>
-                  <th scope="col" className="py-3.5 px-4 min-w-[235px]">
+                  <th
+                    scope="col"
+                    className="sticky right-0 z-20 bg-slate-100 py-3 px-2.5 w-[186px] whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80"
+                  >
                     Thao tác nhanh
                   </th>
                 </tr>
@@ -1157,33 +1164,48 @@ export function SparePartsView({
                     <tr
                       key={item.id}
                       onPaste={(e) => handleRowPasteImage(item, e)}
-                      className="align-top hover:bg-blue-50/30 transition-colors"
+                      onDoubleClick={(e) => {
+                        if (shouldHandleRowDoubleClick(e.target)) {
+                          setEditingItem(item);
+                          setIsFormModalOpen(true);
+                        }
+                      }}
+                      title="Nhấn đúp vào dòng để chỉnh sửa nhanh"
+                      className="group align-top hover:bg-blue-50/40 transition-colors"
                     >
                       {/* 1. STT & Mã LK */}
-                      <td className="py-3.5 px-4">
+                      <td className="py-3 px-3 whitespace-nowrap">
                         <div className="font-mono tabular-nums text-[11px] text-slate-400">
                           #{idx + 1}
                         </div>
                         <div className="mt-0.5 inline-block px-1.5 py-0.5 text-xs font-mono font-bold text-slate-800 bg-slate-100 border border-slate-200 rounded">
                           {item.partCode}
                         </div>
-                        <div className="mt-1 text-[11px] text-slate-500">
+                        <div className="mt-1 text-[11px] text-slate-500 whitespace-normal">
                           {item.category}
                         </div>
                       </td>
 
                       {/* 2. Tên linh kiện Song ngữ Việt - Trung */}
-                      <td className="py-3.5 px-3">
-                        <div className="font-bold text-slate-900 leading-snug">
+                      <td className="py-3 px-3 max-w-[245px] whitespace-normal break-words">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingItem(item);
+                            setIsFormModalOpen(true);
+                          }}
+                          title="Nhấn để chỉnh sửa linh kiện"
+                          className="text-left font-bold text-slate-900 hover:text-[#2563EB] hover:underline leading-snug cursor-pointer whitespace-normal break-words"
+                        >
                           {item.name}
-                        </div>
+                        </button>
                         {item.nameCn && (
-                          <div className="mt-1 text-xs text-slate-500 leading-relaxed whitespace-pre-line">
+                          <div className="mt-1 text-xs text-slate-500 leading-relaxed whitespace-pre-line break-words">
                             {item.nameCn}
                           </div>
                         )}
                         {item.userNote && (
-                          <div className="mt-1 text-[11px] text-slate-600 whitespace-pre-line">
+                          <div className="mt-1 text-[11px] text-slate-600 whitespace-pre-line break-words">
                             {item.userNote}
                           </div>
                         )}
@@ -1195,19 +1217,19 @@ export function SparePartsView({
                       </td>
 
                       {/* 3. Quy cách */}
-                      <td className="py-3.5 px-3 font-mono text-xs text-slate-700 leading-relaxed whitespace-pre-line">
+                      <td className="py-3 px-3 font-mono text-xs text-slate-700 leading-relaxed whitespace-pre-line break-words max-w-[200px]">
                         {item.specCode || '—'}
                       </td>
 
                       {/* 4. Vị trí lưu kho */}
-                      <td className="py-3.5 px-3 text-xs text-slate-700">
+                      <td className="py-3 px-3 text-xs text-slate-700 max-w-[170px] whitespace-normal break-words">
                         {item.location ? (
                           <span className="inline-flex items-start gap-1">
                             <MapPin
                               className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5"
                               aria-hidden="true"
                             />
-                            <span>{item.location}</span>
+                            <span className="break-words">{item.location}</span>
                           </span>
                         ) : (
                           <span className="text-slate-400">—</span>
@@ -1375,71 +1397,77 @@ export function SparePartsView({
                       </td>
 
                       {/* 9. Thao tác nhanh */}
-                      <td className="py-3 px-3">
+                      <td className="sticky right-0 z-10 bg-white group-hover:bg-[#f0f7ff] transition-colors py-3 px-2.5 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80">
                         <div className="flex flex-col gap-1.5">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setStockModalState({ item, direction: 'in' })
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-md cursor-pointer whitespace-nowrap shrink-0"
-                            >
-                              <ArrowDownCircle
-                                className="w-3.5 h-3.5"
-                                aria-hidden="true"
-                              />
-                              <span>+ Nhập kho</span>
-                            </button>
+                          <div className="flex items-center justify-between gap-1">
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setStockModalState({ item, direction: 'in' })
+                                }
+                                title="Nhập kho"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-md cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                <ArrowDownCircle
+                                  className="w-3.5 h-3.5"
+                                  aria-hidden="true"
+                                />
+                                <span>+ Nhập</span>
+                              </button>
 
-                            <button
-                              type="button"
-                              disabled={item.quantity <= 0}
-                              onClick={() =>
-                                setStockModalState({ item, direction: 'out' })
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-md cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-                            >
-                              <ArrowUpCircle
-                                className="w-3.5 h-3.5"
-                                aria-hidden="true"
-                              />
-                              <span>- Xuất kho</span>
-                            </button>
+                              <button
+                                type="button"
+                                disabled={item.quantity <= 0}
+                                onClick={() =>
+                                  setStockModalState({ item, direction: 'out' })
+                                }
+                                title="Xuất kho"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-md cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                              >
+                                <ArrowUpCircle
+                                  className="w-3.5 h-3.5"
+                                  aria-hidden="true"
+                                />
+                                <span>- Xuất</span>
+                              </button>
+                            </div>
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingItem(item);
-                                setIsFormModalOpen(true);
-                              }}
-                              aria-label={`Sửa linh kiện "${item.name}"`}
-                              className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
-                            >
-                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
+                            <div className="inline-flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingItem(item);
+                                  setIsFormModalOpen(true);
+                                }}
+                                aria-label={`Sửa linh kiện "${item.name}"`}
+                                className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
 
-                            <button
-                              type="button"
-                              onClick={() => setDeletingItem(item)}
-                              aria-label={`Xóa linh kiện "${item.name}"`}
-                              className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingItem(item)}
+                                aria-label={`Xóa linh kiện "${item.name}"`}
+                                className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
                           </div>
 
                           {needsReorder && (
                             <button
                               type="button"
                               onClick={() => setPushModalItem(item)}
-                              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-md cursor-pointer whitespace-nowrap shrink-0 w-fit"
+                              className="w-full inline-flex items-center justify-center gap-1.5 px-2 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-md cursor-pointer whitespace-nowrap"
                             >
                               <ShoppingCart
-                                className="w-3.5 h-3.5"
+                                className="w-3.5 h-3.5 shrink-0"
                                 aria-hidden="true"
                               />
-                              <span>Đẩy vào danh sách cần mua</span>
+                              <span>Đẩy cần mua</span>
                             </button>
                           )}
                         </div>
@@ -1449,7 +1477,7 @@ export function SparePartsView({
                 })}
               </tbody>
             </table>
-          </div>
+          </ResponsiveTableScrollContainer>
 
           {/* Mobile Card List */}
           <div className="md:hidden divide-y divide-slate-200">

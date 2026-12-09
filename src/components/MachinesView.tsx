@@ -31,6 +31,10 @@ import {
 } from '../utils/machines';
 import { formatDateVi } from '../utils/workplan';
 import { hasPermission } from '../utils/rbac';
+import {
+  ResponsiveTableScrollContainer,
+  shouldHandleRowDoubleClick,
+} from './ResponsiveTableScrollContainer';
 
 interface MachinesViewProps {
   machines: MachineProject[];
@@ -279,32 +283,35 @@ export function MachinesView({
       ) : (
         <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
           {/* Desktop Table */}
-          <div className="hidden md:block overflow-x-auto">
+          <ResponsiveTableScrollContainer>
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="bg-slate-100/80 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                  <th scope="col" className="py-3.5 px-4 text-center w-12">
+                <tr className="bg-slate-100 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                  <th scope="col" className="py-3 px-2.5 text-center w-11">
                     STT
                   </th>
-                  <th scope="col" className="py-3.5 px-4 w-28 whitespace-nowrap">
+                  <th scope="col" className="py-3 px-2.5 w-24 whitespace-nowrap">
                     Mã máy
                   </th>
-                  <th scope="col" className="py-3.5 px-4 min-w-[240px]">
+                  <th scope="col" className="py-3 px-3 min-w-[195px] max-w-[260px]">
                     Tên máy / Dự án (Nhấn để xem hồ sơ)
                   </th>
-                  <th scope="col" className="py-3.5 px-4 min-w-[200px]">
+                  <th scope="col" className="py-3 px-3 min-w-[180px] max-w-[260px]">
                     Mô tả tổng quan
                   </th>
-                  <th scope="col" className="py-3.5 px-4 w-28 whitespace-nowrap">
+                  <th scope="col" className="py-3 px-2.5 w-24 whitespace-nowrap">
                     Ngày bắt đầu
                   </th>
-                  <th scope="col" className="py-3.5 px-4 w-44">
+                  <th scope="col" className="py-3 px-2.5 w-36">
                     Trạng thái chung
                   </th>
-                  <th scope="col" className="py-3.5 px-4 w-48">
+                  <th scope="col" className="py-3 px-2.5 w-44">
                     Hồ sơ liên kết
                   </th>
-                  <th scope="col" className="py-3.5 px-4 text-right w-24">
+                  <th
+                    scope="col"
+                    className="sticky right-0 z-20 bg-slate-100 py-3 px-2.5 text-right w-[96px] whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80"
+                  >
                     Thao tác
                   </th>
                 </tr>
@@ -316,29 +323,39 @@ export function MachinesView({
                   return (
                     <tr
                       key={machine.id}
-                      className="align-top hover:bg-blue-50/30 transition-colors"
+                      onDoubleClick={(e) => {
+                        if (canUpdate && shouldHandleRowDoubleClick(e.target)) {
+                          onEditMachine(machine);
+                        }
+                      }}
+                      title={
+                        canUpdate
+                          ? 'Nhấn đúp vào dòng để chỉnh sửa nhanh'
+                          : undefined
+                      }
+                      className="group align-top hover:bg-blue-50/40 transition-colors"
                     >
-                      <td className="py-3.5 px-4 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
+                      <td className="py-3 px-2.5 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
                         {idx + 1}
                       </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        <span className="inline-block px-2.5 py-1 text-xs font-mono font-semibold text-slate-800 bg-slate-100/90 border border-slate-200/80 rounded-md">
+                      <td className="py-3 px-2.5 whitespace-nowrap">
+                        <span className="inline-block px-2 py-1 text-xs font-mono font-semibold text-slate-800 bg-slate-100/90 border border-slate-200/80 rounded-md">
                           {machine.code}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4">
+                      <td className="py-3 px-3 max-w-[260px] whitespace-normal break-words">
                         <button
                           type="button"
                           onClick={() => onOpenMachineDetail(machine)}
-                          className="text-left font-semibold text-[#2563EB] hover:text-blue-800 hover:underline leading-snug cursor-pointer"
+                          className="text-left font-semibold text-[#2563EB] hover:text-blue-800 hover:underline leading-snug cursor-pointer whitespace-normal break-words"
                         >
                           {machine.name}
                         </button>
                       </td>
-                      <td className="py-3.5 px-4 text-xs text-slate-600 leading-relaxed whitespace-pre-line">
+                      <td className="py-3 px-3 text-xs text-slate-600 leading-relaxed whitespace-pre-line break-words max-w-[260px]">
                         {machine.description || '—'}
                       </td>
-                      <td className="py-3.5 px-4 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
+                      <td className="py-3 px-2.5 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
                         {formatDateVi(machine.startDate)}
                       </td>
                       <td className="py-3.5 px-4">
@@ -400,7 +417,7 @@ export function MachinesView({
                           </div>
                         </button>
                       </td>
-                      <td className="py-3 px-3 text-right whitespace-nowrap">
+                      <td className="sticky right-0 z-10 bg-white group-hover:bg-[#f0f7ff] transition-colors py-3 px-2.5 text-right whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80">
                         <div className="inline-flex items-center justify-end gap-0.5">
                           <button
                             type="button"
@@ -438,7 +455,7 @@ export function MachinesView({
                 })}
               </tbody>
             </table>
-          </div>
+          </ResponsiveTableScrollContainer>
 
           {/* Mobile Card List */}
           <div className="md:hidden divide-y divide-slate-200">

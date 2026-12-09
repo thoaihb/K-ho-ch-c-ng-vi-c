@@ -34,6 +34,10 @@ import {
 } from '../utils/operations';
 import { formatDateVi, formatFileSize } from '../utils/workplan';
 import { hasPermission } from '../utils/rbac';
+import {
+  ResponsiveTableScrollContainer,
+  shouldHandleRowDoubleClick,
+} from './ResponsiveTableScrollContainer';
 
 interface IncidentsViewProps {
   entries: IncidentEntry[];
@@ -436,41 +440,44 @@ export function IncidentsView({
       ) : (
         <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
           {/* Desktop Table */}
-          <div className="hidden md:block overflow-x-auto">
+          <ResponsiveTableScrollContainer>
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="bg-slate-100/80 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                  <th scope="col" className="py-3.5 px-3 text-center w-11">
+                <tr className="bg-slate-100 border-b border-slate-200/90 text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                  <th scope="col" className="py-3 px-2 text-center w-11">
                     STT
                   </th>
-                  <th scope="col" className="py-3.5 px-3 w-24 whitespace-nowrap">
+                  <th scope="col" className="py-3 px-2.5 w-24 whitespace-nowrap">
                     Ngày gặp lỗi
                   </th>
-                  <th scope="col" className="py-3.5 px-3 w-28 whitespace-nowrap">
+                  <th scope="col" className="py-3 px-2.5 w-24 whitespace-nowrap">
                     Thời gian sửa chữa
                   </th>
-                  <th scope="col" className="py-3.5 px-3 min-w-[145px]">
+                  <th scope="col" className="py-3 px-2.5 min-w-[135px] max-w-[180px]">
                     Tên máy / Cụm máy
                   </th>
-                  <th scope="col" className="py-3.5 px-3 min-w-[175px]">
+                  <th scope="col" className="py-3 px-2.5 min-w-[165px] max-w-[230px]">
                     Mô tả lỗi
                   </th>
-                  <th scope="col" className="py-3.5 px-3 min-w-[175px]">
+                  <th scope="col" className="py-3 px-2.5 min-w-[165px] max-w-[230px]">
                     Cách khắc phục
                   </th>
-                  <th scope="col" className="py-3.5 px-3 w-32">
+                  <th scope="col" className="py-3 px-2.5 w-28">
                     Người xử lý
                   </th>
-                  <th scope="col" className="py-3.5 px-3 w-32 whitespace-nowrap">
+                  <th scope="col" className="py-3 px-2.5 w-28 whitespace-nowrap">
                     Cấp độ lỗi
                   </th>
-                  <th scope="col" className="py-3.5 px-3 w-36">
+                  <th scope="col" className="py-3 px-2.5 w-32">
                     Trạng thái
                   </th>
-                  <th scope="col" className="py-3.5 px-3 w-36">
+                  <th scope="col" className="py-3 px-2.5 w-32">
                     File đính kèm
                   </th>
-                  <th scope="col" className="py-3.5 px-3 text-right w-18">
+                  <th
+                    scope="col"
+                    className="sticky right-0 z-20 bg-slate-100 py-3 px-2.5 text-right w-[74px] whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80"
+                  >
                     Thao tác
                   </th>
                 </tr>
@@ -491,16 +498,26 @@ export function IncidentsView({
                   return (
                     <tr
                       key={entry.id}
-                      className={`align-top transition-colors ${
+                      onDoubleClick={(e) => {
+                        if (canUpdate && shouldHandleRowDoubleClick(e.target)) {
+                          onEditEntry(entry);
+                        }
+                      }}
+                      title={
+                        canUpdate
+                          ? 'Nhấn đúp vào dòng để chỉnh sửa nhanh'
+                          : undefined
+                      }
+                      className={`group align-top transition-colors ${
                         isUnresolvedCritical
                           ? 'bg-red-50/45 hover:bg-red-50/75'
                           : isCritical
                           ? 'bg-red-50/20 hover:bg-red-50/45'
-                          : 'hover:bg-blue-50/30'
+                          : 'hover:bg-blue-50/40'
                       }`}
                     >
                       <td
-                        className={`py-3.5 px-3 text-center font-mono tabular-nums text-xs font-semibold ${
+                        className={`py-3 px-2 text-center font-mono tabular-nums text-xs font-semibold ${
                           isCritical
                             ? 'border-l-4 border-l-[#DC2626] text-red-700'
                             : 'text-slate-500'
@@ -508,10 +525,10 @@ export function IncidentsView({
                       >
                         {idx + 1}
                       </td>
-                      <td className="py-3.5 px-3 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
+                      <td className="py-3 px-2.5 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
                         {formatDateVi(entry.occurredAt)}
                       </td>
-                      <td className="py-3.5 px-2.5 font-mono tabular-nums text-xs whitespace-nowrap">
+                      <td className="py-3 px-2.5 font-mono tabular-nums text-xs whitespace-nowrap">
                         {entry.repairTime ? (
                           <span className="text-slate-800 font-medium">
                             {entry.repairTime}
@@ -520,28 +537,37 @@ export function IncidentsView({
                           <span className="text-slate-400">—</span>
                         )}
                       </td>
-                      <td className="py-3.5 px-2.5 font-semibold leading-snug text-[13px]">
+                      <td className="py-3 px-2.5 font-semibold leading-snug text-[13px] max-w-[180px] whitespace-normal break-words">
                         {linkedMachine ? (
                           <button
                             type="button"
                             onClick={() => onOpenMachineDetail(linkedMachine)}
-                            className="text-left text-[#2563EB] hover:text-blue-800 hover:underline cursor-pointer"
+                            className="text-left text-[#2563EB] hover:text-blue-800 hover:underline cursor-pointer whitespace-normal break-words"
                           >
                             {linkedMachine.name}
                           </button>
+                        ) : canUpdate ? (
+                          <button
+                            type="button"
+                            onClick={() => onEditEntry(entry)}
+                            title="Nhấn để chỉnh sửa sự cố"
+                            className="text-left text-slate-900 hover:text-[#2563EB] hover:underline cursor-pointer whitespace-normal break-words"
+                          >
+                            {entry.machineName}
+                          </button>
                         ) : (
-                          <span className="text-slate-900">
+                          <span className="text-slate-900 whitespace-normal break-words">
                             {entry.machineName}
                           </span>
                         )}
                       </td>
-                      <td className="py-3.5 px-2.5 text-xs text-slate-700 leading-relaxed whitespace-pre-line">
+                      <td className="py-3 px-2.5 text-xs text-slate-700 leading-relaxed whitespace-pre-line break-words max-w-[230px]">
                         {entry.description}
                       </td>
-                      <td className="py-3.5 px-2.5 text-xs text-slate-600 leading-relaxed whitespace-pre-line">
+                      <td className="py-3 px-2.5 text-xs text-slate-600 leading-relaxed whitespace-pre-line break-words max-w-[230px]">
                         {entry.resolution || '—'}
                       </td>
-                      <td className="py-3.5 px-2.5">
+                      <td className="py-3 px-2.5 whitespace-normal break-words">
                         {member ? (
                           <div>
                             <div className="text-[13px] font-medium text-slate-900 leading-snug">
@@ -645,7 +671,15 @@ export function IncidentsView({
                           </ul>
                         )}
                       </td>
-                      <td className="py-3 px-2.5 text-right whitespace-nowrap">
+                      <td
+                        className={`sticky right-0 z-10 transition-colors py-3 px-2.5 text-right whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-slate-200/80 ${
+                          isUnresolvedCritical
+                            ? 'bg-[#fef2f2] group-hover:bg-[#fee2e2]'
+                            : isCritical
+                            ? 'bg-[#fff8f8] group-hover:bg-[#fef2f2]'
+                            : 'bg-white group-hover:bg-[#f0f7ff]'
+                        }`}
+                      >
                         {(canUpdate || canDelete) && (
                           <div className="inline-flex items-center justify-end gap-0.5">
                             {canUpdate && (
@@ -676,7 +710,7 @@ export function IncidentsView({
                 })}
               </tbody>
             </table>
-          </div>
+          </ResponsiveTableScrollContainer>
 
           {/* Mobile Card List */}
           <div className="md:hidden divide-y divide-slate-200">

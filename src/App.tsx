@@ -173,13 +173,23 @@ const INITIAL_FILTER: TaskFilter = {
 
 export default function App() {
   const [activeSection, setActiveSection] = useState<AppSection>('machines');
+  const COMPACT_SIDEBAR_BREAKPOINT = 1280;
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
+      if (
+        typeof window !== 'undefined' &&
+        window.innerWidth < COMPACT_SIDEBAR_BREAKPOINT
+      ) {
+        return true;
+      }
       return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
     } catch {
       return false;
     }
   });
+  const prevViewportWidthRef = useRef<number>(
+    typeof window !== 'undefined' ? window.innerWidth : COMPACT_SIDEBAR_BREAKPOINT
+  );
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const configured = isSupabaseConfigured();
@@ -648,14 +658,48 @@ export default function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(
-        SIDEBAR_COLLAPSED_KEY,
-        String(isSidebarCollapsed)
-      );
+      if (
+        typeof window !== 'undefined' &&
+        window.innerWidth >= COMPACT_SIDEBAR_BREAKPOINT
+      ) {
+        window.localStorage.setItem(
+          SIDEBAR_COLLAPSED_KEY,
+          String(isSidebarCollapsed)
+        );
+      }
     } catch {
       // Ignore storage error for UI layout preference
     }
   }, [isSidebarCollapsed]);
+
+  useEffect(() => {
+    const handleResize = () => {
+      const prevWidth = prevViewportWidthRef.current;
+      const nextWidth = window.innerWidth;
+      prevViewportWidthRef.current = nextWidth;
+
+      if (
+        prevWidth >= COMPACT_SIDEBAR_BREAKPOINT &&
+        nextWidth < COMPACT_SIDEBAR_BREAKPOINT
+      ) {
+        setIsSidebarCollapsed(true);
+      } else if (
+        prevWidth < COMPACT_SIDEBAR_BREAKPOINT &&
+        nextWidth >= COMPACT_SIDEBAR_BREAKPOINT
+      ) {
+        try {
+          setIsSidebarCollapsed(
+            window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true'
+          );
+        } catch {
+          setIsSidebarCollapsed(false);
+        }
+      }
+    };
+
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   const filteredTasks = useMemo(
     () => filterTasks(tasks, filter, members, machines),
