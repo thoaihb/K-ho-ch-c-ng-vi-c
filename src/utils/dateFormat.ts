@@ -337,6 +337,38 @@ function parseFlexibleDateInput(input: DateFormatInput): ParsedDateParts | null 
   return null;
 }
 
+export interface CalendarDateParts {
+  year: number;
+  month: number;
+  day: number;
+}
+
+export function parseCalendarDateParts(
+  input: DateFormatInput
+): CalendarDateParts | null {
+  const parts = parseFlexibleDateInput(input);
+  if (parts) {
+    return {
+      year: parts.year,
+      month: parts.month,
+      day: parts.day,
+    };
+  }
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    const dmyDash = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(trimmed);
+    if (dmyDash) {
+      const day = Number(dmyDash[1]);
+      const month = Number(dmyDash[2]);
+      const year = Number(dmyDash[3]);
+      if (isValidCalendarDate(year, month, day)) {
+        return { year, month, day };
+      }
+    }
+  }
+  return null;
+}
+
 function formatDateParts(
   year: number,
   month: number,

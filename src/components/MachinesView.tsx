@@ -1,6 +1,10 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Boxes,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -19,6 +23,7 @@ import {
 import {
   IncidentEntry,
   MACHINE_STATUSES,
+  MachineDateSortOrder,
   MachineFilter,
   MachineProject,
   MachineStatus,
@@ -27,9 +32,13 @@ import {
   WorkTask,
 } from '../types/workplan';
 import {
+  DEFAULT_MACHINE_SORT_ORDER,
+  DEFAULT_MACHINE_TIME_RANGE,
+  MACHINE_DATE_SORT_OPTIONS,
   computeMachineProfile,
   computeMachineStats,
   filterMachines,
+  getMachineTimeRangeOptions,
 } from '../utils/machines';
 import { formatDisplayDate } from '../utils/dateFormat';
 import { hasPermission } from '../utils/rbac';
@@ -91,15 +100,26 @@ export function MachinesView({
   const [filter, setFilter] = useState<MachineFilter>({
     status: 'all',
     search: '',
+    timeRange: DEFAULT_MACHINE_TIME_RANGE,
+    sortOrder: DEFAULT_MACHINE_SORT_ORDER,
   });
   const [deletingMachine, setDeletingMachine] = useState<MachineProject | null>(
     null
   );
 
+  const activeTimeRange = filter.timeRange ?? DEFAULT_MACHINE_TIME_RANGE;
+  const activeSortOrder = filter.sortOrder ?? DEFAULT_MACHINE_SORT_ORDER;
+  const timeRangeOptions = useMemo(() => getMachineTimeRangeOptions(), []);
+
   const stats = useMemo(() => computeMachineStats(machines), [machines]);
   const filteredMachines = useMemo(
-    () => filterMachines(machines, filter),
-    [machines, filter]
+    () =>
+      filterMachines(machines, {
+        ...filter,
+        timeRange: activeTimeRange,
+        sortOrder: activeSortOrder,
+      }),
+    [machines, filter, activeTimeRange, activeSortOrder]
   );
 
   const profileMap = useMemo(() => {
@@ -114,7 +134,27 @@ export function MachinesView({
   }, [machines, tasks, materials, incidents]);
 
   const hasActiveFilter =
-    filter.status !== 'all' || filter.search.trim().length > 0;
+    filter.status !== 'all' ||
+    filter.search.trim().length > 0 ||
+    activeTimeRange !== DEFAULT_MACHINE_TIME_RANGE;
+
+  const handleResetFilters = () => {
+    setFilter((prev) => ({
+      status: 'all',
+      search: '',
+      timeRange: DEFAULT_MACHINE_TIME_RANGE,
+      sortOrder: prev.sortOrder ?? DEFAULT_MACHINE_SORT_ORDER,
+    }));
+  };
+
+  const handleToggleDateSort = () => {
+    setFilter((prev) => {
+      const current = prev.sortOrder ?? DEFAULT_MACHINE_SORT_ORDER;
+      const next: MachineDateSortOrder =
+        current === 'newest' ? 'oldest' : 'newest';
+      return { ...prev, sortOrder: next };
+    });
+  };
 
   return (
     <div className="space-y-5">
@@ -188,65 +228,135 @@ export function MachinesView({
       {/* Filter Toolbar */}
       <section
         aria-label="Bộ lọc danh mục máy"
-        className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+        className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4 space-y-3"
       >
-        <div
-          role="group"
-          aria-label="Lọc theo trạng thái máy"
-          className="inline-flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg"
-        >
-          {(['all', ...MACHINE_STATUSES] as const).map((st) => {
-            const active = filter.status === st;
-            return (
-              <button
-                key={st}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setFilter((prev) => ({ ...prev, status: st }))}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {st === 'all' ? 'Tất cả' : st}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 sm:w-64 sm:flex-initial">
-            <Search
-              className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              aria-label="Tìm kiếm mã máy, tên máy"
-              placeholder="Tìm mã máy, tên dự án..."
-              value={filter.search}
-              onChange={(e) =>
-                setFilter((prev) => ({ ...prev, search: e.target.value }))
-              }
-              className="w-full h-9 pl-9 pr-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-            />
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div
+            role="group"
+            aria-label="Lọc theo trạng thái máy"
+            className="inline-flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg"
+          >
+            {(['all', ...MACHINE_STATUSES] as const).map((st) => {
+              const active = filter.status === st;
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setFilter((prev) => ({ ...prev, status: st }))}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {st === 'all' ? 'Tất cả' : st}
+                </button>
+              );
+            })}
           </div>
 
-          <span className="text-xs font-mono tabular-nums text-slate-500 whitespace-nowrap">
-            Hiển thị {filteredMachines.length}/{machines.length}
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 sm:w-64 sm:flex-initial">
+              <Search
+                className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                aria-label="Tìm kiếm mã máy, tên máy"
+                placeholder="Tìm mã máy, tên dự án..."
+                value={filter.search}
+                onChange={(e) =>
+                  setFilter((prev) => ({ ...prev, search: e.target.value }))
+                }
+                className="w-full h-9 pl-9 pr-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              />
+            </div>
 
-          {hasActiveFilter && (
-            <button
-              type="button"
-              onClick={() => setFilter({ status: 'all', search: '' })}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Xóa bộ lọc</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Time Range Filter & Chronological Sort Bar */}
+        <div className="pt-3 border-t border-slate-100 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 whitespace-nowrap">
+              <Calendar className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+              <span>Ngày bắt đầu:</span>
+            </span>
+
+            <div
+              role="group"
+              aria-label="Lọc nhanh theo mốc thời gian ngày bắt đầu"
+              className="inline-flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg"
             >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Xóa bộ lọc</span>
-            </button>
-          )}
+              {timeRangeOptions.map((option) => {
+                const active = activeTimeRange === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setFilter((prev) => ({ ...prev, timeRange: option.value }))
+                    }
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-white text-[#2563EB] shadow-xs font-semibold ring-1 ring-blue-200/80'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span
+              data-testid="machines-filtered-count"
+              className="text-xs font-mono tabular-nums text-slate-500 whitespace-nowrap"
+            >
+              Hiển thị {filteredMachines.length} / {machines.length} máy
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 self-start xl:self-auto">
+            <label
+              htmlFor="machines-date-sort"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 whitespace-nowrap"
+            >
+              <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+              <span>Sắp xếp:</span>
+            </label>
+            <select
+              id="machines-date-sort"
+              aria-label="Sắp xếp danh mục máy theo ngày bắt đầu"
+              value={activeSortOrder}
+              onChange={(e) =>
+                setFilter((prev) => ({
+                  ...prev,
+                  sortOrder: e.target.value as MachineDateSortOrder,
+                }))
+              }
+              className="h-8 px-2.5 text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 cursor-pointer"
+            >
+              {MACHINE_DATE_SORT_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </section>
 
@@ -260,14 +370,14 @@ export function MachinesView({
           </h2>
           <p className="mt-1.5 text-sm text-slate-500 max-w-md mx-auto">
             {machines.length > 0
-              ? 'Thử thay đổi bộ lọc trạng thái hoặc từ khóa tìm kiếm.'
+              ? 'Thử thay đổi bộ lọc trạng thái, mốc thời gian hoặc từ khóa tìm kiếm.'
               : 'Tạo danh mục máy chuẩn để liên kết xuyên suốt Kế hoạch công việc, BOM vật tư và Nhật ký sự cố.'}
           </p>
           <div className="mt-5">
             {machines.length > 0 ? (
               <button
                 type="button"
-                onClick={() => setFilter({ status: 'all', search: '' })}
+                onClick={handleResetFilters}
                 className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
               >
                 Xóa bộ lọc
@@ -303,8 +413,33 @@ export function MachinesView({
                   <th scope="col" className="py-3 px-3 min-w-[180px] max-w-[260px]">
                     Mô tả tổng quan
                   </th>
-                  <th scope="col" className="py-3 px-2.5 w-24 whitespace-nowrap">
-                    Ngày bắt đầu
+                  <th scope="col" className="py-3 px-2.5 w-32 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={handleToggleDateSort}
+                      title={
+                        activeSortOrder === 'newest'
+                          ? 'Đang sắp xếp mới nhất trước — Nhấn để đổi sang cũ nhất trước'
+                          : activeSortOrder === 'oldest'
+                            ? 'Đang sắp xếp cũ nhất trước — Nhấn để đổi sang mới nhất trước'
+                            : 'Nhấn để sắp xếp theo Ngày bắt đầu (mới nhất trước)'
+                      }
+                      aria-label="Sắp xếp theo Ngày bắt đầu"
+                      className={`inline-flex items-center gap-1 uppercase tracking-wider font-semibold cursor-pointer rounded px-1 -mx-1 py-0.5 transition-colors ${
+                        activeSortOrder !== 'default'
+                          ? 'text-[#2563EB] hover:bg-blue-50'
+                          : 'text-slate-700 hover:text-slate-900 hover:bg-slate-200/60'
+                      }`}
+                    >
+                      <span>Ngày bắt đầu</span>
+                      {activeSortOrder === 'newest' ? (
+                        <ArrowDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      ) : activeSortOrder === 'oldest' ? (
+                        <ArrowUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                      )}
+                    </button>
                   </th>
                   <th scope="col" className="py-3 px-2.5 min-w-[158px] whitespace-nowrap">
                     Trạng thái chung

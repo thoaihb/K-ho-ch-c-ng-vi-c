@@ -2,15 +2,18 @@ import {
   AttachmentItem,
   IncidentEntry,
   MACHINE_STATUSES,
+  MachineDateSortOrder,
   MachineFilter,
   MachineProject,
   MachineStageKey,
   MachineStageProgressMap,
   MachineStatus,
   MachineSummaryStats,
+  MachineTimeRangePreset,
   MaterialItem,
   WorkTask,
 } from '../types/workplan';
+import { parseCalendarDateParts } from './dateFormat';
 import { escapeCsvCell } from './overtime';
 import { isSparePartProject, parseSparePartNotes } from './spareParts';
 import {
@@ -375,13 +378,145 @@ export function matchesMachineFilter(
   return isRecordLinkedToMachine(machine, recordMachineId, recordFallbackName);
 }
 
+export const DEFAULT_MACHINE_TIME_RANGE: MachineTimeRangePreset = 'all';
+export const DEFAULT_MACHINE_SORT_ORDER: MachineDateSortOrder = 'newest';
+
+export const MACHINE_DATE_SORT_OPTIONS: ReadonlyArray<{
+  value: MachineDateSortOrder;
+  label: string;
+}> = [
+  { value: 'newest', label: 'Mới nhất trước (Giảm dần)' },
+  { value: 'oldest', label: 'Cũ nhất trước (Tăng dần)' },
+  { value: 'default', label: 'Theo thứ tự nhập / Mặc định' },
+] as const;
+
+export function getMachineTimeRangeOptions(
+  referenceDate: Date = new Date()
+): Array<{ value: MachineTimeRangePreset; label: string }> {
+  const currentYear = referenceDate.getFullYear();
+  return [
+    { value: 'all', label: 'Tất cả' },
+    { value: 'last_3_months', label: '3 tháng gần nhất' },
+    { value: 'last_6_months', label: '6 tháng gần nhất' },
+    { value: 'last_12_months', label: '1 năm gần nhất' },
+    { value: 'this_year', label: `Năm nay (${currentYear})` },
+  ];
+}
+
+export interface ParsedMachineStartDate {
+  year: number;
+  month: number;
+  day: number;
+  timestamp: number;
+}
+
+export function parseMachineStartDate(
+  raw?: string | null
+): ParsedMachineStartDate | null {
+  const parts = parseCalendarDateParts(raw);
+  if (!parts) return null;
+  return {
+    year: parts.year,
+    month: parts.month,
+    day: parts.day,
+    timestamp: Date.UTC(parts.year, parts.month - 1, parts.day),
+  };
+}
+
+function subtractCalendarMonthsUtc(
+  refYear: number,
+  refMonth: number,
+  refDay: number,
+  months: number
+): number {
+  const zeroBasedMonth = refYear * 12 + (refMonth - 1) - months;
+  const targetYear = Math.floor(zeroBasedMonth / 12);
+  const targetMonthZero = ((zeroBasedMonth % 12) + 12) % 12;
+  const lastDayOfTargetMonth = new Date(
+    Date.UTC(targetYear, targetMonthZero + 1, 0)
+  ).getUTCDate();
+  const targetDay = Math.min(refDay, lastDayOfTargetMonth);
+  return Date.UTC(targetYear, targetMonthZero, targetDay);
+}
+
+export function matchesMachineTimeRange(
+  startDate: string | undefined | null,
+  timeRange: MachineTimeRangePreset = DEFAULT_MACHINE_TIME_RANGE,
+  referenceDate: Date = new Date()
+): boolean {
+  if (!timeRange || timeRange === 'all') {
+    return true;
+  }
+  const parsed = parseMachineStartDate(startDate);
+  if (!parsed) {
+    return false;
+  }
+
+  const refYear = referenceDate.getFullYear();
+  const refMonth = referenceDate.getMonth() + 1;
+  const refDay = referenceDate.getDate();
+
+  if (timeRange === 'this_year') {
+    return parsed.year === refYear;
+  }
+
+  const monthsBack =
+    timeRange === 'last_3_months'
+      ? 3
+      : timeRange === 'last_6_months'
+        ? 6
+        : 12;
+  const cutoffUtc = subtractCalendarMonthsUtc(
+    refYear,
+    refMonth,
+    refDay,
+    monthsBack
+  );
+  return parsed.timestamp >= cutoffUtc;
+}
+
+export function sortMachinesByStartDate(
+  machines: readonly MachineProject[],
+  sortOrder: MachineDateSortOrder = 'default'
+): MachineProject[] {
+  if (sortOrder === 'default') {
+    return [...machines];
+  }
+
+  return machines
+    .map((machine, index) => ({
+      machine,
+      index,
+      parsed: parseMachineStartDate(machine.startDate),
+    }))
+    .sort((a, b) => {
+      if (a.parsed === null && b.parsed === null) {
+        return a.index - b.index;
+      }
+      if (a.parsed === null) return 1;
+      if (b.parsed === null) return -1;
+      if (a.parsed.timestamp !== b.parsed.timestamp) {
+        return sortOrder === 'newest'
+          ? b.parsed.timestamp - a.parsed.timestamp
+          : a.parsed.timestamp - b.parsed.timestamp;
+      }
+      return a.index - b.index;
+    })
+    .map((item) => item.machine);
+}
+
 export function filterMachines(
   machines: MachineProject[],
-  filter: MachineFilter
+  filter: MachineFilter,
+  referenceDate: Date = new Date()
 ): MachineProject[] {
   const query = filter.search.trim().toLowerCase();
-  return machines.filter((machine) => {
+  const timeRange = filter.timeRange ?? DEFAULT_MACHINE_TIME_RANGE;
+  const filtered = machines.filter((machine) => {
     if (filter.status !== 'all' && machine.status !== filter.status) {
+      return false;
+    }
+    if (!matchesMachineTimeRange(machine.startDate, timeRange, referenceDate)) {
       return false;
     }
     if (query) {
@@ -399,6 +534,8 @@ export function filterMachines(
     }
     return true;
   });
+
+  return sortMachinesByStartDate(filtered, filter.sortOrder ?? 'default');
 }
 
 export function computeMachineStats(

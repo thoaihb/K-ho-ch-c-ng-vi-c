@@ -13,8 +13,11 @@ import {
   isRecordLinkedToMachine,
   loadMachinesFromStorage,
   matchesMachineFilter,
+  matchesMachineTimeRange,
   normalizeStoredMachine,
   parseMachineDescriptionAndAttachments,
+  parseMachineStartDate,
+  sortMachinesByStartDate,
 } from './machines';
 import { MachineProject, MaterialItem, IncidentEntry, WorkTask } from '../types/workplan';
 import { DEFAULT_WORK_TASKS, StorageLike } from './workplan';
@@ -387,4 +390,145 @@ test('encodeMachineDescriptionWithAttachments and parseMachineDescriptionAndAtta
   assert.equal(normalized.description, 'Dây chuyền lắp ráp');
   assert.equal(normalized.attachments?.length, 1);
 });
+
+test('parseMachineStartDate supports ISO, slash, Vietnamese DD/MM/YYYY, and rejects empty or invalid dates', () => {
+  const iso = parseMachineStartDate('2026-04-17');
+  assert.ok(iso);
+  assert.equal(iso.year, 2026);
+  assert.equal(iso.month, 4);
+  assert.equal(iso.day, 17);
+
+  const dmy = parseMachineStartDate('17/04/2026');
+  assert.ok(dmy);
+  assert.equal(dmy.timestamp, iso.timestamp);
+
+  const shortDmy = parseMachineStartDate('8/2/2026');
+  assert.ok(shortDmy);
+  assert.equal(shortDmy.year, 2026);
+  assert.equal(shortDmy.month, 2);
+  assert.equal(shortDmy.day, 8);
+
+  const slashIso = parseMachineStartDate('2026/03/18');
+  assert.ok(slashIso);
+  assert.equal(slashIso.month, 3);
+  assert.equal(slashIso.day, 18);
+
+  assert.equal(parseMachineStartDate(''), null);
+  assert.equal(parseMachineStartDate('-'), null);
+  assert.equal(parseMachineStartDate('—'), null);
+  assert.equal(parseMachineStartDate('31/02/2026'), null);
+});
+
+test('matchesMachineTimeRange filters accurately across all, 3/6/12 months, and this_year', () => {
+  const ref = new Date(2026, 4, 31); // 2026-05-31 (tests month-end clamping to Feb 28)
+
+  assert.equal(matchesMachineTimeRange('', 'all', ref), true);
+  assert.equal(matchesMachineTimeRange('-', 'last_3_months', ref), false);
+
+  // last_3_months from 2026-05-31 => cutoff 2026-02-28
+  assert.equal(matchesMachineTimeRange('2026-02-28', 'last_3_months', ref), true);
+  assert.equal(matchesMachineTimeRange('18/03/2026', 'last_3_months', ref), true);
+  assert.equal(matchesMachineTimeRange('2026-02-27', 'last_3_months', ref), false);
+
+  // last_6_months from 2026-05-31 => cutoff 2025-11-30
+  assert.equal(matchesMachineTimeRange('2025-11-30', 'last_6_months', ref), true);
+  assert.equal(matchesMachineTimeRange('2025-11-29', 'last_6_months', ref), false);
+
+  // last_12_months from 2026-05-31 => cutoff 2025-05-31
+  assert.equal(matchesMachineTimeRange('31/05/2025', 'last_12_months', ref), true);
+  assert.equal(matchesMachineTimeRange('2025-05-30', 'last_12_months', ref), false);
+
+  // this_year (2026)
+  assert.equal(matchesMachineTimeRange('2026-01-01', 'this_year', ref), true);
+  assert.equal(matchesMachineTimeRange('2025-12-31', 'this_year', ref), false);
+});
+
+test('sortMachinesByStartDate and filterMachines sort newest/oldest with missing dates pushed to bottom', () => {
+  const ref = new Date(2026, 4, 20); // 2026-05-20
+  const baseMachines: MachineProject[] = [
+    {
+      id: 'm-old',
+      code: 'MAY-01',
+      name: 'Máy cũ 2025',
+      description: 'SQ1',
+      startDate: '2025-08-10',
+      status: 'Đã bàn giao',
+      updatedAt: '2026-01-01',
+    },
+    {
+      id: 'm-missing',
+      code: 'MAY-02',
+      name: 'Máy thiếu ngày',
+      description: 'SQ2',
+      startDate: '-',
+      status: 'Đang triển khai',
+      updatedAt: '2026-01-01',
+    },
+    {
+      id: 'm-mid',
+      code: 'MAY-03',
+      name: 'Máy tháng 3',
+      description: 'SQ3',
+      startDate: '18/03/2026',
+      status: 'Đang triển khai',
+      updatedAt: '2026-03-18',
+    },
+    {
+      id: 'm-new',
+      code: 'MAY-04',
+      name: 'Máy mới nhất',
+      description: 'SQ4',
+      startDate: '2026-04-17',
+      status: 'Đang triển khai',
+      updatedAt: '2026-04-17',
+    },
+    {
+      id: 'm-empty',
+      code: 'MAY-05',
+      name: 'Máy rỗng ngày',
+      description: 'SQ5',
+      startDate: '',
+      status: 'Tạm dừng',
+      updatedAt: '2026-01-01',
+    },
+  ];
+
+  // Newest first: m-new (Apr 17) -> m-mid (Mar 18) -> m-old (Aug 10 2025) -> missing dates at bottom preserving relative order
+  const newest = sortMachinesByStartDate(baseMachines, 'newest');
+  assert.deepEqual(
+    newest.map((m) => m.id),
+    ['m-new', 'm-mid', 'm-old', 'm-missing', 'm-empty']
+  );
+
+  // Oldest first: m-old -> m-mid -> m-new -> missing dates STILL at bottom
+  const oldest = sortMachinesByStartDate(baseMachines, 'oldest');
+  assert.deepEqual(
+    oldest.map((m) => m.id),
+    ['m-old', 'm-mid', 'm-new', 'm-missing', 'm-empty']
+  );
+
+  // Default order preserves insertion order
+  const defaultOrder = sortMachinesByStartDate(baseMachines, 'default');
+  assert.deepEqual(
+    defaultOrder.map((m) => m.id),
+    ['m-old', 'm-missing', 'm-mid', 'm-new', 'm-empty']
+  );
+
+  // Combined filterMachines: status + timeRange + sortOrder
+  const combined = filterMachines(
+    baseMachines,
+    {
+      status: 'Đang triển khai',
+      search: '',
+      timeRange: 'last_3_months',
+      sortOrder: 'newest',
+    },
+    ref
+  );
+  assert.deepEqual(
+    combined.map((m) => m.id),
+    ['m-new', 'm-mid']
+  );
+});
+
 

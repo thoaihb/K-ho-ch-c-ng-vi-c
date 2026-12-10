@@ -183,9 +183,20 @@ export interface MachineProject {
   updatedAt: string; // YYYY-MM-DD
 }
 
+export type MachineTimeRangePreset =
+  | 'all'
+  | 'last_3_months'
+  | 'last_6_months'
+  | 'last_12_months'
+  | 'this_year';
+
+export type MachineDateSortOrder = 'newest' | 'oldest' | 'default';
+
 export interface MachineFilter {
   status: 'all' | MachineStatus;
   search: string;
+  timeRange?: MachineTimeRangePreset;
+  sortOrder?: MachineDateSortOrder;
 }
 
 export interface MachineSummaryStats {
