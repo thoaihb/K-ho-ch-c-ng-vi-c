@@ -40,6 +40,7 @@ import {
   getDefaultMemberPermissions,
   normalizeTeamMember,
   parseMemberRoleAndMeta,
+  resolveMemberAvatarUrl,
   slugifyUsername,
 } from '../utils/rbac';
 import {
@@ -200,7 +201,7 @@ export interface TeamMemberRow {
   email?: string;
   phone?: string;
   address?: string;
-  avatar_url?: string;
+  avatar_url?: string | null;
   avatar_color?: string;
   status?: string;
   is_admin?: boolean;
@@ -333,12 +334,17 @@ export function mapMemberToRow(member: TeamMember): TeamMemberRow {
     parseMemberRoleAndMeta(member.role).role || 'Kỹ sư Tự động hóa';
   const { cleanPermissions } = extractMemberPermMeta(member.permissions);
   const effectivePin = resolveEffectiveMemberPin(member);
-  // Tuyệt đối không lưu chuỗi Base64 (data:image/...) vào Supabase team_members.avatar_url
-  const safeAvatarUrl = sanitizeSafeExternalUrl(member.avatarUrl);
+  // Tuyệt đối không lưu chuỗi Base64 (data:image/...) vào Supabase team_members.avatar_url hoặc MEM_META
+  const safeAvatarUrl =
+    sanitizeSafeExternalUrl(member.avatarUrl) || resolveMemberAvatarUrl(member);
+  const safeRoleAvatar = resolveMemberAvatarUrl(member);
+  const roleWithAvatarMeta = safeRoleAvatar
+    ? encodeMemberRoleWithMeta(cleanRole, { avatar: safeRoleAvatar })
+    : cleanRole;
   return {
     id: member.id,
     name: member.name.trim(),
-    role: cleanRole,
+    role: roleWithAvatarMeta,
     employee_code: member.employeeCode || undefined,
     username: member.username || undefined,
     pin: effectivePin,
@@ -1947,8 +1953,11 @@ export function buildMemberFallbackMeta(
   if (skippedCols.has('phone')) meta.phone = member.phone;
   if (skippedCols.has('address')) meta.address = member.address;
   if (skippedCols.has('avatar_url')) {
-    const safeAvatar = sanitizeSafeExternalUrl(member.avatarUrl);
-    if (safeAvatar) meta.avatarUrl = safeAvatar;
+    const safeAvatar = resolveMemberAvatarUrl(member);
+    if (safeAvatar) {
+      meta.avatar = safeAvatar;
+      meta.avatarUrl = safeAvatar;
+    }
   }
   if (skippedCols.has('avatar_color')) meta.avatarColor = member.avatarColor;
   if (skippedCols.has('ui_preferences') && member.uiPreferences) {
@@ -1974,6 +1983,11 @@ async function upsertMemberRowsResilient(
     const permsSkipped = skippedCols.has('permissions');
     return members.map((member) => {
       const baseRow: Record<string, unknown> = { ...mapMemberToRow(member) };
+      const safeAvatar = resolveMemberAvatarUrl(member);
+      if (!skippedCols.has('avatar_url')) {
+        // Explicit null clears previously stored URL when user removes avatar
+        baseRow.avatar_url = safeAvatar ?? null;
+      }
       for (const col of skippedCols) {
         delete baseRow[col];
       }
@@ -1981,13 +1995,18 @@ async function upsertMemberRowsResilient(
         parseMemberRoleAndMeta(member.role).role || 'Kỹ sư Tự động hóa';
       if (!permsSkipped) {
         const permMeta = buildMemberFallbackMeta(member, skippedCols, false);
-        baseRow.role = cleanRole;
+        baseRow.role = safeAvatar
+          ? encodeMemberRoleWithMeta(cleanRole, { avatar: safeAvatar })
+          : cleanRole;
         baseRow.permissions = attachMemberPermMeta(
           member.permissions,
           permMeta
         );
       } else {
         const roleMeta = buildMemberFallbackMeta(member, skippedCols, true);
+        if (safeAvatar && !roleMeta.avatar) {
+          roleMeta.avatar = safeAvatar;
+        }
         baseRow.role = encodeMemberRoleWithMeta(cleanRole, roleMeta);
       }
       return baseRow;
@@ -2109,13 +2128,17 @@ export async function syncUpdateMemberPin(
   const cleanPin = nextPin.trim();
   const cleanRole =
     parseMemberRoleAndMeta(member.role).role || 'Kỹ sư Tự động hóa';
+  const safeAvatar = resolveMemberAvatarUrl(member);
+  const rolePreservingAvatar = safeAvatar
+    ? encodeMemberRoleWithMeta(cleanRole, { avatar: safeAvatar })
+    : cleanRole;
   const { cleanPermissions } = extractMemberPermMeta(member.permissions);
   const nowIso = new Date().toISOString();
 
   let updatePayload: Record<string, unknown> = {
     pin: cleanPin,
     password: cleanPin,
-    role: cleanRole,
+    role: rolePreservingAvatar,
     permissions: cleanPermissions ?? {},
     updated_at: nowIso,
   };
@@ -2190,7 +2213,7 @@ export async function syncUpdateMemberPin(
       }
 
       if (!skippedCols.has('permissions')) {
-        nextPayload.role = cleanRole;
+        nextPayload.role = rolePreservingAvatar;
         nextPayload.permissions = attachMemberPermMeta(
           cleanPermissions,
           metaPatch
@@ -2203,6 +2226,7 @@ export async function syncUpdateMemberPin(
           isAdmin: member.isAdmin,
           isLocked: member.isLocked,
           status: member.status,
+          ...(safeAvatar ? { avatar: safeAvatar } : {}),
         });
       }
     }
@@ -2218,6 +2242,7 @@ export async function syncUpdateMemberPin(
     isAdmin: member.isAdmin,
     isLocked: member.isLocked,
     status: member.status,
+    ...(safeAvatar ? { avatar: safeAvatar } : {}),
     ...(member.uiPreferences
       ? { uiPreferences: normalizeUiPreferences(member.uiPreferences) }
       : {}),
@@ -2343,6 +2368,7 @@ export async function syncUpdateMemberUiPreferences(
 
   // Attempt 3: minimal-table fallback via role metadata marker
   const { meta: existingRoleMeta } = parseMemberRoleAndMeta(member.role);
+  const safeAvatar = resolveMemberAvatarUrl(member);
   const encodedRole = encodeMemberRoleWithMeta(cleanRole, {
     ...existingRoleMeta,
     ...mergedMeta,
@@ -2351,6 +2377,7 @@ export async function syncUpdateMemberUiPreferences(
     isAdmin: member.isAdmin,
     isLocked: member.isLocked,
     status: member.status,
+    ...(safeAvatar ? { avatar: safeAvatar } : {}),
   });
   const { error: roleErr } = await client
     .from('team_members')
@@ -3854,6 +3881,7 @@ export function buildDailyReportsFromEntries(
     const defaultEndTime = isWeekendMode ? '16h10' : '18h10';
 
     report.members = report.members.map((m) => {
+      const isThoai = isBuiVanThoai(m.memberName);
       const entry = entryByMemberId.get(m.memberId);
       if (entry) {
         // Kiểm tra xem notes có chứa metadata chuẩn JSON (v: 2) không
@@ -3861,29 +3889,42 @@ export function buildDailyReportsFromEntries(
         if (decoded && decoded.v === 2) {
           const isLeave = Boolean(decoded.isLeave);
           const isAttending = Boolean(decoded.isAttending);
-          const isFullTime =
-            typeof decoded.isFullTime === 'boolean'
-              ? decoded.isFullTime
-              : isBuiVanThoai(m.memberName);
-
           const startTime =
             decoded.startTime || (isLeave ? '' : defaultStartTime);
           const endTime =
-            decoded.endTime || (isLeave || isFullTime ? '' : defaultEndTime);
+            typeof decoded.endTime === 'string'
+              ? decoded.endTime
+              : isAttending && !isLeave && !isThoai && entry.hours > 0
+              ? defaultEndTime
+              : '';
           const actualEndTime = decoded.actualEndTime || '';
+          const hasThoaiExplicitHours =
+            isThoai &&
+            isAttending &&
+            !isLeave &&
+            (Boolean(endTime.trim()) ||
+              Boolean(actualEndTime.trim()) ||
+              Number(decoded.hours) > 0 ||
+              Number(decoded.actualHours) > 0);
+          const isFullTime = isThoai && !isLeave && !hasThoaiExplicitHours;
 
           let hours = 0;
           let actualHours: number | undefined = undefined;
 
           if (!isLeave && !isFullTime && isAttending) {
-            hours = calculateElapsedHours(startTime, endTime, calcOptions);
+            hours = endTime.trim()
+              ? calculateElapsedHours(startTime, endTime, calcOptions)
+              : 0;
             if (actualEndTime && actualEndTime.trim().length > 0) {
               actualHours = calculateElapsedHours(
                 startTime,
                 actualEndTime,
                 calcOptions
               );
-            } else if (typeof decoded.actualHours === 'number') {
+            } else if (
+              typeof decoded.actualHours === 'number' &&
+              decoded.actualHours > 0
+            ) {
               actualHours = decoded.actualHours;
             }
           }
@@ -3911,14 +3952,14 @@ export function buildDailyReportsFromEntries(
         const cleanNotes =
           entry.notes?.replace(/\(Thực tế: [^)]+\)/, '').trim() ?? '';
 
-        const legacyIsThoai = isBuiVanThoai(m.memberName);
-        const isAttending = entry.hours > 0 || legacyIsThoai;
+        const isAttending = entry.hours > 0 || isThoai;
+        const legacyFullTime = isThoai && entry.hours <= 0;
 
         return {
           ...m,
           isAttending,
           isLeave: false,
-          isFullTime: legacyIsThoai,
+          isFullTime: legacyFullTime,
           hours: entry.hours,
           actualHours: entry.hours,
           notes: cleanNotes,
@@ -3932,29 +3973,38 @@ export function buildDailyReportsFromEntries(
         const sumItem = daySummaryMap.get(m.memberId)!;
         const isLeave = Boolean(sumItem.isLeave);
         const isAttending = Boolean(sumItem.isAttending);
-        const isFullTime =
-          typeof sumItem.isFullTime === 'boolean'
-            ? sumItem.isFullTime
-            : isBuiVanThoai(m.memberName);
-
         const startTime =
           sumItem.startTime || (isLeave ? '' : defaultStartTime);
         const endTime =
-          sumItem.endTime || (isLeave || isFullTime ? '' : defaultEndTime);
+          typeof sumItem.endTime === 'string' ? sumItem.endTime : '';
         const actualEndTime = sumItem.actualEndTime || '';
+        const hasThoaiExplicitHours =
+          isThoai &&
+          isAttending &&
+          !isLeave &&
+          (Boolean(endTime.trim()) ||
+            Boolean(actualEndTime.trim()) ||
+            Number(sumItem.hours) > 0 ||
+            Number(sumItem.actualHours) > 0);
+        const isFullTime = isThoai && !isLeave && !hasThoaiExplicitHours;
 
         let hours = 0;
         let actualHours: number | undefined = undefined;
 
         if (!isLeave && !isFullTime && isAttending) {
-          hours = calculateElapsedHours(startTime, endTime, calcOptions);
+          hours = endTime.trim()
+            ? calculateElapsedHours(startTime, endTime, calcOptions)
+            : 0;
           if (actualEndTime && actualEndTime.trim().length > 0) {
             actualHours = calculateElapsedHours(
               startTime,
               actualEndTime,
               calcOptions
             );
-          } else if (typeof sumItem.actualHours === 'number') {
+          } else if (
+            typeof sumItem.actualHours === 'number' &&
+            sumItem.actualHours > 0
+          ) {
             actualHours = sumItem.actualHours;
           }
         }

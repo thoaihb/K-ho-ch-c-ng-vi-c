@@ -7,7 +7,10 @@ import {
   parseTimeToMinutes,
 } from './lunarDate';
 import { calculateWeightedHours } from './overtime';
-import { createEmptyDailyReport } from '../types/overtimeReport';
+import {
+  createEmptyDailyReport,
+  resolveOvertimeRowDisplay,
+} from '../types/overtimeReport';
 import { buildDailyReportsFromEntries } from '../services/supabaseSync';
 import { DEFAULT_TEAM_MEMBERS } from './workplan';
 
@@ -68,7 +71,7 @@ test('createEmptyDailyReport and buildDailyReportsFromEntries apply Sunday 07h30
   const firstNonManager = sundayReport.members.find((m) => !m.isFullTime);
   assert.ok(firstNonManager);
   assert.equal(firstNonManager.startTime, '07h30');
-  assert.equal(firstNonManager.endTime, '16h10');
+  assert.equal(firstNonManager.endTime, '');
 
   const hydrated = buildDailyReportsFromEntries(
     [
@@ -100,4 +103,111 @@ test('createEmptyDailyReport and buildDailyReportsFromEntries apply Sunday 07h30
   assert.ok(restored);
   assert.equal(restored.hours, 10);
   assert.equal(restored.actualHours, 10.5);
+});
+
+test('resolveOvertimeRowDisplay enforces Full time exclusively for Bùi Văn Thoại in Hành chính and blank endTime + dash for others', () => {
+  // 1. Bùi Văn Thoại in Hành chính -> Full time merged, start 16h10
+  const thoaiRegular = resolveOvertimeRowDisplay(
+    {
+      memberId: 'm1',
+      memberName: 'Bùi Văn Thoại',
+      memberRole: 'Trưởng nhóm',
+      isAttending: false,
+      isLeave: false,
+      isFullTime: true,
+      startTime: '',
+      endTime: '',
+      hours: 0,
+      notes: '',
+    },
+    '16h10'
+  );
+  assert.equal(thoaiRegular.isFullTimeDisplay, true);
+  assert.equal(thoaiRegular.startTimeDisplay, '16h10');
+  assert.equal(thoaiRegular.endTimeDisplay, 'Full time');
+
+  // 2. Bùi Văn Thoại in Tăng ca with explicit hours -> shows actual hours, not Full time
+  const thoaiOvertime = resolveOvertimeRowDisplay(
+    {
+      memberId: 'm1',
+      memberName: 'Bùi Văn Thoại',
+      memberRole: 'Trưởng nhóm',
+      isAttending: true,
+      isLeave: false,
+      isFullTime: false,
+      startTime: '16h10',
+      endTime: '18h10',
+      hours: 2,
+      notes: '',
+    },
+    '16h10'
+  );
+  assert.equal(thoaiOvertime.isFullTimeDisplay, false);
+  assert.equal(thoaiOvertime.endTimeDisplay, '18h10');
+  assert.equal(thoaiOvertime.totalHoursDisplay, '2h');
+
+  // 3. Other member in Hành chính -> NEVER Full time, empty endTime, dash total
+  const otherRegular = resolveOvertimeRowDisplay(
+    {
+      memberId: 'm2',
+      memberName: 'Nguyễn Văn A',
+      memberRole: 'Kỹ sư',
+      isAttending: false,
+      isLeave: false,
+      isFullTime: true, // even if stale flag is true
+      startTime: '16h10',
+      endTime: '18h10', // stale planned time while in Hành chính
+      hours: 0,
+      notes: '',
+    },
+    '16h10'
+  );
+  assert.equal(otherRegular.isFullTimeDisplay, false);
+  assert.equal(otherRegular.startTimeDisplay, '16h10');
+  assert.equal(otherRegular.endTimeDisplay, '');
+  assert.equal(otherRegular.totalHoursDisplay, '—');
+
+  // 4. Other member in Tăng ca with empty endTime & actualEndTime -> empty endTime, dash total
+  const otherEmptyOt = resolveOvertimeRowDisplay(
+    {
+      memberId: 'm3',
+      memberName: 'Trần Văn B',
+      memberRole: 'Kỹ sư',
+      isAttending: true,
+      isLeave: false,
+      isFullTime: false,
+      startTime: '16h10',
+      endTime: '',
+      hours: 0,
+      actualEndTime: '',
+      notes: '',
+    },
+    '16h10'
+  );
+  assert.equal(otherEmptyOt.isFullTimeDisplay, false);
+  assert.equal(otherEmptyOt.startTimeDisplay, '16h10');
+  assert.equal(otherEmptyOt.endTimeDisplay, '');
+  assert.equal(otherEmptyOt.totalHoursDisplay, '—');
+
+  // 5. Other member with actualEndTime -> uses actualEndTime & effective hours
+  const otherActual = resolveOvertimeRowDisplay(
+    {
+      memberId: 'm3',
+      memberName: 'Trần Văn B',
+      memberRole: 'Kỹ sư',
+      isAttending: true,
+      isLeave: false,
+      isFullTime: false,
+      startTime: '16h10',
+      endTime: '18h10',
+      hours: 2,
+      actualEndTime: '19h10',
+      actualHours: 3,
+      notes: '',
+    },
+    '16h10'
+  );
+  assert.equal(otherActual.isFullTimeDisplay, false);
+  assert.equal(otherActual.endTimeDisplay, '19h10');
+  assert.equal(otherActual.totalHoursDisplay, '3h');
 });

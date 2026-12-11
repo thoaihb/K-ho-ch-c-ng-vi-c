@@ -53,6 +53,7 @@ import { formatDisplayDate } from '../utils/dateFormat';
 import { calculateElapsedHours, computeDayReportMeta } from '../utils/lunarDate';
 import { canManageOvertime, isUserAdmin } from '../utils/rbac';
 import { DailyOvertimeSheetView } from './DailyOvertimeSheetView';
+import { MemberAvatar } from './MemberAvatar';
 import { OvertimeCalendarMatrix } from './OvertimeCalendarMatrix';
 import { OvertimeStatsDashboard } from './OvertimeStatsDashboard';
 
@@ -85,6 +86,31 @@ interface OvertimeViewProps {
   ) => void;
 }
 
+const DAILY_REPORTS_STORAGE_KEY = 'auto1_daily_overtime_reports_v1';
+
+function loadDailyReportsFromStorage(): Record<string, DailyOvertimeReport> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(DAILY_REPORTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, DailyOvertimeReport>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveDailyReportsToStorage(reports: Record<string, DailyOvertimeReport>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DAILY_REPORTS_STORAGE_KEY, JSON.stringify(reports));
+  } catch {
+    // ignore storage quota errors gracefully
+  }
+}
+
 export function OvertimeView({
   entries,
   members,
@@ -105,56 +131,64 @@ export function OvertimeView({
   // Active Tab
   const [activeTab, setActiveTab] = useState<OvertimeTabKey>('daily_sheet');
 
-  // Currently focused date for the daily report (defaults to today or sample date 2026-12-03)
+  // Currently focused date for the daily report (defaults to today)
   const [selectedDate, setSelectedDate] = useState<string>(() => {
-    // If today is December 2026 or similar, or default today
     return getTodayIsoDate();
   });
 
   // Daily reports dictionary (keyed by YYYY-MM-DD)
-  // Ưu tiên nạp và đồng bộ trực tiếp từ các bản ghi Supabase (overtime_entries)
+  // Ưu tiên nạp và đồng bộ trực tiếp từ các bản ghi Supabase (overtime_entries), kết hợp cache nội bộ cho các ngày 0h
   const [dailyReports, setDailyReports] = useState<Record<string, DailyOvertimeReport>>(() => {
+    const cached = loadDailyReportsFromStorage();
     if (entries.length > 0) {
-      return buildDailyReportsFromEntries(entries, members);
+      return {
+        ...cached,
+        ...buildDailyReportsFromEntries(entries, members),
+      };
     }
-    return {};
+    return cached;
   });
 
   // Tự động đồng bộ cấu trúc DailyOvertimeReport khi danh sách entries từ Supabase cập nhật (Realtime / Fetch)
   useEffect(() => {
     if (entries.length > 0) {
       const fromEntries = buildDailyReportsFromEntries(entries, members);
-      setDailyReports((prev) => ({
-        ...prev,
-        ...fromEntries,
-      }));
+      setDailyReports((prev) => {
+        const merged = {
+          ...prev,
+          ...fromEntries,
+        };
+        saveDailyReportsToStorage(merged);
+        return merged;
+      });
     }
   }, [entries, members]);
 
   // Handler for saving a daily report
   const handleSaveDailyReport = async (report: DailyOvertimeReport): Promise<void> => {
-    // 1. Cập nhật state giao diện tức thời
+    // 1. Kiểm tra validation: chỉ chặn nếu giờ công vượt quá 24h hoặc không hợp lệ; cho phép 0h (Hành chính / Full time / chưa nhập giờ kết thúc)
+    const invalidOverMax = report.members.find((m) => {
+      if (m.isLeave || !m.isAttending) return false;
+      const h = getEffectiveMemberHours(m);
+      return !Number.isFinite(h) || h < 0 || h > 24;
+    });
+
+    if (invalidOverMax) {
+      throw new Error(
+        `Số giờ tăng ca của ${invalidOverMax.memberName} không hợp lệ (tối đa 24 giờ)`
+      );
+    }
+
+    // 2. Cập nhật state giao diện tức thời & lưu cache cục bộ (giữ nguyên trạng thái ngày kể cả khi mọi nhân sự đều 0h)
     const nextReports = {
       ...dailyReports,
       [report.date]: report,
     };
     setDailyReports(nextReports);
-
-    // 2. Kiểm tra validation: Nếu có nhân sự được chọn tăng ca nhưng giờ công <= 0 hoặc > 24, chặn lại
-    const attendingMembers = report.members.filter(
-      (m) => m.isAttending && !m.isLeave && !isBuiVanThoai(m.memberName)
-    );
-    const invalidMember = attendingMembers.find((m) => {
-      const h = getEffectiveMemberHours(m);
-      return !Number.isFinite(h) || h <= 0 || h > 24;
-    });
-
-    if (invalidMember) {
-      throw new Error(`Số giờ tăng ca của ${invalidMember.memberName} phải lớn hơn 0 và không quá 24 giờ`);
-    }
+    saveDailyReportsToStorage(nextReports);
 
     // 3. Chuẩn bị danh sách bản ghi OvertimeEntry:
-    // Đính kèm report.members làm allDayMembers để mã hoá snapshot trạng thái toàn bộ nhân viên (kể cả nghỉ, hành chính)
+    // Đính kèm report.members làm allDayMembers để mã hoá snapshot trạng thái toàn bộ nhân viên (kể cả nghỉ, hành chính, 0h)
     const entriesToSave: OvertimeEntry[] = report.members.map((mItem) => {
       const existingEntry = entries.find(
         (e) => e.date === report.date && e.memberId === mItem.memberId
@@ -174,13 +208,13 @@ export function OvertimeView({
       };
     });
 
-    // 4. Lọc chỉ lấy các bản ghi hợp lệ có hours > 0 và <= 24 gửi lên Supabase
-    // Tuân thủ triệt để ràng buộc CHECK (hours > 0) trên Supabase
+    // 4. Lọc chỉ lấy các bản ghi có hours > 0 và <= 24 gửi lên bảng overtime_entries Supabase
+    // Bỏ qua an toàn giá trị 0h (trường hợp Bùi Văn Thoại Full time / Hành chính hoặc nhân sự chưa nhập giờ kết thúc) để tuân thủ CHECK (hours > 0)
     const validEntriesToSave = entriesToSave.filter(
       (e) => Boolean(e.memberId?.trim()) && Number.isFinite(e.hours) && e.hours > 0 && e.hours <= 24
     );
 
-    // Xóa các bản ghi cũ của ngày này nếu thành viên đó hiện tại không còn tăng ca hoặc đã chuyển sang nghỉ
+    // Xóa các bản ghi cũ của ngày này nếu thành viên đó hiện tại không còn tăng ca (>0h) hoặc đã chuyển sang hành chính/nghỉ
     const validIds = new Set(validEntriesToSave.map((e) => e.id));
     const entriesToDelete = entries.filter(
       (e) => e.date === report.date && !validIds.has(e.id)
@@ -203,7 +237,7 @@ export function OvertimeView({
       }
     }
 
-    // 5. Đồng bộ lên Supabase bằng Batch Upsert
+    // 5. Đồng bộ lên Supabase bằng Batch Upsert (chỉ chạy khi có ít nhất 1 dòng hours > 0)
     if (validEntriesToSave.length > 0) {
       if (onSaveBatch) {
         await onSaveBatch(validEntriesToSave);
@@ -221,7 +255,7 @@ export function OvertimeView({
 
     // 6. Ghi duy nhất 1 bản ghi Audit Log tổng hợp cho thao tác lưu bảng tăng ca ngày
     const activeMembers = report.members.filter(
-      (m) => m.isAttending && !m.isLeave && !isBuiVanThoai(m.memberName)
+      (m) => m.isAttending && !m.isLeave && getEffectiveMemberHours(m) > 0
     );
     const leaveMembers = report.members.filter((m) => m.isLeave);
     const totalHours = Math.round(
@@ -955,12 +989,19 @@ export function OvertimeView({
                           </td>
                           <td className="py-3.5 px-3">
                             {member ? (
-                              <div>
-                                <div className="font-medium text-slate-900">
-                                  {member.name}
-                                </div>
-                                <div className="text-xs text-slate-500">
-                                  {member.role}
+                              <div className="flex items-center gap-2 min-w-0">
+                                <MemberAvatar
+                                  member={member}
+                                  size="xs"
+                                  ringClassName="ring-1 ring-slate-200"
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-medium text-slate-900 truncate">
+                                    {member.name}
+                                  </div>
+                                  <div className="text-xs text-slate-500 truncate">
+                                    {member.role}
+                                  </div>
                                 </div>
                               </div>
                             ) : (

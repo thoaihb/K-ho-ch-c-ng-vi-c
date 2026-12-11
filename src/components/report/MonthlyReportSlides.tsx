@@ -20,6 +20,7 @@ import {
 } from '../../utils/monthlyReport';
 import { clampProgress } from '../../utils/workplan';
 import { formatDisplayDate } from '../../utils/dateFormat';
+import { MemberAvatar } from '../MemberAvatar';
 
 interface MonthlyReportSlidesProps {
   report: MonthlyReportData;
@@ -116,14 +117,6 @@ export function MonthlyReportSlides({
   );
 
   const renderMemberCard = (node: OrgMemberNode, headerClass: string) => {
-    const initials = node.name
-      .trim()
-      .split(/\s+/)
-      .slice(-2)
-      .map((p) => p[0] || '')
-      .join('')
-      .toUpperCase();
-
     return (
       <div
         key={node.memberId}
@@ -145,20 +138,13 @@ export function MonthlyReportSlides({
           )}
         </div>
         <div className="p-2.5 flex items-start gap-2.5">
-          {node.photoUrl ? (
-            <img
-              src={node.photoUrl}
-              alt={node.name}
-              className="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0"
-            />
-          ) : (
-            <div
-              className="w-10 h-10 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0"
-              style={{ backgroundColor: node.avatarColor }}
-            >
-              {initials}
-            </div>
-          )}
+          <MemberAvatar
+            name={node.name}
+            avatarUrl={node.photoUrl}
+            avatarColor={node.avatarColor}
+            size="lg"
+            ringClassName="border border-slate-200"
+          />
           <div className="min-w-0 flex-1 text-[11px] leading-snug space-y-0.5">
             <p className="font-semibold text-slate-800 truncate">
               {node.roleVi}

@@ -22,6 +22,7 @@ import {
   applyAttachmentRealtimeToTasks,
   applyRealtimeChangeToAuditLogs,
   assembleWorkspaceFromRows,
+  buildDailyReportsFromEntries,
   buildSupabaseInsertSql,
   extractMissingColumnNameFromError,
   extractMissingMaterialColumn,
@@ -76,6 +77,7 @@ import {
   getDefaultMemberPermissions,
   parseMemberRoleAndMeta,
 } from '../utils/rbac';
+import { encodeOvertimeNotes } from '../types/overtimeReport';
 
 test('URL sanitizers accept safe http/https/data URLs and reject javascript schemes', () => {
   assert.equal(
@@ -1038,6 +1040,8 @@ test('Base64 data URLs are stripped from team member avatars and machine descrip
     avatarUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==',
   });
   assert.equal(mappedMember.avatar_url, undefined);
+  assert.equal(mappedMember.role.includes('data:image'), false);
+  assert.equal(mappedMember.role.includes('MEM_META'), false);
 
   const mappedDriveAvatar = mapMemberToRow({
     id: 'mem-avatar-drive',
@@ -1046,6 +1050,17 @@ test('Base64 data URLs are stripped from team member avatars and machine descrip
     avatarUrl: 'https://drive.google.com/uc?id=abc123',
   });
   assert.equal(mappedDriveAvatar.avatar_url, 'https://drive.google.com/uc?id=abc123');
+  assert.ok(mappedDriveAvatar.role.includes('<!--MEM_META:'));
+  assert.ok(mappedDriveAvatar.role.includes('https://lh3.googleusercontent.com/d/abc123'));
+  assert.equal(mappedDriveAvatar.role.includes('data:image'), false);
+
+  const roundTripped = mapMemberFromRow({
+    id: 'mem-avatar-drive',
+    name: 'Nguyễn Văn B',
+    role: mappedDriveAvatar.role,
+  });
+  assert.equal(roundTripped.avatarUrl, 'https://lh3.googleusercontent.com/d/abc123');
+  assert.equal(roundTripped.role, 'Kỹ sư');
 
   const encodedDesc = encodeMachineDescriptionWithAttachments('Máy lắp ráp số 1', [
     {
@@ -1236,4 +1251,81 @@ test('Realtime delta helpers update task attachments, incident attachments, and 
   });
   assert.equal(afterAuditDelete.length, 1);
   assert.equal(afterAuditDelete[0].id, 'log-2');
+});
+
+test('buildDailyReportsFromEntries preserves blank endTime and enforces Full time strictly for Bùi Văn Thoại', () => {
+  const members = [
+    { ...DEFAULT_TEAM_MEMBERS[0], id: 'mem-thoai', name: 'Bùi Văn Thoại', role: 'Trưởng nhóm' },
+    { ...DEFAULT_TEAM_MEMBERS[1], id: 'mem-a', name: 'Nguyễn Văn A', role: 'Kỹ sư' },
+    { ...DEFAULT_TEAM_MEMBERS[2], id: 'mem-b', name: 'Trần Văn B', role: 'Kỹ sư' },
+  ];
+
+  const allDay = [
+    {
+      memberId: 'mem-thoai',
+      memberName: 'Bùi Văn Thoại',
+      memberRole: 'Trưởng nhóm',
+      isAttending: false,
+      isLeave: false,
+      isFullTime: true,
+      startTime: '16h10',
+      endTime: '',
+      hours: 0,
+      notes: '',
+    },
+    {
+      memberId: 'mem-a',
+      memberName: 'Nguyễn Văn A',
+      memberRole: 'Kỹ sư',
+      isAttending: true,
+      isLeave: false,
+      isFullTime: false,
+      startTime: '16h10',
+      endTime: '18h10',
+      hours: 2,
+      notes: '',
+    },
+    {
+      memberId: 'mem-b',
+      memberName: 'Trần Văn B',
+      memberRole: 'Kỹ sư',
+      isAttending: true,
+      isLeave: false,
+      isFullTime: true, // stale flag should be stripped for non-Thoai
+      startTime: '16h10',
+      endTime: '',
+      hours: 0,
+      actualEndTime: '',
+      notes: '',
+    },
+  ];
+
+  const reportsMap = buildDailyReportsFromEntries(
+    [
+      {
+        id: 'ot-2026-12-10-mem-a',
+        date: '2026-12-10',
+        memberId: 'mem-a',
+        hours: 2,
+        dayType: 'Ngày thường',
+        content: 'Tăng ca dự án',
+        notes: encodeOvertimeNotes(allDay[1], allDay),
+        createdAt: '2026-12-10',
+      },
+    ],
+    members
+  );
+
+  const report = reportsMap['2026-12-10'];
+  assert.ok(report);
+  const thoaiRow = report.members.find((m) => m.memberId === 'mem-thoai')!;
+  const aRow = report.members.find((m) => m.memberId === 'mem-a')!;
+  const bRow = report.members.find((m) => m.memberId === 'mem-b')!;
+
+  assert.equal(thoaiRow.isFullTime, true);
+  assert.equal(aRow.hours, 2);
+  assert.equal(aRow.isFullTime, false);
+  assert.equal(bRow.isFullTime, false);
+  assert.equal(bRow.endTime, '');
+  assert.equal(bRow.hours, 0);
 });

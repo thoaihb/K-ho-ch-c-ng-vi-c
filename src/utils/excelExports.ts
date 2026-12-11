@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import {
   DailyOvertimeReport,
-  getEffectiveMemberHours,
+  resolveOvertimeRowDisplay,
 } from '../types/overtimeReport';
 import { OvertimeEntry, TeamMember } from '../types/workplan';
 import { DayReportMeta, computeDayReportMeta } from './lunarDate';
@@ -366,7 +366,6 @@ function populateOvertimeDailyWorksheet(
       : 'Triển khai công việc tự động hoá theo tiến độ';
   const isWeekendMode = dayMeta.isSunday || report.dayType === 'Cuối tuần';
   const fallbackStart = isWeekendMode ? '07h30' : '16h10';
-  const fallbackEnd = isWeekendMode ? '16h10' : '18h10';
 
   const startRow = 5;
   members.forEach((m, idx) => {
@@ -374,12 +373,7 @@ function populateOvertimeDailyWorksheet(
     const row = sheet.getRow(rowIdx);
     row.height = 24;
 
-    const isFullTime = m.isFullTime || (!m.isAttending && !m.isLeave);
-    const isLeave = m.isLeave;
-    const effHours = getEffectiveMemberHours(m);
-    const endTimeDisplay = m.actualEndTime?.trim()
-      ? m.actualEndTime.trim()
-      : m.endTime || fallbackEnd;
+    const display = resolveOvertimeRowDisplay(m, fallbackStart);
 
     // 1. STT
     const c1 = row.getCell(1);
@@ -400,37 +394,36 @@ function populateOvertimeDailyWorksheet(
 
     // 4. Phát sinh từ
     const c4 = row.getCell(4);
-    c4.value = isLeave ? '—' : m.startTime || fallbackStart;
+    c4.value = display.startTimeDisplay;
     c4.alignment = { horizontal: 'center', vertical: 'middle' };
 
     // 5 & 6. Kết thúc phát sinh & Tổng giờ phát sinh
     const c5 = row.getCell(5);
     const c6 = row.getCell(6);
-    if (isFullTime) {
+    if (display.isFullTimeDisplay) {
       sheet.mergeCells(`E${rowIdx}:F${rowIdx}`);
       c5.value = 'Full time';
       c5.alignment = { horizontal: 'center', vertical: 'middle' };
-    } else if (isLeave) {
+    } else if (display.isLeave) {
       c5.value = 'Nghỉ';
       c5.alignment = { horizontal: 'center', vertical: 'middle' };
       c6.value = '—';
       c6.alignment = { horizontal: 'center', vertical: 'middle' };
     } else {
-      c5.value = endTimeDisplay;
+      c5.value = display.endTimeDisplay;
       c5.alignment = { horizontal: 'center', vertical: 'middle' };
-      c6.value =
-        effHours > 0 ? `${effHours}h` : m.hours > 0 ? `${m.hours}h` : '—';
+      c6.value = display.totalHoursDisplay;
       c6.alignment = { horizontal: 'center', vertical: 'middle' };
     }
 
     // 7. Kế hoạch hoàn thành
     const c7 = row.getCell(7);
-    c7.value = isLeave ? '—' : m.planCompletion || '';
+    c7.value = display.isLeave ? '—' : m.planCompletion || '';
     c7.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
 
     // 8. Ghi chú
     const c8 = row.getCell(8);
-    if (isLeave) {
+    if (display.isLeave) {
       c8.value = m.notes?.trim() || 'Nghỉ';
     } else {
       c8.value = `${m.notes || ''}${
@@ -443,18 +436,21 @@ function populateOvertimeDailyWorksheet(
     for (let c = 1; c <= 8; c += 1) {
       const cell = row.getCell(c);
       cell.border = THIN_BLACK_BORDER;
+      if (display.isFullTimeDisplay && c === 6) {
+        continue;
+      }
       cell.font = {
         name: FONT_NAME,
         size: 11,
         bold:
           c === 2 ||
-          (isFullTime && c === 5) ||
-          (isLeave && (c === 5 || c === 8)) ||
-          (!isFullTime && !isLeave && c === 6),
-        italic: isFullTime && c === 5,
+          (display.isFullTimeDisplay && c === 5) ||
+          (display.isLeave && (c === 5 || c === 8)) ||
+          (!display.isFullTimeDisplay && !display.isLeave && c === 6),
+        italic: display.isFullTimeDisplay && c === 5,
         color: {
           argb:
-            isLeave && (c === 5 || c === 8) ? 'FFD00000' : 'FF000000',
+            display.isLeave && (c === 5 || c === 8) ? 'FFD00000' : 'FF000000',
         },
       };
     }
@@ -589,17 +585,19 @@ export async function buildOvertimeExcelBuffer(options: {
         const rep = monthlyReportsMap[d];
         const mRow = rep?.members.find((x) => x.memberId === mem.id);
         const cell = row.getCell(4 + dIdx);
-        if (!mRow) {
+        const rowDisplay = mRow
+          ? resolveOvertimeRowDisplay(mRow, '16h10')
+          : null;
+        if (!mRow || !rowDisplay) {
           cell.value = '';
-        } else if (mRow.isLeave) {
+        } else if (rowDisplay.isLeave) {
           cell.value = 'Nghỉ';
           leaveDays += 1;
-        } else if (mRow.isFullTime) {
+        } else if (rowDisplay.isFullTimeDisplay) {
           cell.value = 'FT';
-        } else if (mRow.isAttending) {
-          const hrs = getEffectiveMemberHours(mRow);
-          sumHours += hrs;
-          cell.value = hrs > 0 ? hrs : '';
+        } else if (rowDisplay.effectiveHours > 0) {
+          sumHours += rowDisplay.effectiveHours;
+          cell.value = rowDisplay.effectiveHours;
         } else {
           cell.value = '';
         }

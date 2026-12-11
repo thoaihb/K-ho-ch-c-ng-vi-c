@@ -39,6 +39,7 @@ import { formatDisplayDate } from '../utils/dateFormat';
 import { canManageOvertime } from '../utils/rbac';
 import { ZaloOvertimeTable } from './ZaloOvertimeTable';
 import { ClipboardFallbackModal } from './ClipboardFallbackModal';
+import { MemberAvatar } from './MemberAvatar';
 
 interface DailyOvertimeSheetViewProps {
   currentDate: string;
@@ -187,7 +188,10 @@ export function DailyOvertimeSheetView({
 
   const summary = useMemo(() => {
     const attending = draft.members.filter(
-      (m) => m.isAttending && !m.isLeave && !isBuiVanThoai(m.memberName)
+      (m) =>
+        m.isAttending &&
+        !m.isLeave &&
+        (!isBuiVanThoai(m.memberName) || getEffectiveMemberHours(m) > 0)
     );
     const leave = draft.members.filter((m) => m.isLeave);
     const totalHours = attending.reduce(
@@ -221,23 +225,17 @@ export function DailyOvertimeSheetView({
   ) => {
     if (!canManageDailyReport) return;
     updateMemberRow(memberId, (m) => {
-      if (m.isFullTime) {
-        if (mode === 'leave') {
-          return { ...m, isAttending: false, isLeave: true, hours: 0 };
-        }
-        return {
-          ...m,
-          isAttending: mode === 'overtime',
-          isLeave: false,
-          hours: 0,
-        };
-      }
+      const isThoai = isBuiVanThoai(m.memberName);
       if (mode === 'none') {
         return {
           ...m,
           isAttending: false,
           isLeave: false,
+          isFullTime: isThoai,
+          startTime: m.startTime || defaultStartTime,
+          endTime: '',
           hours: 0,
+          actualEndTime: '',
           actualHours: undefined,
         };
       }
@@ -246,20 +244,47 @@ export function DailyOvertimeSheetView({
           ...m,
           isAttending: false,
           isLeave: true,
+          isFullTime: false,
           hours: 0,
+          actualEndTime: '',
           actualHours: undefined,
         };
       }
+      // mode === 'overtime'
       const startTime = m.startTime || defaultStartTime;
+      if (isThoai) {
+        const endTime = m.endTime || '';
+        const hours = endTime.trim()
+          ? calculateElapsedHours(startTime, endTime, elapsedOptions)
+          : 0;
+        const actualHours = m.actualEndTime?.trim()
+          ? calculateElapsedHours(startTime, m.actualEndTime, elapsedOptions)
+          : undefined;
+        const hasSpecificHours =
+          hours > 0 || Boolean(endTime.trim()) || Boolean(m.actualEndTime?.trim());
+        return {
+          ...m,
+          isAttending: true,
+          isLeave: false,
+          isFullTime: !hasSpecificHours,
+          startTime,
+          endTime,
+          hours,
+          actualHours,
+        };
+      }
       const endTime = m.endTime || defaultEndTime;
-      const hours = calculateElapsedHours(startTime, endTime, elapsedOptions);
-      const actualHours = m.actualEndTime
+      const hours = endTime.trim()
+        ? calculateElapsedHours(startTime, endTime, elapsedOptions)
+        : 0;
+      const actualHours = m.actualEndTime?.trim()
         ? calculateElapsedHours(startTime, m.actualEndTime, elapsedOptions)
         : undefined;
       return {
         ...m,
         isAttending: true,
         isLeave: false,
+        isFullTime: false,
         startTime,
         endTime,
         hours,
@@ -275,24 +300,36 @@ export function DailyOvertimeSheetView({
   ) => {
     updateMemberRow(memberId, (m) => {
       const next = { ...m, [field]: value };
-      if (!next.isLeave && !next.isFullTime) {
+      const isThoai = isBuiVanThoai(next.memberName);
+      if (!next.isLeave) {
         if (next.isAttending || field === 'actualEndTime') {
           if (field === 'actualEndTime' && value.trim()) {
             next.isAttending = true;
+            next.isFullTime = false;
           }
-          next.hours = calculateElapsedHours(
-            next.startTime || defaultStartTime,
-            next.endTime || defaultEndTime,
-            elapsedOptions
-          );
+          const effectiveStart = next.startTime?.trim() || defaultStartTime;
+          next.hours =
+            next.endTime && next.endTime.trim()
+              ? calculateElapsedHours(effectiveStart, next.endTime, elapsedOptions)
+              : 0;
           next.actualHours =
             next.actualEndTime && next.actualEndTime.trim()
               ? calculateElapsedHours(
-                  next.startTime || defaultStartTime,
+                  effectiveStart,
                   next.actualEndTime,
                   elapsedOptions
                 )
               : undefined;
+          if (isThoai) {
+            const hasExplicit =
+              next.hours > 0 ||
+              (typeof next.actualHours === 'number' && next.actualHours > 0) ||
+              Boolean(next.endTime?.trim()) ||
+              Boolean(next.actualEndTime?.trim());
+            next.isFullTime = !next.isAttending || !hasExplicit;
+          } else {
+            next.isFullTime = false;
+          }
           if (field === 'actualEndTime') {
             next.actualUpdatedAt = new Date().toISOString();
             next.actualUpdatedBy = currentUser?.name || '';
@@ -309,14 +346,17 @@ export function DailyOvertimeSheetView({
     setDraft((prev) => ({
       ...prev,
       members: prev.members.map((m) => {
-        if (m.isFullTime || m.isLeave) return m;
+        if ((isBuiVanThoai(m.memberName) && !m.isAttending) || m.isLeave) {
+          return m;
+        }
         return {
           ...m,
           isAttending: true,
+          isFullTime: false,
           startTime,
           endTime,
           hours: hrs,
-          actualHours: m.actualEndTime
+          actualHours: m.actualEndTime?.trim()
             ? calculateElapsedHours(startTime, m.actualEndTime, elapsedOptions)
             : undefined,
         };
@@ -362,13 +402,23 @@ export function DailyOvertimeSheetView({
       const nowIso = new Date().toISOString();
       const updatedMembers = draft.members.map((m) => {
         if (m.memberId === memberEntry.memberId) {
-          const effHours = getEffectiveMemberHours(m);
+          const hasActualEnd = Boolean(m.actualEndTime?.trim());
+          const effectiveStart = m.startTime?.trim() || defaultStartTime;
+          const computedActual = hasActualEnd
+            ? calculateElapsedHours(
+                effectiveStart,
+                m.actualEndTime!.trim(),
+                elapsedOptions
+              )
+            : undefined;
+          const isThoai = isBuiVanThoai(m.memberName);
           return {
             ...m,
-            isAttending: m.actualEndTime?.trim() ? true : m.isAttending,
+            isAttending: hasActualEnd ? true : m.isAttending,
+            ...(hasActualEnd && isThoai ? { isFullTime: false } : {}),
             actualUpdatedAt: nowIso,
             actualUpdatedBy: currentUser?.name || m.memberName,
-            actualHours: effHours,
+            actualHours: hasActualEnd ? computedActual : undefined,
           };
         }
         return m;
@@ -387,14 +437,24 @@ export function DailyOvertimeSheetView({
       const target = updatedMembers.find(
         (m) => m.memberId === memberEntry.memberId
       );
-      const timeStr = target?.actualEndTime || target?.endTime || '';
-      const hoursStr = target ? `${getEffectiveMemberHours(target)}h` : '';
+      const effHours = target ? getEffectiveMemberHours(target) : 0;
+      const timeStr =
+        target?.actualEndTime?.trim() || target?.endTime?.trim() || '';
 
       setFeedback({
         type: 'success',
-        message: `✓ Đã cập nhật giờ về thực tế (${timeStr}${
-          hoursStr ? ` — ${hoursStr}` : ''
-        }) cho ${memberEntry.memberName} lên hệ thống Supabase.`,
+        message:
+          effHours > 0 && timeStr
+            ? `✓ Đã cập nhật giờ về thực tế (${timeStr} — ${effHours}h) cho ${memberEntry.memberName} lên hệ thống Supabase.`
+            : `✓ Đã lưu trạng thái dòng cho ${memberEntry.memberName} (${
+                isBuiVanThoai(memberEntry.memberName) &&
+                !target?.isLeave &&
+                !target?.isAttending
+                  ? 'Full time · 0h'
+                  : target?.isLeave
+                  ? 'Nghỉ · 0h'
+                  : '0h'
+              }).`,
       });
     } catch (err) {
       setFeedback({
@@ -696,12 +756,11 @@ export function DailyOvertimeSheetView({
                 const nextIsWeekend =
                   dayMeta.isSunday || nextDayType === 'Cuối tuần';
                 const nextDefaultStart = nextIsWeekend ? '07h30' : '16h10';
-                const nextDefaultEnd = nextIsWeekend ? '16h10' : '18h10';
                 setDraft((prev) => ({
                   ...prev,
                   dayType: nextDayType,
                   members: prev.members.map((m) => {
-                    if (m.isLeave || m.isFullTime) return m;
+                    if (m.isLeave) return m;
                     if (!m.isAttending) {
                       return {
                         ...m,
@@ -711,19 +770,17 @@ export function DailyOvertimeSheetView({
                             : !nextIsWeekend && m.startTime === '07h30'
                             ? '16h10'
                             : m.startTime,
-                        endTime:
-                          nextIsWeekend && m.endTime === '18h10'
-                            ? '16h10'
-                            : !nextIsWeekend && m.endTime === '16h10'
-                            ? '18h10'
-                            : m.endTime,
+                        endTime: '',
+                        hours: 0,
                       };
                     }
                     const start = m.startTime || nextDefaultStart;
-                    const end = m.endTime || nextDefaultEnd;
+                    const end = m.endTime?.trim() || '';
                     return {
                       ...m,
-                      hours: calculateElapsedHours(start, end, nextOptions),
+                      hours: end
+                        ? calculateElapsedHours(start, end, nextOptions)
+                        : 0,
                       actualHours: m.actualEndTime?.trim()
                         ? calculateElapsedHours(
                             start,
@@ -928,23 +985,33 @@ export function DailyOvertimeSheetView({
                       {idx + 1}
                     </td>
                     <td className="py-2.5 px-2.5">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-semibold text-slate-900">
-                          {m.memberName}
-                        </span>
-                        {isMyRow && (
-                          <span className="text-[10px] px-1.5 py-0.5 bg-blue-100 text-blue-700 font-bold rounded">
-                            Bạn
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        {m.memberRole}
-                        {m.isFullTime && (
-                          <span className="ml-1.5 text-[10px] px-1 py-0.2 bg-slate-100 text-slate-600 rounded border border-slate-200">
-                            Quản lý (0h OT)
-                          </span>
-                        )}
+                      <div className="flex items-center gap-2 min-w-0">
+                        <MemberAvatar
+                          member={members.find((mem) => mem.id === m.memberId)}
+                          name={m.memberName}
+                          size="xs"
+                          ringClassName="ring-1 ring-slate-200"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-slate-900 truncate">
+                              {m.memberName}
+                            </span>
+                            {isMyRow && (
+                              <span className="text-[10px] px-1.5 py-0.5 bg-blue-100 text-blue-700 font-bold rounded">
+                                Bạn
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {m.memberRole}
+                            {isBuiVanThoai(m.memberName) && m.isFullTime && (
+                              <span className="ml-1.5 text-[10px] px-1 py-0.2 bg-slate-100 text-slate-600 rounded border border-slate-200">
+                                Quản lý (0h OT)
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     </td>
                     <td className="py-2.5 px-2.5">
@@ -1007,10 +1074,7 @@ export function DailyOvertimeSheetView({
                       <input
                         type="text"
                         disabled={
-                          !canEditPlannedTimes ||
-                          !m.isAttending ||
-                          m.isLeave ||
-                          m.isFullTime
+                          !canEditPlannedTimes || !m.isAttending || m.isLeave
                         }
                         value={m.startTime}
                         onChange={(e) =>
@@ -1028,10 +1092,7 @@ export function DailyOvertimeSheetView({
                       <input
                         type="text"
                         disabled={
-                          !canEditPlannedTimes ||
-                          !m.isAttending ||
-                          m.isLeave ||
-                          m.isFullTime
+                          !canEditPlannedTimes || !m.isAttending || m.isLeave
                         }
                         value={m.endTime}
                         onChange={(e) =>
@@ -1041,17 +1102,27 @@ export function DailyOvertimeSheetView({
                             e.target.value
                           )
                         }
-                        placeholder={defaultEndTime}
+                        placeholder={
+                          isBuiVanThoai(m.memberName) && !m.isAttending
+                            ? 'Full time'
+                            : m.isAttending
+                            ? defaultEndTime
+                            : '—'
+                        }
                         className="w-20 h-7 px-2 font-mono text-xs bg-white border border-slate-300 rounded disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                       />
                     </td>
                     <td className="py-2.5 px-2.5 text-right font-mono text-slate-600">
-                      {m.hours > 0 ? `${m.hours}h` : '—'}
+                      {m.hours > 0 ? `${m.hours}h` : '-'}
                     </td>
                     <td className="py-2.5 px-2.5">
                       <input
                         type="text"
-                        disabled={!canEditActual || m.isLeave || m.isFullTime}
+                        disabled={
+                          !canEditActual ||
+                          m.isLeave ||
+                          (isBuiVanThoai(m.memberName) && !m.isAttending)
+                        }
                         value={m.actualEndTime || ''}
                         onChange={(e) =>
                           handleTimeChange(
@@ -1065,7 +1136,13 @@ export function DailyOvertimeSheetView({
                       />
                     </td>
                     <td className="py-2.5 px-2.5 text-right font-mono font-bold text-blue-700">
-                      {effHours > 0 ? `${effHours}h` : '0h'}
+                      {effHours > 0
+                        ? `${effHours}h`
+                        : isBuiVanThoai(m.memberName) &&
+                          !m.isLeave &&
+                          !m.isAttending
+                        ? '0h'
+                        : '-'}
                     </td>
                     <td className="py-2.5 px-2.5">
                       <input
@@ -1095,7 +1172,7 @@ export function DailyOvertimeSheetView({
                           disabled={
                             savingMemberId === m.memberId ||
                             m.isLeave ||
-                            m.isFullTime
+                            (isBuiVanThoai(m.memberName) && !m.isAttending)
                           }
                           onClick={() => void handleSaveMemberActual(m)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-2xs transition-colors cursor-pointer disabled:opacity-50"

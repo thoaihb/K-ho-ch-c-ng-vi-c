@@ -83,7 +83,10 @@ export function isBuiVanThoai(name: string): boolean {
 export function getEffectiveMemberHours(
   entry: DailyOvertimeMemberEntry
 ): number {
-  if (entry.isLeave || entry.isFullTime || !entry.isAttending) {
+  if (entry.isLeave || !entry.isAttending) {
+    return 0;
+  }
+  if (isBuiVanThoai(entry.memberName) && entry.isFullTime) {
     return 0;
   }
   const value =
@@ -91,6 +94,100 @@ export function getEffectiveMemberHours(
       ? entry.actualHours
       : entry.hours;
   return Number.isFinite(value) && value > 0 ? Math.round(value * 100) / 100 : 0;
+}
+
+export interface OvertimeRowDisplayInfo {
+  isThoai: boolean;
+  isLeave: boolean;
+  isFullTimeDisplay: boolean;
+  startTimeDisplay: string;
+  endTimeDisplay: string;
+  effectiveHours: number;
+  totalHoursDisplay: string;
+}
+
+export function resolveOvertimeRowDisplay(
+  m: DailyOvertimeMemberEntry,
+  fallbackStart: string
+): OvertimeRowDisplayInfo {
+  const isThoai = isBuiVanThoai(m.memberName);
+  const isLeave = Boolean(m.isLeave);
+
+  if (isLeave) {
+    return {
+      isThoai,
+      isLeave: true,
+      isFullTimeDisplay: false,
+      startTimeDisplay: '—',
+      endTimeDisplay: 'Nghỉ',
+      effectiveHours: 0,
+      totalHoursDisplay: '—',
+    };
+  }
+
+  const effHours = getEffectiveMemberHours(m);
+  const actualEnd = m.actualEndTime?.trim() || '';
+  const plannedEnd = m.endTime?.trim() || '';
+  const rawEnd = actualEnd || plannedEnd;
+  const startTimeDisplay = m.startTime?.trim() || fallbackStart;
+
+  if (isThoai) {
+    const hasExplicitThoaiOvertime =
+      Boolean(m.isAttending) &&
+      (effHours > 0 || m.hours > 0 || Boolean(actualEnd) || Boolean(plannedEnd));
+    if (!hasExplicitThoaiOvertime) {
+      return {
+        isThoai: true,
+        isLeave: false,
+        isFullTimeDisplay: true,
+        startTimeDisplay,
+        endTimeDisplay: 'Full time',
+        effectiveHours: 0,
+        totalHoursDisplay: '0h',
+      };
+    }
+    const displayHours = effHours > 0 ? effHours : m.hours > 0 ? m.hours : 0;
+    return {
+      isThoai: true,
+      isLeave: false,
+      isFullTimeDisplay: false,
+      startTimeDisplay,
+      endTimeDisplay: rawEnd,
+      effectiveHours: displayHours,
+      totalHoursDisplay: displayHours > 0 ? `${displayHours}h` : '—',
+    };
+  }
+
+  // Tất cả nhân sự còn lại: KHÔNG BAO GIỜ hiển thị "Full time" hay gộp cột
+  if (!m.isAttending && !actualEnd && effHours <= 0) {
+    return {
+      isThoai: false,
+      isLeave: false,
+      isFullTimeDisplay: false,
+      startTimeDisplay,
+      endTimeDisplay: '',
+      effectiveHours: 0,
+      totalHoursDisplay: '—',
+    };
+  }
+
+  const endTimeDisplay = actualEnd || (m.isAttending ? plannedEnd : '');
+  const displayHours =
+    effHours > 0
+      ? effHours
+      : m.isAttending && m.hours > 0 && Boolean(endTimeDisplay)
+      ? m.hours
+      : 0;
+
+  return {
+    isThoai: false,
+    isLeave: false,
+    isFullTimeDisplay: false,
+    startTimeDisplay,
+    endTimeDisplay,
+    effectiveHours: displayHours,
+    totalHoursDisplay: displayHours > 0 ? `${displayHours}h` : '—',
+  };
 }
 
 export function createEmptyDailyReport(
@@ -101,7 +198,6 @@ export function createEmptyDailyReport(
   const meta = computeDayReportMeta(date);
   const isWeekendMode = meta.isSunday || meta.suggestedDayType === 'Cuối tuần';
   const defaultStartTime = isWeekendMode ? '07h30' : '16h10';
-  const defaultEndTime = isWeekendMode ? '16h10' : '18h10';
   const seenIds = new Set<string>();
   const uniqueMembers: TeamMember[] = [];
   for (const m of members) {
@@ -123,8 +219,8 @@ export function createEmptyDailyReport(
         isAttending: false,
         isLeave: false,
         isFullTime: fullTime,
-        startTime: fullTime ? '' : defaultStartTime,
-        endTime: fullTime ? '' : defaultEndTime,
+        startTime: defaultStartTime,
+        endTime: '',
         hours: 0,
         actualEndTime: '',
         actualHours: undefined,

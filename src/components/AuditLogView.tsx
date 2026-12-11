@@ -26,6 +26,7 @@ import {
 import {
   AUDIT_ACTION_LABELS,
   AUDIT_TARGET_LABELS,
+  findMemberForAuditLog,
 } from '../utils/auditLog';
 import { escapeCsvCell, triggerTextDownload } from '../utils/overtime';
 import { getTodayIsoDate } from '../utils/workplan';
@@ -39,6 +40,7 @@ import {
   paginateItems,
   sliceMobileVisibleItems,
 } from '../utils/listPagination';
+import { MemberAvatar } from './MemberAvatar';
 import {
   DesktopPaginationBar,
   MobileLoadMoreFooter,
@@ -690,49 +692,62 @@ export function AuditLogView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {desktopPage.items.map((log) => (
-                  <tr key={log.id} className="align-top hover:bg-slate-50/70">
-                    <td className="py-3 px-3 font-mono text-slate-600 whitespace-nowrap">
-                      {formatDisplayDateTime(log.timestamp || log.formattedTime)}
-                    </td>
-                    <td className="py-3 px-3">
-                      <div className="font-semibold text-slate-900">
-                        {log.userName}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        {log.userRole || `@${log.userUsername}`}
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 whitespace-nowrap">
-                      <span
-                        className={`inline-block px-2 py-0.5 text-[10px] font-semibold rounded border ${getActionBadgeClass(
-                          log.action
-                        )}`}
-                      >
-                        {AUDIT_ACTION_LABELS[log.action] ?? log.action}
-                      </span>
-                    </td>
-                    <td className="py-3 px-3 text-slate-600 whitespace-nowrap">
-                      {AUDIT_TARGET_LABELS[log.targetType] ?? log.targetType}
-                    </td>
-                    <td className="py-3 px-3 font-medium text-slate-800">
-                      <span>{log.targetName}</span>
-                      {log.machineName && log.machineName !== log.targetName && (
-                        <div className="text-[11px] text-blue-700 mt-0.5">
-                          Máy: {log.machineName}
+                {desktopPage.items.map((log) => {
+                  const performer = findMemberForAuditLog(log, members);
+                  return (
+                    <tr key={log.id} className="align-top hover:bg-slate-50/70">
+                      <td className="py-3 px-3 font-mono text-slate-600 whitespace-nowrap">
+                        {formatDisplayDateTime(log.timestamp || log.formattedTime)}
+                      </td>
+                      <td className="py-3 px-3">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <MemberAvatar
+                            member={performer}
+                            name={log.userName}
+                            size="xs"
+                            ringClassName="ring-1 ring-slate-200"
+                          />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 truncate">
+                              {log.userName}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                              {log.userRole || `@${log.userUsername}`}
+                            </div>
+                          </div>
                         </div>
-                      )}
-                      {log.machineCode && (
-                        <span className="ml-1.5 text-[10px] font-mono text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
-                          {log.machineCode}
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span
+                          className={`inline-block px-2 py-0.5 text-[10px] font-semibold rounded border ${getActionBadgeClass(
+                            log.action
+                          )}`}
+                        >
+                          {AUDIT_ACTION_LABELS[log.action] ?? log.action}
                         </span>
-                      )}
-                    </td>
-                    <td className="py-3 px-3 text-slate-700 leading-relaxed">
-                      {log.details}
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="py-3 px-3 text-slate-600 whitespace-nowrap">
+                        {AUDIT_TARGET_LABELS[log.targetType] ?? log.targetType}
+                      </td>
+                      <td className="py-3 px-3 font-medium text-slate-800">
+                        <span>{log.targetName}</span>
+                        {log.machineName && log.machineName !== log.targetName && (
+                          <div className="text-[11px] text-blue-700 mt-0.5">
+                            Máy: {log.machineName}
+                          </div>
+                        )}
+                        {log.machineCode && (
+                          <span className="ml-1.5 text-[10px] font-mono text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                            {log.machineCode}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-slate-700 leading-relaxed">
+                        {log.details}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -754,51 +769,59 @@ export function AuditLogView({
 
           {/* Mobile Card List (< 768px) */}
           <div className="md:hidden space-y-2.5">
-            {mobileSlice.items.map((log) => (
-              <article
-                key={log.id}
-                data-testid={`audit-card-${log.id}`}
-                className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs space-y-2"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={`inline-block px-2 py-0.5 text-[10px] font-semibold rounded border ${getActionBadgeClass(
-                        log.action
-                      )}`}
-                    >
-                      {AUDIT_ACTION_LABELS[log.action] ?? log.action}
-                    </span>
-                    <span className="text-[11px] font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
-                      {AUDIT_TARGET_LABELS[log.targetType] ?? log.targetType}
+            {mobileSlice.items.map((log) => {
+              const performer = findMemberForAuditLog(log, members);
+              return (
+                <article
+                  key={log.id}
+                  data-testid={`audit-card-${log.id}`}
+                  className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-block px-2 py-0.5 text-[10px] font-semibold rounded border ${getActionBadgeClass(
+                          log.action
+                        )}`}
+                      >
+                        {AUDIT_ACTION_LABELS[log.action] ?? log.action}
+                      </span>
+                      <span className="text-[11px] font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
+                        {AUDIT_TARGET_LABELS[log.targetType] ?? log.targetType}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-500">
+                      {formatDisplayDateTime(log.timestamp || log.formattedTime)}
                     </span>
                   </div>
-                  <span className="text-[11px] font-mono text-slate-500">
-                    {formatDisplayDateTime(log.timestamp || log.formattedTime)}
-                  </span>
-                </div>
 
-                <div className="text-xs font-semibold text-slate-900 break-words">
-                  {log.targetName}
-                  {log.machineCode && (
-                    <span className="ml-1.5 text-[10px] font-mono text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
-                      {log.machineCode}
+                  <div className="text-xs font-semibold text-slate-900 break-words">
+                    {log.targetName}
+                    {log.machineCode && (
+                      <span className="ml-1.5 text-[10px] font-mono text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                        {log.machineCode}
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="text-xs text-slate-700 leading-relaxed break-words">
+                    {log.details}
+                  </p>
+
+                  <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700 min-w-0">
+                      <MemberAvatar
+                        member={performer}
+                        name={log.userName}
+                        size="2xs"
+                      />
+                      <span className="truncate">{log.userName}</span>
                     </span>
-                  )}
-                </div>
-
-                <p className="text-xs text-slate-700 leading-relaxed break-words">
-                  {log.details}
-                </p>
-
-                <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="font-semibold text-slate-700">
-                    {log.userName}
-                  </span>
-                  <span>{log.userRole || `@${log.userUsername}`}</span>
-                </div>
-              </article>
-            ))}
+                    <span className="truncate">{log.userRole || `@${log.userUsername}`}</span>
+                  </div>
+                </article>
+              );
+            })}
 
             <MobileLoadMoreFooter
               visibleCount={mobileSlice.visibleCount}

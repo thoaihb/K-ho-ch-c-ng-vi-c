@@ -32,7 +32,6 @@ import { formatDisplayDate } from '../utils/dateFormat';
 import {
   canDeleteTask,
   canEditTask,
-  getInitials,
   getTaskAssignees,
 } from '../utils/rbac';
 import {
@@ -43,6 +42,7 @@ import {
   isWordFile,
 } from '../utils/imageCompressor';
 import { isDriveAttachment } from '../services/googleDriveWebhook';
+import { MemberAvatar } from './MemberAvatar';
 import { ProgressControl } from './ProgressControl';
 import {
   DEFAULT_PAGE_SIZE,
@@ -312,13 +312,12 @@ export function WorkplanTable({
                       <span className="text-xs text-slate-400">Chưa phân công</span>
                     ) : assignees.length === 1 ? (
                       <div className="flex items-center gap-2">
-                        <span
-                          className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 shadow-xs"
-                          style={{ backgroundColor: assignees[0].avatarColor || '#2563EB' }}
+                        <MemberAvatar
+                          member={assignees[0]}
+                          size="xs"
                           title={`${assignees[0].name} (${assignees[0].role})`}
-                        >
-                          {getInitials(assignees[0].name)}
-                        </span>
+                          ringClassName="shadow-xs ring-1 ring-slate-200"
+                        />
                         <div className="min-w-0">
                           <div
                             className="text-[13px] font-medium text-slate-900 leading-snug truncate"
@@ -335,14 +334,13 @@ export function WorkplanTable({
                       <div>
                         <div className="flex items-center -space-x-1 mb-1">
                           {assignees.slice(0, 3).map((m) => (
-                            <span
+                            <MemberAvatar
                               key={m.id}
-                              className="inline-flex w-5 h-5 rounded-full ring-2 ring-white items-center justify-center text-[9px] font-bold text-white shrink-0 shadow-xs"
-                              style={{ backgroundColor: m.avatarColor || '#2563EB' }}
+                              member={m}
+                              size="2xs"
                               title={`${m.name} (${m.role})`}
-                            >
-                              {getInitials(m.name)}
-                            </span>
+                              ringClassName="ring-2 ring-white shadow-xs"
+                            />
                           ))}
                           {assignees.length > 3 && (
                             <span className="inline-flex w-5 h-5 rounded-full ring-2 ring-white bg-slate-200 text-slate-700 text-[9px] font-bold items-center justify-center shrink-0">
@@ -749,14 +747,11 @@ export function WorkplanTable({
                     <span className="text-slate-400">Chưa phân công</span>
                   ) : (
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
-                        style={{
-                          backgroundColor: assignees[0].avatarColor || '#2563EB',
-                        }}
-                      >
-                        {getInitials(assignees[0].name)}
-                      </span>
+                      <MemberAvatar
+                        member={assignees[0]}
+                        size="xs"
+                        ringClassName="ring-1 ring-slate-200"
+                      />
                       <span className="font-semibold text-slate-900 truncate">
                         {assignees.length === 1
                           ? assignees[0].name

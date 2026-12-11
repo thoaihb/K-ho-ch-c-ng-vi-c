@@ -1,4 +1,5 @@
 import PptxGenJS from 'pptxgenjs';
+import { extractGoogleDriveFileId } from '../services/googleDriveWebhook';
 import {
   MonthlyReportData,
   SIX_STAGE_DEFS,
@@ -224,8 +225,154 @@ function getStageCellFormat(stage: StageState): {
   return { text: '', fill: WHITE, color: SLATE_MUTED, bold: false };
 }
 
+function blobToJpegDataUrl(blob: Blob): Promise<string | undefined> {
+  if (typeof document === 'undefined') return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const size = 240;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(undefined);
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, size, size);
+        const minSide = Math.min(img.width || size, img.height || size);
+        const sx = Math.max(0, ((img.width || size) - minSide) / 2);
+        const sy = Math.max(0, ((img.height || size) - minSide) / 2);
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.88));
+      } catch {
+        resolve(undefined);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(undefined);
+    };
+    img.src = objectUrl;
+  });
+}
+
+function loadCorsImageToJpegDataUrl(
+  url: string,
+  timeoutMs = 5000
+): Promise<string | undefined> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return Promise.resolve(undefined);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val: string | undefined) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(val);
+    };
+    const timer = window.setTimeout(() => finish(undefined), timeoutMs);
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => {
+      try {
+        const size = 240;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          finish(undefined);
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, size, size);
+        const minSide = Math.min(img.width || size, img.height || size);
+        const sx = Math.max(0, ((img.width || size) - minSide) / 2);
+        const sy = Math.max(0, ((img.height || size) - minSide) / 2);
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        finish(canvas.toDataURL('image/jpeg', 0.88));
+      } catch {
+        finish(undefined);
+      }
+    };
+    img.onerror = () => finish(undefined);
+    img.src = url;
+  });
+}
+
+export async function resolveImageDataUrlForPptx(
+  photoUrl?: string
+): Promise<string | undefined> {
+  if (!photoUrl) return undefined;
+  const trimmed = photoUrl.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('data:image/')) return trimmed;
+  if (!/^https?:\/\//i.test(trimmed)) return undefined;
+
+  const fileId = extractGoogleDriveFileId(trimmed);
+  const candidates = Array.from(
+    new Set(
+      [
+        trimmed,
+        fileId
+          ? `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}`
+          : '',
+        fileId
+          ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w400`
+          : '',
+      ].filter(Boolean)
+    )
+  );
+
+  for (const url of candidates) {
+    try {
+      const controller =
+        typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer =
+        controller && typeof window !== 'undefined'
+          ? window.setTimeout(() => controller.abort(), 5000)
+          : undefined;
+      try {
+        const res = await fetch(url, {
+          mode: 'cors',
+          referrerPolicy: 'no-referrer',
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        if (res.ok) {
+          const blob = await res.blob();
+          const dataUrl = await blobToJpegDataUrl(blob);
+          if (dataUrl) return dataUrl;
+        }
+      } finally {
+        if (timer !== undefined) window.clearTimeout(timer);
+      }
+    } catch {
+      // Fallback to CORS <img> + canvas below
+    }
+
+    try {
+      const dataUrl = await loadCorsImageToJpegDataUrl(url, 5000);
+      if (dataUrl) return dataUrl;
+    } catch {
+      // Continue to next candidate URL or fallback to initials
+    }
+  }
+
+  return undefined;
+}
+
 export function buildAuto1MonthlyPresentation(
-  report: MonthlyReportData
+  report: MonthlyReportData,
+  resolvedPhotoMap?: Map<string, string>
 ): PptxGenJS {
   const pres = new PptxGenJS();
   pres.layout = 'LAYOUT_16x9';
@@ -361,13 +508,20 @@ export function buildAuto1MonthlyPresentation(
         valign: 'middle',
       });
 
-      if (node.photoUrl && node.photoUrl.startsWith('data:image/')) {
+      const embeddedPhotoData =
+        resolvedPhotoMap?.get(node.memberId) ||
+        (node.photoUrl && node.photoUrl.startsWith('data:image/')
+          ? node.photoUrl
+          : undefined);
+
+      if (embeddedPhotoData) {
         s1.addImage({
-          data: node.photoUrl,
+          data: embeddedPhotoData,
           x: x + 0.1,
           y: y + 0.31,
           w: 0.42,
           h: 0.42,
+          rounding: true,
         });
       } else {
         s1.addShape(pres.ShapeType.ellipse, {
@@ -1537,7 +1691,20 @@ export function getAuto1PptxFilename(monthIso: string): string {
 export async function exportAuto1MonthlyPptx(
   report: MonthlyReportData
 ): Promise<string> {
-  const pres = buildAuto1MonthlyPresentation(report);
+  const resolvedEntries = await Promise.all(
+    report.orgNodes.map(async (node) => {
+      const dataUrl = await resolveImageDataUrlForPptx(node.photoUrl);
+      return dataUrl ? ([node.memberId, dataUrl] as const) : null;
+    })
+  );
+  const resolvedPhotoMap = new Map<string, string>();
+  for (const entry of resolvedEntries) {
+    if (entry) {
+      resolvedPhotoMap.set(entry[0], entry[1]);
+    }
+  }
+
+  const pres = buildAuto1MonthlyPresentation(report, resolvedPhotoMap);
   const fileName = getAuto1PptxFilename(report.metadata.monthIso);
   await pres.writeFile({ fileName, compression: true });
   return fileName;

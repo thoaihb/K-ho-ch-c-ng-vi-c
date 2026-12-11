@@ -11,6 +11,7 @@ import {
 import {
   DEFAULT_MONTHLY_REPORT_CONFIG,
   buildMonthlyReportData,
+  buildOrgChartMembers,
 } from './monthlyReport';
 import {
   buildAuto1MonthlyPresentation,
@@ -337,5 +338,48 @@ test('Monthly report separates total incidents and critical severity incidents a
   const pres = buildAuto1MonthlyPresentation(report);
   const bytes = (await pres.write({ outputType: 'uint8array' })) as Uint8Array;
   assert.ok(bytes.byteLength > 10000);
+});
+
+test('buildOrgChartMembers automatically inherits Drive avatarUrl from TeamMember and MEM_META', () => {
+  const membersWithAvatars: TeamMember[] = [
+    {
+      ...MEMBERS[0],
+      avatarUrl: 'https://lh3.googleusercontent.com/d/avatarThoai123',
+    },
+    {
+      ...MEMBERS[1],
+      role: 'Kỹ sư Lắp ráp & Cơ khí <!--MEM_META:{"avatar":"https://drive.google.com/file/d/avatarBang456/view"}-->',
+    },
+  ];
+
+  const nodes = buildOrgChartMembers(membersWithAvatars, {
+    m2: {
+      roleVi: 'Phó nhóm Cơ khí',
+    },
+  });
+
+  assert.equal(
+    nodes[0].photoUrl,
+    'https://lh3.googleusercontent.com/d/avatarThoai123'
+  );
+  assert.equal(
+    nodes[1].photoUrl,
+    'https://lh3.googleusercontent.com/d/avatarBang456'
+  );
+  assert.equal(nodes[1].roleVi, 'Phó nhóm Cơ khí');
+
+  // Override takes precedence if valid HTTPS, otherwise falls back to synced member avatar
+  const nodesWithOverride = buildOrgChartMembers(membersWithAvatars, {
+    m1: { photoUrl: 'data:image/png;base64,bad' },
+    m2: { photoUrl: 'https://lh3.googleusercontent.com/d/customSlideAvatar' },
+  });
+  assert.equal(
+    nodesWithOverride[0].photoUrl,
+    'https://lh3.googleusercontent.com/d/avatarThoai123'
+  );
+  assert.equal(
+    nodesWithOverride[1].photoUrl,
+    'https://lh3.googleusercontent.com/d/customSlideAvatar'
+  );
 });
 

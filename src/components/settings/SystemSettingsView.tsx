@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BarChart3,
   Boxes,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -72,20 +73,21 @@ import {
   RBAC_ACTIONS,
   getDefaultAdminPermissions,
   getDefaultMemberPermissions,
-  getInitials,
   getPermissionsPreset,
   isUserAdmin,
   mergePermissions,
   moduleSupportsAssignAssignee,
+  resolveMemberAvatarUrl,
+  sanitizeAvatarHttpUrl,
 } from '../../utils/rbac';
 import { RBAC_SYSTEM_SETUP_SQL } from '../../utils/rbacSql';
 import { formatDisplayDateTime } from '../../utils/dateFormat';
-import { uploadFileToDrive } from '../../services/googleDrive';
 import {
   DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL,
-  getGoogleDriveDirectImageUrl,
   getGoogleDriveWebhookUrl,
+  isTouchOrSmallViewport,
   setGoogleDriveWebhookUrl,
+  uploadMemberAvatarToDrive,
 } from '../../services/googleDriveWebhook';
 import {
   DEFAULT_SUPABASE_ANON_KEY,
@@ -96,10 +98,7 @@ import {
   setSupabaseConfig,
   testSupabaseConnection,
 } from '../../services/supabaseClient';
-import {
-  IMAGE_OPTIMIZE_PROGRESS_TEXT,
-  compressImageFile,
-} from '../../utils/imageCompressor';
+import { MemberAvatar } from '../MemberAvatar';
 import {
   computeSystemBackupCounts,
   downloadSystemBackupJson,
@@ -438,7 +437,7 @@ export function SystemSettingsView({
     setFormEmail(member.email || '');
     setFormPhone(member.phone || '');
     setFormAddress(member.address || '');
-    setFormAvatarUrl(member.avatarUrl || '');
+    setFormAvatarUrl(resolveMemberAvatarUrl(member) || '');
     setFormStatus(member.status || 'Đang làm việc');
     setFormIsAdmin(Boolean(member.isAdmin));
     setFormError('');
@@ -454,36 +453,20 @@ export function SystemSettingsView({
     setFormError('');
 
     try {
-      const compressed = await compressImageFile(file);
-      const optimizedFile = compressed.file;
-      const dataUrl = `data:${compressed.mimeType};base64,${compressed.base64}`;
-
-      if (driveAccessToken) {
-        const uploaded = await uploadFileToDrive(driveAccessToken, {
-          fileName: `avatar_${Date.now()}_${optimizedFile.name}`,
-          mimeType: compressed.mimeType,
-          content: optimizedFile,
-        });
-        const directUrl =
-          getGoogleDriveDirectImageUrl(uploaded.id) ||
-          uploaded.webViewLink ||
-          '';
-        setFormAvatarUrl(directUrl || dataUrl);
-        showToast('Đã tối ưu và tải ảnh lên Google Drive thành công!');
-      } else {
-        setFormAvatarUrl(dataUrl);
-        showToast(
-          'Đã tối ưu ảnh đại diện (kết nối Google Drive để lưu trên Cloud).'
-        );
-      }
+      const uploaded = await uploadMemberAvatarToDrive(file, {
+        memberId: editingMember?.id,
+        memberName: formName.trim() || editingMember?.name,
+      });
+      setFormAvatarUrl(uploaded.avatarUrl);
+      showToast('Đã nén & tải ảnh đại diện lên Google Drive (AVATARS)!');
     } catch (err) {
-      console.error('Lỗi tải ảnh:', err);
+      console.error('Lỗi tải ảnh đại diện:', err);
       setFormError(
         err instanceof Error
           ? err.message
-          : 'Không thể tối ưu hoặc tải ảnh đại diện.'
+          : 'Không thể tải ảnh đại diện lên Google Drive.'
       );
-      showToast('Không thể xử lý ảnh đại diện.', 'error');
+      showToast('Không thể tải ảnh đại diện lên Google Drive.', 'error');
     } finally {
       setIsUploadingAvatar(false);
     }
@@ -621,6 +604,7 @@ export function SystemSettingsView({
     setIsSavingAccount(true);
     setFormError('');
     try {
+      const safeFormAvatarUrl = sanitizeAvatarHttpUrl(formAvatarUrl);
       if (editingMember) {
         const nextPwd = formPassword.trim() || '123';
         const updatedMembers = members.map((m) => {
@@ -635,7 +619,7 @@ export function SystemSettingsView({
             email: formEmail.trim() || `${trimmedUser}@automation.vn`,
             phone: formPhone.trim(),
             address: formAddress.trim(),
-            avatarUrl: formAvatarUrl.trim() || undefined,
+            avatarUrl: safeFormAvatarUrl,
             status: formStatus,
             isAdmin: formIsAdmin,
             updatedAt: new Date().toISOString(),
@@ -675,7 +659,7 @@ export function SystemSettingsView({
           email: formEmail.trim() || `${trimmedUser}@automation.vn`,
           phone: formPhone.trim(),
           address: formAddress.trim(),
-          avatarUrl: formAvatarUrl.trim() || undefined,
+          avatarUrl: safeFormAvatarUrl,
           status: formStatus,
           isAdmin: formIsAdmin,
           isLocked: false,
@@ -1584,24 +1568,11 @@ export function SystemSettingsView({
                       {/* Thông tin nhân viên */}
                       <td className="py-3 px-3.5">
                         <div className="flex items-center gap-2.5">
-                          {member.avatarUrl ? (
-                            <img
-                              src={member.avatarUrl}
-                              alt={member.name}
-                              className="w-8 h-8 rounded-full object-cover border border-sky-200 shrink-0 shadow-2xs"
-                              onError={(e) => {
-                                // fallback to initials if image link breaks
-                                (e.target as HTMLElement).style.display = 'none';
-                              }}
-                            />
-                          ) : (
-                            <span
-                              className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 shadow-2xs"
-                              style={{ backgroundColor: member.avatarColor || '#0ea5e9' }}
-                            >
-                              {getInitials(member.name)}
-                            </span>
-                          )}
+                          <MemberAvatar
+                            member={member}
+                            size="md"
+                            ringClassName="border border-sky-200 shadow-2xs"
+                          />
                           <div className="min-w-0">
                             <div className="font-semibold text-slate-900 flex items-center gap-1.5 truncate">
                               <span>{member.name}</span>
@@ -1824,14 +1795,11 @@ export function SystemSettingsView({
                         : 'bg-white hover:bg-sky-50/70 text-slate-700 border-sky-200'
                     }`}
                   >
-                    <span
-                      className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
-                        isSelected ? 'bg-white text-sky-700' : 'text-white'
-                      }`}
-                      style={{ backgroundColor: isSelected ? undefined : m.avatarColor || '#0ea5e9' }}
-                    >
-                      {getInitials(m.name)}
-                    </span>
+                    <MemberAvatar
+                      member={m}
+                      size="xs"
+                      ringClassName={isSelected ? 'ring-2 ring-white/80' : ''}
+                    />
                     <span className="font-semibold">{m.name}</span>
                     {m.isAdmin && (
                       <span
@@ -1881,12 +1849,11 @@ export function SystemSettingsView({
             <div className="bg-white rounded-xl border border-sky-200/80 shadow-2xs overflow-hidden">
               <div className="p-4 border-b border-sky-200/80 flex items-center justify-between bg-sky-50/50">
                 <div className="flex items-center gap-3">
-                  <span
-                    className="w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold text-white shadow-2xs"
-                    style={{ backgroundColor: selectedPermMember.avatarColor || '#0ea5e9' }}
-                  >
-                    {getInitials(selectedPermMember.name)}
-                  </span>
+                  <MemberAvatar
+                    member={selectedPermMember}
+                    size="lg"
+                    ringClassName="shadow-2xs ring-1 ring-sky-200"
+                  />
                   <div>
                     <div className="font-bold text-sky-950 text-sm flex items-center gap-2">
                       <span>{selectedPermMember.name}</span>
@@ -2807,28 +2774,25 @@ export function SystemSettingsView({
               {/* Avatar section */}
               <div className="flex items-center gap-4 p-3 bg-sky-50/60 rounded-xl border border-sky-100">
                 <div className="relative shrink-0">
-                  {formAvatarUrl ? (
-                    <img
-                      src={formAvatarUrl}
-                      alt="Avatar Preview"
-                      className="w-16 h-16 rounded-full object-cover border-2 border-sky-300 shadow-sm"
-                    />
-                  ) : (
-                    <div className="w-16 h-16 rounded-full bg-sky-500 text-white flex items-center justify-center text-lg font-bold shadow-sm">
-                      {formName ? getInitials(formName) : 'NV'}
-                    </div>
-                  )}
+                  <MemberAvatar
+                    member={editingMember ? { ...editingMember, avatarUrl: formAvatarUrl || undefined } : null}
+                    name={formName || 'NV'}
+                    avatarUrl={formAvatarUrl || undefined}
+                    avatarColor={editingMember?.avatarColor || '#0ea5e9'}
+                    size="2xl"
+                    ringClassName="border-2 border-sky-300 shadow-sm"
+                  />
                 </div>
                 <div className="flex-1 space-y-1.5">
                   <label className="block text-xs font-bold text-sky-950">
-                    Ảnh đại diện nhân viên (Google Drive / Upload)
+                    Ảnh đại diện nhân viên (Google Drive · AVATARS)
                   </label>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <label className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-sky-100 text-sky-700 border border-sky-300 transition-colors cursor-pointer inline-flex items-center gap-1.5">
                       <UploadCloud className="w-3.5 h-3.5" />
                       <span>
                         {isUploadingAvatar
-                          ? IMAGE_OPTIMIZE_PROGRESS_TEXT
+                          ? 'Đang nén & tải lên Drive...'
                           : 'Tải ảnh lên'}
                       </span>
                       <input
@@ -2839,6 +2803,20 @@ export function SystemSettingsView({
                         className="hidden"
                       />
                     </label>
+                    {isTouchOrSmallViewport() && (
+                      <label className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 transition-colors cursor-pointer inline-flex items-center gap-1.5">
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>Chụp ảnh</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="user"
+                          onChange={handleAvatarFileChange}
+                          disabled={isUploadingAvatar}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
                     {formAvatarUrl && (
                       <button
                         type="button"
@@ -2850,9 +2828,7 @@ export function SystemSettingsView({
                     )}
                   </div>
                   <p className="text-[10px] text-slate-500">
-                    {driveAccessToken
-                      ? 'Đã kết nối Google Drive: ảnh sẽ được upload trực tiếp lên Drive của nhóm.'
-                      : 'Chưa kết nối Drive: ảnh sẽ được tối ưu và lưu cục bộ.'}
+                    Ảnh tự động nén (300×300px) và lưu tại thư mục <code className="font-mono">AVATARS</code> trên Google Drive (không lưu Base64 vào Supabase).
                   </p>
                 </div>
               </div>

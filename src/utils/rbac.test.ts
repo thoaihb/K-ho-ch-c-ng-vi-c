@@ -13,6 +13,9 @@ import {
   mergePermissions,
   moduleSupportsAssignAssignee,
   normalizeTeamMember,
+  resolveMemberAvatarUrl,
+  sanitizeAvatarHttpUrl,
+  encodeMemberRoleWithMeta,
 } from './rbac';
 import { TeamMember, WorkTask } from '../types/workplan';
 
@@ -220,4 +223,41 @@ test('assign_assignee only applies to personnel-assignment modules and survives 
   assert.equal(merged.machines.assign_assignee, false);
   assert.equal(merged.summary.assign_assignee, false);
   assert.equal(merged.audit.assign_assignee, false);
+});
+
+test('resolveMemberAvatarUrl extracts short Drive URL from avatarUrl, avatar_url, or MEM_META.avatar and strips Base64', () => {
+  assert.equal(
+    sanitizeAvatarHttpUrl('data:image/png;base64,abc123'),
+    undefined
+  );
+  assert.equal(
+    sanitizeAvatarHttpUrl('https://drive.google.com/file/d/driveFile99/view'),
+    'https://lh3.googleusercontent.com/d/driveFile99'
+  );
+
+  assert.equal(
+    resolveMemberAvatarUrl({
+      avatarUrl: 'data:image/jpeg;base64,abc',
+      role: encodeMemberRoleWithMeta('Kỹ sư', {
+        avatar: 'https://lh3.googleusercontent.com/d/avatarFromRoleMeta',
+      }),
+    }),
+    'https://lh3.googleusercontent.com/d/avatarFromRoleMeta'
+  );
+
+  assert.equal(
+    resolveMemberAvatarUrl({
+      avatar_url: 'https://drive.google.com/thumbnail?id=thumbId77&sz=w800',
+      role: 'Kỹ sư',
+    }),
+    'https://lh3.googleusercontent.com/d/thumbId77'
+  );
+
+  assert.equal(
+    resolveMemberAvatarUrl({
+      avatarUrl: 'https://lh3.googleusercontent.com/d/directAvatar55',
+      role: 'Kỹ sư',
+    }),
+    'https://lh3.googleusercontent.com/d/directAvatar55'
+  );
 });

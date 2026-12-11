@@ -22,7 +22,8 @@ import {
   X,
 } from 'lucide-react';
 import { AppSection, ModuleKey, TeamMember } from '../types/workplan';
-import { getInitials, hasPermission, isUserAdmin } from '../utils/rbac';
+import { hasPermission, isUserAdmin } from '../utils/rbac';
+import { MemberAvatar } from './MemberAvatar';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
@@ -255,14 +256,11 @@ export function Sidebar({
                   isCollapsed ? 'w-full justify-center p-2' : 'flex-1 px-2.5 py-2'
                 }`}
               >
-                <span
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0 ring-2 ring-white/25"
-                  style={{
-                    backgroundColor: currentUser.avatarColor || '#2563EB',
-                  }}
-                >
-                  {getInitials(currentUser.name)}
-                </span>
+                <MemberAvatar
+                  member={currentUser}
+                  size="sm"
+                  ringClassName="ring-2 ring-white/25"
+                />
                 {!isCollapsed && (
                   <div className="flex-1 text-left min-w-0">
                     <div className="font-semibold text-white truncate text-xs leading-tight">
@@ -444,14 +442,11 @@ export function Sidebar({
                     }}
                     className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-2 text-xs font-medium text-white bg-white/10 hover:bg-white/16 rounded-xl border border-white/15 cursor-pointer transition-all"
                   >
-                    <span
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0 ring-2 ring-white/25"
-                      style={{
-                        backgroundColor: currentUser.avatarColor || '#2563EB',
-                      }}
-                    >
-                      {getInitials(currentUser.name)}
-                    </span>
+                    <MemberAvatar
+                      member={currentUser}
+                      size="sm"
+                      ringClassName="ring-2 ring-white/25"
+                    />
                     <div className="flex-1 text-left min-w-0">
                       <div className="font-semibold text-white truncate text-xs">
                         {currentUser.name}

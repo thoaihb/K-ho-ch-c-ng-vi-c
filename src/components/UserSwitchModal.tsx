@@ -8,8 +8,8 @@ import {
   X,
 } from 'lucide-react';
 import { TeamMember } from '../types/workplan';
-import { getInitials } from '../utils/rbac';
 import { INVALID_PIN_ERROR_MESSAGE, verifyMemberPin } from '../utils/pinAuth';
+import { MemberAvatar } from './MemberAvatar';
 
 interface UserSwitchModalProps {
   isOpen: boolean;
@@ -133,12 +133,11 @@ export function UserSwitchModal({
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0"
-                      style={{ backgroundColor: m.avatarColor || '#2563EB' }}
-                    >
-                      {getInitials(m.name)}
-                    </span>
+                    <MemberAvatar
+                      member={m}
+                      size="md"
+                      ringClassName="ring-1 ring-slate-200"
+                    />
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-slate-900 truncate flex items-center gap-1.5">
                         <span>{m.name}</span>

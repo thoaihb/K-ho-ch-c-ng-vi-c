@@ -13,6 +13,7 @@ export const DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL =
 export const MATERIAL_DRIVE_FOLDER_NAME = 'DU_AN_TU_DONG_HOA_FILES';
 export const DEFAULT_DRIVE_FOLDER_NAME = MATERIAL_DRIVE_FOLDER_NAME;
 export const MATERIAL_DRIVE_SUBFOLDER_NAME = 'VAT_TU_LINH_KIEN';
+export const AVATAR_DRIVE_SUBFOLDER_NAME = 'AVATARS';
 export const GOOGLE_APPS_SCRIPT_TEMPLATE = `function doPost(e) {
   // DU_AN_TU_DONG_HOA_FILES
   Utilities.base64Decode
@@ -123,6 +124,23 @@ export function isGoogleDriveImageUrl(url?: string | null): boolean {
   return /drive\.google\.com|googleusercontent\.com/i.test(trimmed);
 }
 
+export function normalizeDriveAvatarUrl(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  const trimmed = url.trim();
+  if (!trimmed) return undefined;
+  if (/^(data:|blob:|javascript:|vbscript:)/i.test(trimmed)) {
+    return undefined;
+  }
+  const driveFileId = extractGoogleDriveFileId(trimmed);
+  if (driveFileId) {
+    return getGoogleDriveLh3ImageUrl(driveFileId);
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
 export function getGoogleDriveDownloadUrl(fileId: string): string {
   return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`;
 }
@@ -140,6 +158,8 @@ export interface UploadWebhookOptions {
   maxWidth?: number;
   maxHeight?: number;
   quality?: number;
+  sizeThresholdBytes?: number;
+  forceJpeg?: boolean;
   onProgress?: (statusMsg: string) => void;
 }
 
@@ -166,6 +186,12 @@ export async function uploadFileToGoogleDriveWebhook(
       ...(options.maxWidth ? { maxWidth: options.maxWidth } : {}),
       ...(options.maxHeight ? { maxHeight: options.maxHeight } : {}),
       ...(options.quality ? { quality: options.quality } : {}),
+      ...(typeof options.sizeThresholdBytes === 'number'
+        ? { sizeThresholdBytes: options.sizeThresholdBytes }
+        : {}),
+      ...(typeof options.forceJpeg === 'boolean'
+        ? { forceJpeg: options.forceJpeg }
+        : {}),
     });
     base64Data = compressed.base64;
     mimeType = compressed.mimeType;
@@ -342,6 +368,92 @@ export async function uploadMaterialImageToDrive(
     ...(driveFileId ? { driveFileId } : {}),
     ...(uploaded.viewUrl ? { viewUrl: uploaded.viewUrl } : {}),
     fileName: uploaded.name || fileObj.name,
+  };
+}
+
+export interface UploadedMemberAvatarResult {
+  avatarUrl: string;
+  driveFileId?: string;
+  viewUrl?: string;
+  fileName: string;
+}
+
+function slugifyAvatarFileSegment(raw?: string): string {
+  if (!raw) return 'member';
+  const ascii = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return ascii || 'member';
+}
+
+export async function uploadMemberAvatarToDrive(
+  input: File | Blob,
+  options?: {
+    memberId?: string;
+    memberName?: string;
+    onProgress?: (statusMsg: string) => void;
+  }
+): Promise<UploadedMemberAvatarResult> {
+  const webhookUrl = getGoogleDriveWebhookUrl();
+  if (!webhookUrl) {
+    throw new Error(
+      'Chưa cấu hình Google Apps Script Webhook URL. Vui lòng thiết lập Drive Webhook để lưu ảnh đại diện lên Google Drive (không lưu Base64 vào Supabase).'
+    );
+  }
+
+  const inputName = input instanceof File ? input.name : '';
+  const inputType = input.type || 'image/jpeg';
+  if (!isImageFile(inputName || 'avatar.jpg', inputType)) {
+    throw new Error('Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, WebP...).');
+  }
+
+  const slug = slugifyAvatarFileSegment(options?.memberName || options?.memberId);
+  const avatarFileName = `avatar_${slug}_${Date.now()}.jpg`;
+  const fileObj = new File([input], avatarFileName, {
+    type: inputType || 'image/jpeg',
+  });
+
+  options?.onProgress?.('Đang nén ảnh đại diện (300x300) & tải lên Google Drive...');
+  const uploaded = await uploadFileToGoogleDriveWebhook(fileObj, {
+    folderName: MATERIAL_DRIVE_FOLDER_NAME,
+    subFolder: AVATAR_DRIVE_SUBFOLDER_NAME,
+    maxWidth: 300,
+    maxHeight: 300,
+    quality: 0.85,
+    sizeThresholdBytes: 0,
+    forceJpeg: true,
+    onProgress: options?.onProgress,
+  });
+
+  const driveFileId =
+    uploaded.driveFileId ||
+    extractGoogleDriveFileId(uploaded.directImageUrl) ||
+    extractGoogleDriveFileId(uploaded.externalUrl) ||
+    extractGoogleDriveFileId(uploaded.viewUrl) ||
+    undefined;
+
+  const shortUrl = normalizeDriveAvatarUrl(
+    (driveFileId ? getGoogleDriveLh3ImageUrl(driveFileId) : '') ||
+      uploaded.directImageUrl ||
+      uploaded.externalUrl ||
+      uploaded.viewUrl
+  );
+
+  if (!shortUrl) {
+    throw new Error(
+      'Google Drive Webhook không trả về liên kết ảnh (https://...) hợp lệ.'
+    );
+  }
+
+  return {
+    avatarUrl: shortUrl,
+    ...(driveFileId ? { driveFileId } : {}),
+    ...(uploaded.viewUrl ? { viewUrl: uploaded.viewUrl } : {}),
+    fileName: uploaded.name || avatarFileName,
   };
 }
 

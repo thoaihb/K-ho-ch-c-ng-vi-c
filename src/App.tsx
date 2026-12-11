@@ -35,6 +35,7 @@ import {
 } from './components/MaterialsView';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { OvertimeView } from './components/OvertimeView';
+import { ProfileAvatarModal } from './components/ProfileAvatarModal';
 import { Sidebar } from './components/Sidebar';
 import { StockAdjustmentPayload } from './components/SparePartStockModal';
 import { SparePartsView } from './components/SparePartsView';
@@ -122,6 +123,7 @@ import {
   syncNormalizeMaterialsPcsBatch,
   syncOverwriteMaterialLinksBatch,
   syncSaveAllMembers,
+  syncSaveSingleMember,
   syncUpdateMemberPin,
   syncUpdateMemberUiPreferences,
   syncUpsertIncident,
@@ -331,6 +333,7 @@ export default function App() {
 
   const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
   const [isChangePinModalOpen, setIsChangePinModalOpen] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [deletingTask, setDeletingTask] = useState<WorkTask | null>(null);
   const [previewAttachment, setPreviewAttachment] =
     useState<AttachmentItem | null>(null);
@@ -2088,6 +2091,73 @@ export default function App() {
     }
   };
 
+  const handleUpdateMemberAvatar = async (
+    memberId: string,
+    nextAvatarUrl: string | undefined
+  ): Promise<boolean> => {
+    const previousMembers = membersRef.current;
+    const target = previousMembers.find((m) => m.id === memberId);
+    if (!target) return false;
+
+    const cleanAvatar =
+      typeof nextAvatarUrl === 'string' &&
+      /^https?:\/\//i.test(nextAvatarUrl.trim())
+        ? nextAvatarUrl.trim()
+        : undefined;
+
+    const updatedMember: TeamMember = {
+      ...target,
+      avatarUrl: cleanAvatar,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextMembers = previousMembers.map((m) =>
+      m.id === memberId ? updatedMember : m
+    );
+
+    membersRef.current = nextMembers;
+    setMembers(nextMembers);
+    saveToStorage(window.localStorage, MEMBERS_STORAGE_KEY, nextMembers);
+
+    const activeUser = currentUserRef.current;
+    if (activeUser && activeUser.id === memberId) {
+      currentUserRef.current = updatedMember;
+      setCurrentUser(updatedMember);
+    }
+
+    try {
+      await syncSaveSingleMember(updatedMember);
+      setSupabaseError(null);
+      logAudit(
+        'update',
+        'member',
+        updatedMember.id,
+        updatedMember.name,
+        cleanAvatar
+          ? `Cập nhật ảnh đại diện thành viên ${updatedMember.name} lên Google Drive (AVATARS)`
+          : `Gỡ ảnh đại diện thành viên ${updatedMember.name}`
+      );
+      setPushToast({
+        isError: false,
+        message: cleanAvatar
+          ? `Đã đồng bộ ảnh đại diện của ${updatedMember.name} lên Google Drive & Supabase.`
+          : `Đã gỡ ảnh đại diện của ${updatedMember.name}.`,
+      });
+      return true;
+    } catch (err) {
+      membersRef.current = previousMembers;
+      setMembers(previousMembers);
+      saveToStorage(window.localStorage, MEMBERS_STORAGE_KEY, previousMembers);
+      if (activeUser && activeUser.id === memberId) {
+        currentUserRef.current = target;
+        setCurrentUser(target);
+      }
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi đồng bộ ảnh đại diện lên Supabase')
+      );
+      return false;
+    }
+  };
+
   const handleResetFilter = () => {
     setFilter(INITIAL_FILTER);
   };
@@ -3648,6 +3718,7 @@ export default function App() {
           uiPreferences={uiPreferences}
           onNavigate={setActiveSection}
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
+          onOpenProfileModal={() => setIsProfileModalOpen(true)}
           onOpenChangePinModal={() => setIsChangePinModalOpen(true)}
           onOpenAppearanceSettings={() => {
             setSettingsRequestedTab('appearance');
@@ -4190,8 +4261,19 @@ export default function App() {
         members={members}
         onClose={() => setIsTeamModalOpen(false)}
         onUpdateMembers={handleUpdateMembers}
+        onUpdateMemberAvatar={handleUpdateMemberAvatar}
         onUpdatePassword={handleUpdateMemberPassword}
         onUpdatePin={handleAdminResetMemberPin}
+      />
+
+      <ProfileAvatarModal
+        isOpen={isProfileModalOpen}
+        currentUser={currentUser}
+        onClose={() => setIsProfileModalOpen(false)}
+        onSaveAvatar={async (nextAvatarUrl) => {
+          if (!currentUser) return false;
+          return handleUpdateMemberAvatar(currentUser.id, nextAvatarUrl);
+        }}
       />
 
       <ChangePinModal

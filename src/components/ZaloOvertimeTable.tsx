@@ -1,5 +1,8 @@
 import React, { useMemo } from 'react';
-import { DailyOvertimeReport, getEffectiveMemberHours } from '../types/overtimeReport';
+import {
+  DailyOvertimeReport,
+  resolveOvertimeRowDisplay,
+} from '../types/overtimeReport';
 import { DayReportMeta } from '../utils/lunarDate';
 
 interface ZaloOvertimeTableProps {
@@ -189,16 +192,10 @@ export function ZaloOvertimeTable({ report, dayMeta }: ZaloOvertimeTableProps) {
         {/* Thân bảng */}
         <tbody>
           {members.map((m, idx) => {
-            const isFullTime = m.isFullTime || (!m.isAttending && !m.isLeave);
-            const isLeave = m.isLeave;
             const isWeekendMode =
               dayMeta.isSunday || report.dayType === 'Cuối tuần';
             const fallbackStart = isWeekendMode ? '07h30' : '16h10';
-            const fallbackEnd = isWeekendMode ? '16h10' : '18h10';
-            const effHours = getEffectiveMemberHours(m);
-            const endTimeDisplay = m.actualEndTime?.trim()
-              ? m.actualEndTime.trim()
-              : m.endTime || fallbackEnd;
+            const display = resolveOvertimeRowDisplay(m, fallbackStart);
 
             return (
               <tr key={m.memberId || idx} style={{ height: '32px' }}>
@@ -254,11 +251,11 @@ export function ZaloOvertimeTable({ report, dayMeta }: ZaloOvertimeTableProps) {
 
                 {/* 4. Phát sinh từ */}
                 <td style={tdStyle({ textAlign: 'center' })}>
-                  {isLeave ? '—' : m.startTime || fallbackStart}
+                  {display.startTimeDisplay}
                 </td>
 
                 {/* 5 & 6. Kết thúc phát sinh & Tổng giờ phát sinh */}
-                {isFullTime ? (
+                {display.isFullTimeDisplay ? (
                   <td
                     colSpan={2}
                     style={tdStyle({
@@ -269,7 +266,7 @@ export function ZaloOvertimeTable({ report, dayMeta }: ZaloOvertimeTableProps) {
                   >
                     Full time
                   </td>
-                ) : isLeave ? (
+                ) : display.isLeave ? (
                   <>
                     <td
                       style={tdStyle({
@@ -285,7 +282,7 @@ export function ZaloOvertimeTable({ report, dayMeta }: ZaloOvertimeTableProps) {
                 ) : (
                   <>
                     <td style={tdStyle({ textAlign: 'center' })}>
-                      {endTimeDisplay}
+                      {display.endTimeDisplay}
                     </td>
                     <td
                       style={tdStyle({
@@ -293,18 +290,14 @@ export function ZaloOvertimeTable({ report, dayMeta }: ZaloOvertimeTableProps) {
                         fontWeight: 'bold',
                       })}
                     >
-                      {effHours > 0
-                        ? `${effHours}h`
-                        : m.hours > 0
-                        ? `${m.hours}h`
-                        : '—'}
+                      {display.totalHoursDisplay}
                     </td>
                   </>
                 )}
 
                 {/* 7. Kế hoạch hoàn thành */}
                 <td style={tdStyle({ textAlign: 'left', paddingLeft: '6px' })}>
-                  {isLeave ? '—' : m.planCompletion || ''}
+                  {display.isLeave ? '—' : m.planCompletion || ''}
                 </td>
 
                 {/* 8. Ghi chú */}
@@ -315,7 +308,7 @@ export function ZaloOvertimeTable({ report, dayMeta }: ZaloOvertimeTableProps) {
                     whiteSpace: 'pre-line',
                   })}
                 >
-                  {isLeave ? (
+                  {display.isLeave ? (
                     <span style={{ color: '#d00000', fontWeight: 'bold' }}>
                       {m.notes?.trim() || 'Nghỉ'}
                     </span>

@@ -139,7 +139,7 @@ test('buildClipboardImageFileName and createClipboardImageFile format timestampe
   assert.equal(file.type, 'image/png');
 });
 
-test('buildCameraImageFileName, createCameraCaptureFiles, and >2MB 1920px compression threshold work accurately', () => {
+test('buildCameraImageFileName, createCameraCaptureFiles, and >500KB 1600px compression threshold work accurately', () => {
   const sampleDate = new Date(2026, 11, 9, 10, 15, 30);
   assert.equal(
     buildCameraImageFileName(sampleDate),
@@ -157,16 +157,16 @@ test('buildCameraImageFileName, createCameraCaptureFiles, and >2MB 1920px compre
   assert.equal(renamed.length, 1);
   assert.equal(renamed[0].name, 'Camera_20261209_101530.jpg');
 
-  assert.equal(CAMERA_COMPRESS_THRESHOLD_BYTES, 2 * 1024 * 1024);
-  assert.equal(CAMERA_MAX_WIDTH, 1920);
-  assert.equal(CAMERA_JPEG_QUALITY, 0.85);
-  assert.equal(shouldCompressCameraImage(1.5 * 1024 * 1024), false);
-  assert.equal(shouldCompressCameraImage(2 * 1024 * 1024), false);
-  assert.equal(shouldCompressCameraImage(2 * 1024 * 1024 + 1), true);
+  assert.equal(CAMERA_COMPRESS_THRESHOLD_BYTES, 500 * 1024);
+  assert.equal(CAMERA_MAX_WIDTH, 1600);
+  assert.equal(CAMERA_JPEG_QUALITY, 0.8);
+  assert.equal(shouldCompressCameraImage(400 * 1024), false);
+  assert.equal(shouldCompressCameraImage(500 * 1024), false);
+  assert.equal(shouldCompressCameraImage(500 * 1024 + 1), true);
 
   assert.deepEqual(
     computeResizedDimensions(4000, 3000, CAMERA_MAX_WIDTH, CAMERA_MAX_WIDTH),
-    { width: 1920, height: 1440 }
+    { width: 1600, height: 1200 }
   );
   assert.deepEqual(
     computeResizedDimensions(1280, 960, CAMERA_MAX_WIDTH, CAMERA_MAX_WIDTH),

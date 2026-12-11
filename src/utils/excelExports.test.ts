@@ -183,6 +183,33 @@ test('buildOvertimeExcelBuffer produces 3-row #C6D9F1 header, 8 body columns, ve
         planCompletion: '',
         notes: 'Nghỉ phép năm',
       },
+      {
+        memberId: 'm4',
+        memberName: 'Lê Hoàng Minh',
+        memberRole: 'Kỹ sư tự động hóa',
+        isFullTime: false,
+        isAttending: false,
+        isLeave: false,
+        startTime: '16h10',
+        endTime: '',
+        hours: 0,
+        planCompletion: '',
+        notes: 'Làm hành chính',
+      },
+      {
+        memberId: 'm5',
+        memberName: 'Trần Quốc Bảo',
+        memberRole: 'Kỹ sư điện',
+        isFullTime: false,
+        isAttending: true,
+        isLeave: false,
+        startTime: '16h10',
+        endTime: '',
+        hours: 0,
+        actualEndTime: '',
+        planCompletion: '',
+        notes: 'Chờ giờ về thực tế',
+      },
     ],
   };
 
@@ -217,14 +244,35 @@ test('buildOvertimeExcelBuffer produces 3-row #C6D9F1 header, 8 body columns, ve
     'Ghi chú',
   ]);
 
-  // Check vertical merge on Column C (C5:C7)
+  // Check vertical merge on Column C (C5:C9)
   assert.equal(ws.getCell('C5').value, '1. Lắp ráp máy MAY-21\n2. Chạy thử FAT');
   assert.equal(ws.getCell('C6').isMerged, true);
   assert.equal(ws.getCell('C7').isMerged, true);
+  assert.equal(ws.getCell('C8').isMerged, true);
+  assert.equal(ws.getCell('C9').isMerged, true);
 
-  // Check Full time, Overtime, Leave rows
+  // Check Full time (Thoai only), Overtime, Leave, and non-Thoai empty endTime rows
+  assert.equal(ws.getCell('D5').value, '16h10');
   assert.equal(ws.getCell('E5').value, 'Full time');
+  assert.equal(ws.getCell('E5').isMerged, true);
+  assert.equal(ws.getCell('F5').isMerged, true);
+  assert.equal(ws.getCell('E5').font?.bold, true);
+  assert.equal(ws.getCell('E5').font?.italic, true);
+
   assert.equal(ws.getCell('F6').value, '2h');
   assert.equal(ws.getCell('E7').value, 'Nghỉ');
+
+  // Row 8: non-Thoai in Hành chính -> NEVER Full time, never merged E:F, E="", F="—"
+  assert.equal(ws.getCell('D8').value, '16h10');
+  assert.equal(String(ws.getCell('E8').value ?? ''), '');
+  assert.equal(ws.getCell('E8').isMerged, false);
+  assert.equal(ws.getCell('F8').value, '—');
+
+  // Row 9: non-Thoai in Tăng ca with empty endTime & actualEndTime -> E="", F="—"
+  assert.equal(ws.getCell('D9').value, '16h10');
+  assert.equal(String(ws.getCell('E9').value ?? ''), '');
+  assert.equal(ws.getCell('E9').isMerged, false);
+  assert.equal(ws.getCell('F9').value, '—');
+
   assert.equal(ws.getCell('A5').border?.bottom?.style, 'thin');
 });

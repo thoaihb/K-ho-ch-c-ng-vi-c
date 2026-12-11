@@ -35,11 +35,15 @@ import {
   TeamMember,
   WorkTask,
 } from '../types/workplan';
-import { AUDIT_ACTION_LABELS } from '../utils/auditLog';
+import {
+  AUDIT_ACTION_LABELS,
+  findMemberForAuditLog,
+} from '../utils/auditLog';
 import {
   BomMaterialSelection,
   computeMachineProfile,
 } from '../utils/machines';
+import { MemberAvatar } from './MemberAvatar';
 import {
   computeSixStageAveragePct,
   getResolvedSixStageProgress,
@@ -668,7 +672,14 @@ export function MachineDetailModal({
                             {task.detailContent || task.mainContent}
                           </td>
                           <td className="py-2.5 px-3 font-medium text-slate-900">
-                            {assignee ? assignee.name : 'Chưa phân công'}
+                            {assignee ? (
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <MemberAvatar member={assignee} size="2xs" />
+                                <span className="truncate">{assignee.name}</span>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">Chưa phân công</span>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
                             {formatDisplayDate(task.targetDate)}
@@ -964,7 +975,14 @@ export function MachineDetailModal({
                             {inc.resolution || '—'}
                           </td>
                           <td className="py-2.5 px-3 font-medium text-slate-900">
-                            {member ? member.name : 'Chưa phân công'}
+                            {member ? (
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <MemberAvatar member={member} size="2xs" />
+                                <span className="truncate">{member.name}</span>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">Chưa phân công</span>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 whitespace-nowrap">
                             {isCritical ? (
@@ -1063,27 +1081,39 @@ export function MachineDetailModal({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {machineLogs.map((log) => (
-                      <tr key={log.id} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
-                          {formatDisplayDateTime(log.timestamp || log.formattedTime)}
-                        </td>
-                        <td className="py-2.5 px-3 font-medium text-slate-800">
-                          {log.userName}
-                          <span className="text-[10px] text-slate-400 font-mono block">
-                            @{log.userUsername}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span className="inline-block px-1.5 py-0.5 text-[10px] font-semibold rounded bg-slate-100 text-slate-700 border border-slate-200">
-                            {AUDIT_ACTION_LABELS[log.action] ?? log.action}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-slate-700">
-                          {log.details}
-                        </td>
-                      </tr>
-                    ))}
+                    {machineLogs.map((log) => {
+                      const performer = findMemberForAuditLog(log, members);
+                      return (
+                        <tr key={log.id} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
+                            {formatDisplayDateTime(log.timestamp || log.formattedTime)}
+                          </td>
+                          <td className="py-2.5 px-3 font-medium text-slate-800">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <MemberAvatar
+                                member={performer}
+                                name={log.userName}
+                                size="xs"
+                              />
+                              <div className="min-w-0">
+                                <div className="truncate">{log.userName}</div>
+                                <span className="text-[10px] text-slate-400 font-mono block truncate">
+                                  @{log.userUsername}
+                                </span>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span className="inline-block px-1.5 py-0.5 text-[10px] font-semibold rounded bg-slate-100 text-slate-700 border border-slate-200">
+                              {AUDIT_ACTION_LABELS[log.action] ?? log.action}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-700">
+                            {log.details}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

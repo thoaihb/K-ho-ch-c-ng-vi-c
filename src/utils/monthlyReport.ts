@@ -10,7 +10,11 @@ import {
 import { isRecordLinkedToMachine } from './machines';
 import { getIncidentSeverity } from './operations';
 import { calculateWeightedHours, roundHours } from './overtime';
-import { getTaskAssignees } from './rbac';
+import {
+  getTaskAssignees,
+  resolveMemberAvatarUrl,
+  sanitizeAvatarHttpUrl,
+} from './rbac';
 import { splitMaterialsAndSpareParts } from './spareParts';
 import { clampProgress, formatDateVi, getTodayIsoDate } from './workplan';
 
@@ -388,6 +392,8 @@ export function buildOrgChartMembers(
   return members.map((member, index) => {
     const inferred = inferDefaultMemberTierAndRank(member, index);
     const ov = overrides[member.id] ?? {};
+    const overridePhotoUrl = sanitizeAvatarHttpUrl(ov.photoUrl);
+    const resolvedPhotoUrl = overridePhotoUrl || resolveMemberAvatarUrl(member);
     return {
       memberId: member.id,
       name: member.name,
@@ -397,7 +403,7 @@ export function buildOrgChartMembers(
       phone: ov.phone?.trim() || '',
       email: ov.email?.trim() || member.email || '',
       joinDate: ov.joinDate?.trim() || '',
-      photoUrl: ov.photoUrl?.trim() || undefined,
+      photoUrl: resolvedPhotoUrl,
       avatarColor: member.avatarColor || '#2563EB',
       isAdmin: member.isAdmin,
     };

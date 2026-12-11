@@ -13,7 +13,6 @@ import {
   Shield,
 } from 'lucide-react';
 import { TeamMember } from '../types/workplan';
-import { getInitials } from '../utils/rbac';
 import { isSupabaseConfigured } from '../services/supabaseClient';
 import {
   DEFAULT_MEMBER_PIN,
@@ -21,6 +20,7 @@ import {
   isUsingDefaultPin,
   verifyMemberPin,
 } from '../utils/pinAuth';
+import { MemberAvatar } from './MemberAvatar';
 
 interface LoginViewProps {
   members: TeamMember[];
@@ -207,20 +207,11 @@ export function LoginView({
                         : 'bg-slate-50/70 border-slate-200 hover:bg-slate-100/90 hover:border-slate-300'
                     }`}
                   >
-                    {member.avatarUrl ? (
-                      <img
-                        src={member.avatarUrl}
-                        alt={member.name}
-                        className="w-9 h-9 rounded-full object-cover border border-slate-200 shrink-0"
-                      />
-                    ) : (
-                      <span
-                        className="w-9 h-9 rounded-full text-xs font-bold text-white flex items-center justify-center shrink-0 shadow-2xs"
-                        style={{ backgroundColor: member.avatarColor || '#2563EB' }}
-                      >
-                        {getInitials(member.name)}
-                      </span>
-                    )}
+                    <MemberAvatar
+                      member={member}
+                      size="lg"
+                      ringClassName="border border-slate-200 shadow-2xs"
+                    />
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1 min-w-0">

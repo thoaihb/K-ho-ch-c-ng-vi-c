@@ -22,11 +22,12 @@ import {
   MachineSelectWithQuickAdd,
   QuickAddMachineInput,
 } from './MachineSelectWithQuickAdd';
-import { canAssignAssignee, getInitials } from '../utils/rbac';
+import { canAssignAssignee } from '../utils/rbac';
 import {
   AttachmentSection,
   useDriveAttachmentUpload,
 } from './AttachmentSection';
+import { MemberAvatar } from './MemberAvatar';
 
 interface TaskFormModalProps {
   isOpen: boolean;
@@ -402,12 +403,7 @@ export function TaskFormModal({
                         }}
                         className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4 cursor-pointer disabled:cursor-not-allowed disabled:opacity-75"
                       />
-                      <span
-                        className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
-                        style={{ backgroundColor: m.avatarColor || '#2563EB' }}
-                      >
-                        {getInitials(m.name)}
-                      </span>
+                      <MemberAvatar member={m} size="2xs" />
                       <span className="truncate">{m.name}</span>
                       <span className="text-[11px] text-slate-400 font-normal truncate">
                         ({m.role})

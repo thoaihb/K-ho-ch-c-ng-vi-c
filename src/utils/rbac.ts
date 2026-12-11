@@ -267,10 +267,71 @@ export interface MemberRoleMetaPayload {
   email?: string;
   phone?: string;
   address?: string;
+  avatar?: string;
   avatarUrl?: string;
   avatarColor?: string;
   permissions?: Partial<UserPermissions>;
   uiPreferences?: UiPreferences;
+}
+
+export function sanitizeAvatarHttpUrl(raw?: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (/^(data:|blob:|javascript:|vbscript:)/i.test(trimmed)) {
+    return undefined;
+  }
+  const drivePatterns = [
+    /\/file\/d\/([a-zA-Z0-9_-]+)/,
+    /\/d\/([a-zA-Z0-9_-]+)/,
+    /[?&]id=([a-zA-Z0-9_-]+)/,
+    /lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/,
+  ];
+  for (const re of drivePatterns) {
+    const match = trimmed.match(re);
+    if (match?.[1] && /drive\.google\.com|googleusercontent\.com/i.test(trimmed)) {
+      return `https://lh3.googleusercontent.com/d/${encodeURIComponent(match[1])}`;
+    }
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+export function resolveMemberAvatarUrl(
+  member?:
+    | Partial<TeamMember>
+    | {
+        avatarUrl?: unknown;
+        avatar?: unknown;
+        avatar_url?: unknown;
+        role?: unknown;
+        permissions?: unknown;
+      }
+    | null
+): string | undefined {
+  if (!member || typeof member !== 'object') return undefined;
+  const rec = member as Record<string, unknown>;
+  const { meta: roleMeta } = parseMemberRoleAndMeta(rec.role);
+  const { meta: permMeta } = extractMemberPermMeta(
+    rec.permissions ?? rec.user_permissions
+  );
+
+  const candidates = [
+    rec.avatarUrl,
+    rec.avatar,
+    rec.avatar_url,
+    roleMeta.avatar,
+    roleMeta.avatarUrl,
+    permMeta.avatar,
+    permMeta.avatarUrl,
+  ];
+  for (const candidate of candidates) {
+    const clean = sanitizeAvatarHttpUrl(candidate);
+    if (clean) return clean;
+  }
+  return undefined;
 }
 
 const MEM_ROLE_META_REGEX = /\s*<!--MEM_META:([\s\S]*?)-->\s*$/;
@@ -462,14 +523,13 @@ export function normalizeTeamMember(
       ? fallbackMeta.address.trim()
       : '';
 
-  const avatarUrl =
-    typeof candidate.avatarUrl === 'string' && candidate.avatarUrl.trim()
-      ? candidate.avatarUrl.trim()
-      : typeof candidate.avatar_url === 'string' && candidate.avatar_url.trim()
-      ? candidate.avatar_url.trim()
-      : typeof fallbackMeta.avatarUrl === 'string' && fallbackMeta.avatarUrl.trim()
-      ? fallbackMeta.avatarUrl.trim()
-      : undefined;
+  const avatarUrl = resolveMemberAvatarUrl({
+    avatarUrl: candidate.avatarUrl,
+    avatar: candidate.avatar,
+    avatar_url: candidate.avatar_url,
+    role: candidate.role,
+    permissions: rawPermsInput,
+  });
 
   const statusRaw =
     typeof candidate.status === 'string' && candidate.status.trim()

@@ -2,8 +2,31 @@ import {
   AuditAction,
   AuditLogEntry,
   AuditTargetType,
+  TeamMember,
 } from '../types/workplan';
 import { StorageLike } from './workplan';
+
+export function findMemberForAuditLog(
+  log: Pick<AuditLogEntry, 'userId' | 'userUsername' | 'userName'>,
+  members: readonly TeamMember[]
+): TeamMember | undefined {
+  if (log.userId) {
+    const byId = members.find((m) => m.id === log.userId);
+    if (byId) return byId;
+  }
+  const usernameNorm = (log.userUsername || '').trim().toLowerCase();
+  if (usernameNorm) {
+    const byUsername = members.find(
+      (m) => (m.username || '').trim().toLowerCase() === usernameNorm
+    );
+    if (byUsername) return byUsername;
+  }
+  const nameNorm = (log.userName || '').trim().toLowerCase();
+  if (nameNorm) {
+    return members.find((m) => m.name.trim().toLowerCase() === nameNorm);
+  }
+  return undefined;
+}
 
 export const AUDIT_STORAGE_KEY = 'automation_audit_logs_v1';
 const MAX_AUDIT_LOGS = 500;

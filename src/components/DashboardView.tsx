@@ -34,7 +34,8 @@ import {
 } from '../utils/dashboard';
 import { computeMachineProfile, findMachineForRecord } from '../utils/machines';
 import { getIncidentSeverity } from '../utils/operations';
-import { canEditTask, hasPermission, isUserAdmin } from '../utils/rbac';
+import { canEditTask, getTaskAssignees, hasPermission, isUserAdmin } from '../utils/rbac';
+import { findMemberForAuditLog } from '../utils/auditLog';
 import { clampProgress, getTodayIsoDate } from '../utils/workplan';
 import {
   formatDisplayDate,
@@ -45,6 +46,7 @@ import {
   buildDashboardZaloReportText,
   copyTextToClipboard,
 } from '../utils/zaloReport';
+import { MemberAvatar } from './MemberAvatar';
 
 interface DashboardViewProps {
   currentUser: TeamMember;
@@ -532,6 +534,7 @@ export function DashboardView({
                   );
                   const pct = clampProgress(task.progress);
                   const editable = canEditTask(currentUser, task);
+                  const taskAssignees = getTaskAssignees(task, members);
 
                   return (
                     <li
@@ -576,6 +579,22 @@ export function DashboardView({
                           </span>
                           <span aria-hidden="true">·</span>
                           <span>{task.status}</span>
+                          {taskAssignees.length > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-1.5 text-slate-700 font-medium">
+                                <MemberAvatar
+                                  member={taskAssignees[0]}
+                                  size="2xs"
+                                />
+                                <span className="truncate max-w-[140px]">
+                                  {taskAssignees.length === 1
+                                    ? taskAssignees[0].name
+                                    : `${taskAssignees[0].name} +${taskAssignees.length - 1}`}
+                                </span>
+                              </span>
+                            </>
+                          )}
                           {task.detailContent && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -720,10 +739,20 @@ export function DashboardView({
                         <p className="mt-1 text-xs text-slate-600 line-clamp-2">
                           {entry.description}
                         </p>
-                        <p className="mt-1 text-[11px] text-slate-500 font-mono tabular-nums">
-                          {formatDisplayDateTime(entry.occurredAt)} ·{' '}
-                          {assignee ? assignee.name : 'Chưa phân công'}
-                        </p>
+                        <div className="mt-1.5 text-[11px] text-slate-500 flex items-center gap-1.5 min-w-0">
+                          <span className="font-mono tabular-nums shrink-0">
+                            {formatDisplayDateTime(entry.occurredAt)}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          {assignee ? (
+                            <span className="inline-flex items-center gap-1.5 min-w-0 text-slate-700 font-medium">
+                              <MemberAvatar member={assignee} size="2xs" />
+                              <span className="truncate">{assignee.name}</span>
+                            </span>
+                          ) : (
+                            <span>Chưa phân công</span>
+                          )}
+                        </div>
                       </button>
                     </li>
                   );
@@ -939,21 +968,29 @@ export function DashboardView({
               </div>
             ) : (
               <ul className="divide-y divide-slate-200/70">
-                {recentAuditLogs.map((log) => (
-                  <li key={log.id} className="px-4 sm:px-5 py-2.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-900 truncate">
-                        {log.userName}
-                      </span>
-                      <span className="font-mono tabular-nums text-[11px] text-slate-400 whitespace-nowrap shrink-0">
-                        {formatDisplayDateTime(log.timestamp || log.formattedTime)}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-slate-600 truncate">
-                      {log.details}
-                    </p>
-                  </li>
-                ))}
+                {recentAuditLogs.map((log) => {
+                  const performer = findMemberForAuditLog(log, members);
+                  return (
+                    <li key={log.id} className="px-4 sm:px-5 py-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 min-w-0">
+                          <MemberAvatar
+                            member={performer}
+                            name={log.userName}
+                            size="2xs"
+                          />
+                          <span className="truncate">{log.userName}</span>
+                        </span>
+                        <span className="font-mono tabular-nums text-[11px] text-slate-400 whitespace-nowrap shrink-0">
+                          {formatDisplayDateTime(log.timestamp || log.formattedTime)}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-slate-600 truncate">
+                        {log.details}
+                      </p>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

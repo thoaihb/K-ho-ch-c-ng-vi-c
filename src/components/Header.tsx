@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   ChevronDown,
   ChevronRight,
   ClipboardList,
@@ -14,12 +15,13 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { AppSection, ModuleKey, TeamMember } from '../types/workplan';
-import { getInitials, hasPermission, isUserAdmin } from '../utils/rbac';
+import { hasPermission, isUserAdmin } from '../utils/rbac';
 import {
   DEFAULT_UI_PREFERENCES,
   UiPreferences,
   formatLiveClockWithPrefs,
 } from '../utils/uiPreferences';
+import { MemberAvatar } from './MemberAvatar';
 
 interface HeaderProps {
   activeSection: AppSection;
@@ -29,6 +31,7 @@ interface HeaderProps {
   uiPreferences?: UiPreferences;
   onNavigate?: (section: AppSection) => void;
   onOpenMobileMenu: () => void;
+  onOpenProfileModal?: () => void;
   onOpenChangePinModal?: () => void;
   onOpenAppearanceSettings?: () => void;
   onOpenUserSwitchModal?: () => void;
@@ -82,6 +85,7 @@ export function Header({
   uiPreferences = DEFAULT_UI_PREFERENCES,
   onNavigate,
   onOpenMobileMenu,
+  onOpenProfileModal,
   onOpenChangePinModal,
   onOpenAppearanceSettings,
   onOpenUserSwitchModal,
@@ -372,22 +376,11 @@ export function Header({
                 aria-label={`Tài khoản ${currentUser.name}`}
                 className="flex items-center gap-2 pl-1.5 pr-2 py-1 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
               >
-                {currentUser.avatarUrl ? (
-                  <img
-                    src={currentUser.avatarUrl}
-                    alt={currentUser.name}
-                    className="w-7 h-7 rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700"
-                  />
-                ) : (
-                  <span
-                    className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0"
-                    style={{
-                      backgroundColor: currentUser.avatarColor || '#143A66',
-                    }}
-                  >
-                    {getInitials(currentUser.name)}
-                  </span>
-                )}
+                <MemberAvatar
+                  member={currentUser}
+                  size="sm"
+                  ringClassName="border border-slate-200 dark:border-slate-700"
+                />
                 <div className="hidden sm:flex flex-col text-left leading-tight max-w-[130px]">
                   <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                     {currentUser.name}
@@ -410,18 +403,43 @@ export function Header({
                   aria-label="Menu tài khoản cá nhân"
                   className="absolute right-0 mt-2 w-64 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg py-1.5 z-50"
                 >
-                  <div className="px-3.5 py-2.5 border-b border-slate-100 dark:border-slate-800">
-                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                      {currentUser.name}
-                    </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                      @{currentUser.username} ·{' '}
-                      {currentIsAdmin ? 'Quản trị viên' : currentUser.role}
-                    </div>
-                    <div className="xl:hidden mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                      {liveClockLabel}
+                  <div className="px-3.5 py-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2.5">
+                    <MemberAvatar
+                      member={currentUser}
+                      size="md"
+                      ringClassName="ring-1 ring-slate-200 dark:ring-slate-700"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {currentUser.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        @{currentUser.username} ·{' '}
+                        {currentIsAdmin ? 'Quản trị viên' : currentUser.role}
+                      </div>
+                      <div className="xl:hidden mt-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {liveClockLabel}
+                      </div>
                     </div>
                   </div>
+
+                  {onOpenProfileModal && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        onOpenProfileModal();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer text-left transition-colors"
+                    >
+                      <Camera
+                        className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>Hồ sơ &amp; Ảnh đại diện</span>
+                    </button>
+                  )}
 
                   {onOpenAppearanceSettings && (
                     <button

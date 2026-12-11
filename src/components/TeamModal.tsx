@@ -1,5 +1,6 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { ChangeEvent, FormEvent, useMemo, useState } from 'react';
 import {
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -33,7 +34,6 @@ import {
   getDefaultAdminPermissions,
   getDefaultMemberPermissions,
   getPermissionsPreset,
-  getInitials,
   isUserAdmin,
   moduleSupportsAssignAssignee,
 } from '../utils/rbac';
@@ -44,7 +44,9 @@ import {
   resolveEffectiveMemberPin,
   validateNewPinFormat,
 } from '../utils/pinAuth';
+import { uploadMemberAvatarToDrive } from '../services/googleDriveWebhook';
 import { ChangePinActionResult } from './ChangePinModal';
+import { MemberAvatar } from './MemberAvatar';
 
 interface TeamModalProps {
   isOpen: boolean;
@@ -55,6 +57,10 @@ interface TeamModalProps {
     nextMembers: TeamMember[],
     logInfo?: { action: 'create' | 'update' | 'delete'; details: string }
   ) => Promise<boolean> | void;
+  onUpdateMemberAvatar?: (
+    memberId: string,
+    nextAvatarUrl: string | undefined
+  ) => Promise<boolean>;
   onUpdatePassword?: (
     member: TeamMember,
     newPassword: string
@@ -73,6 +79,7 @@ export function TeamModal({
   members,
   onClose,
   onUpdateMembers,
+  onUpdateMemberAvatar,
   onUpdatePassword,
   onUpdatePin,
 }: TeamModalProps) {
@@ -103,6 +110,7 @@ export function TeamModal({
   const [newCustomPwd, setNewCustomPwd] = useState('');
   const [showNewCustomPwd, setShowNewCustomPwd] = useState(false);
   const [isSavingPwd, setIsSavingPwd] = useState(false);
+  const [uploadingAvatarMemberId, setUploadingAvatarMemberId] = useState<string | null>(null);
 
   // Selected member for permissions matrix tab
   const [selectedPermMemberId, setSelectedPermMemberId] = useState<string>(
@@ -238,6 +246,52 @@ export function TeamModal({
 
     setEditingId(null);
     setError('');
+  };
+
+  const handleQuickAvatarChange = async (
+    member: TeamMember,
+    e: ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError('');
+    setSuccessMsg('');
+    setUploadingAvatarMemberId(member.id);
+    try {
+      const uploaded = await uploadMemberAvatarToDrive(file, {
+        memberId: member.id,
+        memberName: member.name,
+      });
+      if (onUpdateMemberAvatar) {
+        const ok = await onUpdateMemberAvatar(member.id, uploaded.avatarUrl);
+        if (!ok) {
+          setError('Không thể đồng bộ ảnh đại diện mới lên Supabase.');
+          return;
+        }
+      } else {
+        const updated = members.map((m) =>
+          m.id === member.id
+            ? { ...m, avatarUrl: uploaded.avatarUrl, updatedAt: new Date().toISOString() }
+            : m
+        );
+        await onUpdateMembers(updated, {
+          action: 'update',
+          details: `Cập nhật ảnh đại diện thành viên ${member.name} lên Google Drive (AVATARS)`,
+        });
+      }
+      setSuccessMsg(
+        `Đã cập nhật ảnh đại diện cho ${member.name} lên Google Drive (AVATARS) & đồng bộ Supabase.`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể tải ảnh đại diện lên Google Drive.'
+      );
+    } finally {
+      setUploadingAvatarMemberId(null);
+    }
   };
 
   const handleToggleLock = (member: TeamMember) => {
@@ -723,8 +777,9 @@ export function TeamModal({
                   const isEditing = editingId === member.id;
                   const isResettingPwd = resetPwdMemberId === member.id;
                   const showPwd = visiblePasswords[member.id];
-                  const initials = getInitials(member.name);
                   const isCurrent = currentUser?.id === member.id;
+                  const canEditMemberAvatar = isAdmin || isCurrent;
+                  const isUploadingThisAvatar = uploadingAvatarMemberId === member.id;
 
                   return (
                     <div
@@ -735,13 +790,31 @@ export function TeamModal({
                     >
                       {/* Name & Role */}
                       <div className="col-span-4 sm:col-span-3 flex items-center gap-2.5 min-w-0">
-                        <div
-                          className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-white text-[11px] shrink-0"
-                          style={{
-                            backgroundColor: member.avatarColor || '#2563EB',
-                          }}
-                        >
-                          {initials}
+                        <div className="relative shrink-0 group">
+                          <MemberAvatar
+                            member={member}
+                            size="md"
+                            ringClassName="ring-1 ring-slate-200"
+                          />
+                          {canEditMemberAvatar && (
+                            <label
+                              title={`Đổi ảnh đại diện của ${member.name} (Google Drive AVATARS)`}
+                              className="absolute -bottom-1 -right-1 w-4.5 h-4.5 rounded-full bg-white border border-slate-300 shadow-xs flex items-center justify-center text-slate-600 hover:text-blue-600 hover:border-blue-400 cursor-pointer transition-colors"
+                            >
+                              {isUploadingThisAvatar ? (
+                                <Loader2 className="w-2.5 h-2.5 animate-spin text-blue-600" aria-hidden="true" />
+                              ) : (
+                                <Camera className="w-2.5 h-2.5" aria-hidden="true" />
+                              )}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                disabled={Boolean(uploadingAvatarMemberId)}
+                                onChange={(e) => void handleQuickAvatarChange(member, e)}
+                                className="hidden"
+                              />
+                            </label>
+                          )}
                         </div>
                         {isEditing ? (
                           <div className="min-w-0 space-y-1">

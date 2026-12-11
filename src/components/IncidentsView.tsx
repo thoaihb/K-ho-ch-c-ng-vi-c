@@ -53,6 +53,7 @@ import {
   buildIncidentZaloMessage,
   copyTextToClipboard,
 } from '../utils/zaloReport';
+import { MemberAvatar } from './MemberAvatar';
 import {
   DEFAULT_PAGE_SIZE,
   DEFAULT_TIME_RANGE,
@@ -737,12 +738,19 @@ export function IncidentsView({
                       </td>
                       <td className="py-3 px-2.5 whitespace-normal break-words">
                         {member ? (
-                          <div>
-                            <div className="text-[13px] font-medium text-slate-900 leading-snug">
-                              {member.name}
-                            </div>
-                            <div className="text-[11px] text-slate-500 mt-0.5">
-                              {member.role}
+                          <div className="flex items-center gap-2 min-w-0">
+                            <MemberAvatar
+                              member={member}
+                              size="xs"
+                              ringClassName="ring-1 ring-slate-200"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-[13px] font-medium text-slate-900 leading-snug truncate">
+                                {member.name}
+                              </div>
+                              <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                {member.role}
+                              </div>
                             </div>
                           </div>
                         ) : (
@@ -1117,9 +1125,18 @@ export function IncidentsView({
                       <span className="text-[11px] text-slate-500 block">
                         Người xử lý
                       </span>
-                      <span className="font-semibold text-slate-900 truncate block mt-0.5">
-                        {member ? member.name : 'Chưa phân công'}
-                      </span>
+                      {member ? (
+                        <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                          <MemberAvatar member={member} size="2xs" />
+                          <span className="font-semibold text-slate-900 truncate">
+                            {member.name}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="font-semibold text-slate-400 truncate block mt-0.5">
+                          Chưa phân công
+                        </span>
+                      )}
                     </div>
                     <div className="min-w-0">
                       <span className="text-[11px] text-slate-500 block">

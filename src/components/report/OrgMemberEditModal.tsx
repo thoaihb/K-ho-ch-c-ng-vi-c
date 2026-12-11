@@ -12,17 +12,13 @@ import {
   OrgMemberOverride,
   OrgTier,
 } from '../../utils/monthlyReport';
+import { isImageFile } from '../../utils/imageCompressor';
 import {
-  IMAGE_OPTIMIZE_PROGRESS_TEXT,
-  compressImageFile,
-  isImageFile,
-} from '../../utils/imageCompressor';
-import {
-  MATERIAL_DRIVE_FOLDER_NAME,
   extractClipboardImagesFromDataTransfer,
-  getGoogleDriveWebhookUrl,
-  uploadAttachmentToGoogleDriveWebhook,
+  uploadMemberAvatarToDrive,
 } from '../../services/googleDriveWebhook';
+import { sanitizeAvatarHttpUrl } from '../../utils/rbac';
+import { MemberAvatar } from '../MemberAvatar';
 
 interface OrgMemberEditModalProps {
   member: OrgMemberNode | null;
@@ -83,40 +79,22 @@ export function OrgMemberEditModal({
 
     setIsUploadingPhoto(true);
     setUploadError(null);
-    setUploadStatus(IMAGE_OPTIMIZE_PROGRESS_TEXT);
+    setUploadStatus('Đang nén ảnh (300×300px) & tải lên Google Drive (AVATARS)...');
 
     try {
-      const compressed = await compressImageFile(file);
-      const webhookUrl = getGoogleDriveWebhookUrl();
-
-      if (webhookUrl) {
-        try {
-          const uploaded = await uploadAttachmentToGoogleDriveWebhook(
-            compressed.file,
-            {
-              folderName: MATERIAL_DRIVE_FOLDER_NAME,
-              subFolder: 'SO_DO_TO_CHUC',
-              onProgress: (msg) => setUploadStatus(msg),
-            }
-          );
-          const resolvedUrl =
-            uploaded.directImageUrl || uploaded.viewUrl || uploaded.externalUrl;
-          if (resolvedUrl && /^https?:\/\//i.test(resolvedUrl)) {
-            setPhotoUrl(resolvedUrl);
-            setUploadStatus('✓ Đã tối ưu và tải ảnh lên Google Drive.');
-            return;
-          }
-        } catch {
-          // Fallback to optimized local data URL so user never loses their avatar upload
-        }
-      }
-
-      setPhotoUrl(`data:${compressed.mimeType};base64,${compressed.base64}`);
-      setUploadStatus('✓ Đã tối ưu kích thước ảnh thẻ.');
+      const uploaded = await uploadMemberAvatarToDrive(file, {
+        memberId: member.memberId,
+        memberName: member.name,
+        onProgress: (msg) => setUploadStatus(msg),
+      });
+      setPhotoUrl(uploaded.avatarUrl);
+      setUploadStatus('✓ Đã nén và tải ảnh lên Google Drive (AVATARS).');
     } catch (err) {
       setUploadStatus(null);
       setUploadError(
-        err instanceof Error ? err.message : 'Không thể xử lý ảnh đại diện.'
+        err instanceof Error
+          ? err.message
+          : 'Không thể tải ảnh đại diện lên Google Drive.'
       );
     } finally {
       setIsUploadingPhoto(false);
@@ -146,7 +124,7 @@ export function OrgMemberEditModal({
       phone: phone.trim(),
       email: email.trim(),
       joinDate: joinDate.trim(),
-      photoUrl: photoUrl.trim() || undefined,
+      photoUrl: sanitizeAvatarHttpUrl(photoUrl),
     });
     onClose();
   };
@@ -176,27 +154,13 @@ export function OrgMemberEditModal({
         <form onSubmit={handleSubmit} className="p-5 space-y-3.5">
           {/* Avatar preview & upload */}
           <div className="flex items-center gap-4 pb-3 border-b border-slate-100">
-            {photoUrl ? (
-              <img
-                src={photoUrl}
-                alt={member.name}
-                referrerPolicy="no-referrer"
-                className="w-14 h-14 rounded-full object-cover border border-slate-200 shrink-0"
-              />
-            ) : (
-              <div
-                className="w-14 h-14 rounded-full flex items-center justify-center text-white font-bold text-base shrink-0"
-                style={{ backgroundColor: member.avatarColor }}
-              >
-                {member.name
-                  .trim()
-                  .split(/\s+/)
-                  .slice(-2)
-                  .map((p) => p[0] || '')
-                  .join('')
-                  .toUpperCase()}
-              </div>
-            )}
+            <MemberAvatar
+              name={member.name}
+              avatarUrl={photoUrl || undefined}
+              avatarColor={member.avatarColor}
+              size="xl"
+              ringClassName="border border-slate-200"
+            />
             <div className="flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <label
