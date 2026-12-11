@@ -5,14 +5,29 @@ import {
   formatSupabaseError,
 } from './supabaseClient';
 import {
+  ATTACHMENT_SELECT_COLUMNS,
   AUDIT_LOGS_SETUP_SQL,
   AuditLogSyncError,
+  DEFAULT_AUDIT_DAYS_BACK,
+  INCIDENT_BASE_SELECT_COLUMNS,
+  INCIDENT_WITH_SEVERITY_SELECT_COLUMNS,
+  MACHINE_SELECT_COLUMNS,
   MATERIALS_SETUP_SQL,
+  MATERIAL_SELECT_COLUMNS,
   MaterialSyncError,
+  OVERTIME_SELECT_COLUMNS,
+  TEAM_MEMBER_SELECT_COLUMNS,
+  WORK_TASK_SELECT_COLUMNS,
+  applyAttachmentRealtimeToIncidents,
+  applyAttachmentRealtimeToTasks,
+  applyRealtimeChangeToAuditLogs,
   assembleWorkspaceFromRows,
   buildSupabaseInsertSql,
+  extractMissingColumnNameFromError,
   extractMissingMaterialColumn,
   extractMissingMemberColumn,
+  getAuditCutoffIso,
+  getYearDateRange,
   isAuditSchemaOrPermissionError,
   mapAttachmentFromRow,
   mapAttachmentToRow,
@@ -29,15 +44,22 @@ import {
   mapOvertimeFromRow,
   mapOvertimeToRow,
   mapTaskToRow,
+  mergeRecordsById,
   prepareNormalizedSupabaseRows,
+  removeRecordById,
   sanitizeSafeDataUrl,
   sanitizeSafeExternalUrl,
   stripColumnsFromMaterialRows,
   toAuditLogErrorState,
   toMaterialErrorState,
+  upsertRecordById,
 } from './supabaseSync';
 import { createAuditEntry } from '../utils/auditLog';
-import { extractMachinesFromTasks } from '../utils/machines';
+import {
+  encodeMachineDescriptionWithAttachments,
+  extractMachinesFromTasks,
+  parseMachineDescriptionAndAttachments,
+} from '../utils/machines';
 import {
   DEFAULT_INCIDENT_ENTRIES,
   DEFAULT_MATERIAL_ITEMS,
@@ -960,4 +982,258 @@ test('mapMemberFromRow restores custom passwords from native column, permissions
   assert.equal(roleMetaMapped.username, 'kysu.a');
   assert.equal(roleMetaMapped.role, 'Kỹ sư Tự động hóa');
   assert.equal(parseMemberRoleAndMeta(encodedRole).role, 'Kỹ sư Tự động hóa');
+});
+
+test('explicit column selectors omit data_url and define non-empty explicit field lists', () => {
+  const attachmentCols = ATTACHMENT_SELECT_COLUMNS.split(',').map((s) => s.trim());
+  assert.ok(attachmentCols.includes('id'));
+  assert.ok(attachmentCols.includes('external_url'));
+  assert.equal(attachmentCols.includes('data_url'), false);
+  assert.equal(ATTACHMENT_SELECT_COLUMNS.includes('*'), false);
+
+  assert.ok(TEAM_MEMBER_SELECT_COLUMNS.length >= 10);
+  assert.ok(MATERIAL_SELECT_COLUMNS.length >= 10);
+  assert.equal((MATERIAL_SELECT_COLUMNS as readonly string[]).includes('supplier'), false);
+  assert.equal((MATERIAL_SELECT_COLUMNS as readonly string[]).includes('link'), false);
+  assert.ok((MATERIAL_SELECT_COLUMNS as readonly string[]).includes('supplier_link'));
+  assert.equal(MACHINE_SELECT_COLUMNS.includes('*'), false);
+  assert.equal(WORK_TASK_SELECT_COLUMNS.includes('*'), false);
+  assert.equal(OVERTIME_SELECT_COLUMNS.includes('*'), false);
+  assert.equal(INCIDENT_BASE_SELECT_COLUMNS.includes('*'), false);
+  assert.ok(INCIDENT_WITH_SEVERITY_SELECT_COLUMNS.includes('severity'));
+
+  // Dotted Postgres 42703 missing-column error parsing across tables
+  assert.equal(
+    extractMissingColumnNameFromError({
+      code: '42703',
+      message: 'column materials.supplier does not exist',
+      details: '',
+      hint: '',
+    }),
+    'supplier'
+  );
+  assert.equal(
+    extractMissingMaterialColumn({
+      code: '42703',
+      message: 'column materials.name_cn does not exist',
+      details: '',
+      hint: '',
+    }),
+    'name_cn'
+  );
+  assert.equal(
+    extractMissingMemberColumn({
+      code: '42703',
+      message: 'column team_members.ui_preferences does not exist',
+    }),
+    'ui_preferences'
+  );
+});
+
+test('Base64 data URLs are stripped from team member avatars and machine descriptions while preserving https links', () => {
+  const mappedMember = mapMemberToRow({
+    id: 'mem-avatar-strip',
+    name: 'Nguyễn Văn A',
+    role: 'Kỹ sư',
+    avatarUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==',
+  });
+  assert.equal(mappedMember.avatar_url, undefined);
+
+  const mappedDriveAvatar = mapMemberToRow({
+    id: 'mem-avatar-drive',
+    name: 'Nguyễn Văn B',
+    role: 'Kỹ sư',
+    avatarUrl: 'https://drive.google.com/uc?id=abc123',
+  });
+  assert.equal(mappedDriveAvatar.avatar_url, 'https://drive.google.com/uc?id=abc123');
+
+  const encodedDesc = encodeMachineDescriptionWithAttachments('Máy lắp ráp số 1', [
+    {
+      id: 'att-base64',
+      name: 'anh_chup.jpg',
+      size: 1024,
+      mimeType: 'image/jpeg',
+      dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+      externalUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+      directImageUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+      addedAt: '2026-12-01',
+    },
+    {
+      id: 'att-drive',
+      name: 'ban_ve.pdf',
+      size: 2048,
+      mimeType: 'application/pdf',
+      externalUrl: 'https://drive.google.com/file/d/file123/view',
+      viewUrl: 'https://drive.google.com/file/d/file123/view',
+      addedAt: '2026-12-01',
+    },
+  ]);
+
+  assert.equal(encodedDesc.includes('data:image'), false);
+  const parsed = parseMachineDescriptionAndAttachments(encodedDesc);
+  assert.equal(parsed.description, 'Máy lắp ráp số 1');
+  assert.equal(parsed.attachments.length, 2);
+  assert.equal(parsed.attachments[0].externalUrl, undefined);
+  assert.equal(parsed.attachments[0].directImageUrl, undefined);
+  assert.equal(
+    parsed.attachments[1].externalUrl,
+    'https://drive.google.com/file/d/file123/view'
+  );
+});
+
+test('getYearDateRange and getAuditCutoffIso compute accurate scoped query boundaries', () => {
+  assert.deepEqual(getYearDateRange(2026), {
+    year: 2026,
+    startIso: '2026-01-01',
+    endIso: '2026-12-31',
+    nextYearStartIso: '2027-01-01',
+  });
+
+  const ref = new Date('2026-12-10T12:00:00.000Z');
+  const cutoffIso = getAuditCutoffIso(DEFAULT_AUDIT_DAYS_BACK, ref);
+  const diffDays = (ref.getTime() - new Date(cutoffIso).getTime()) / (24 * 60 * 60 * 1000);
+  assert.equal(diffDays, 90);
+});
+
+test('upsertRecordById, mergeRecordsById, and removeRecordById update state without duplicating IDs', () => {
+  const initial = [
+    { id: '1', label: 'A' },
+    { id: '2', label: 'B' },
+  ];
+
+  const updated = upsertRecordById(initial, { id: '2', label: 'B-new' });
+  assert.deepEqual(updated, [
+    { id: '1', label: 'A' },
+    { id: '2', label: 'B-new' },
+  ]);
+
+  const insertedStart = upsertRecordById(updated, { id: '3', label: 'C' }, 'start');
+  assert.equal(insertedStart[0].id, '3');
+  assert.equal(insertedStart.length, 3);
+
+  const merged = mergeRecordsById(
+    insertedStart,
+    [
+      { id: '1', label: 'A-old-year' },
+      { id: '4', label: 'D' },
+    ],
+    'end'
+  );
+  assert.equal(merged.length, 4);
+  assert.equal(merged.find((x) => x.id === '1')?.label, 'A-old-year');
+  assert.equal(merged[3].id, '4');
+
+  const removed = removeRecordById(merged, '2');
+  assert.equal(removed.some((x) => x.id === '2'), false);
+  assert.equal(removed.length, 3);
+});
+
+test('Realtime delta helpers update task attachments, incident attachments, and audit logs cleanly', () => {
+  const baseTasks = [
+    {
+      ...DEFAULT_WORK_TASKS[0],
+      id: 'task-rt-1',
+      attachments: [],
+    },
+  ];
+
+  const afterInsertTaskAtt = applyAttachmentRealtimeToTasks(
+    baseTasks,
+    'INSERT',
+    {
+      id: 'att-1',
+      task_id: 'task-rt-1',
+      incident_id: null,
+      name: 'photo.jpg',
+      size_bytes: 1200,
+      mime_type: 'image/jpeg',
+      external_url: 'https://drive.google.com/uc?id=photo1',
+      added_at: '2026-12-10',
+    },
+    null
+  );
+  assert.equal(afterInsertTaskAtt[0].attachments.length, 1);
+  assert.equal(afterInsertTaskAtt[0].attachments[0].name, 'photo.jpg');
+
+  const afterDeleteTaskAtt = applyAttachmentRealtimeToTasks(
+    afterInsertTaskAtt,
+    'DELETE',
+    null,
+    { id: 'att-1' }
+  );
+  assert.equal(afterDeleteTaskAtt[0].attachments.length, 0);
+
+  const baseIncidents = [
+    {
+      ...DEFAULT_INCIDENT_ENTRIES[0],
+      id: 'inc-rt-1',
+      attachments: [],
+    },
+  ];
+  const afterInsertIncAtt = applyAttachmentRealtimeToIncidents(
+    baseIncidents,
+    'INSERT',
+    {
+      id: 'att-inc-1',
+      task_id: null,
+      incident_id: 'inc-rt-1',
+      name: 'error.jpg',
+      size_bytes: 2400,
+      mime_type: 'image/jpeg',
+      external_url: 'https://drive.google.com/uc?id=err1',
+      added_at: '2026-12-10',
+    },
+    null
+  );
+  assert.equal(afterInsertIncAtt[0].attachments.length, 1);
+
+  const afterDeleteIncAtt = applyAttachmentRealtimeToIncidents(
+    afterInsertIncAtt,
+    'DELETE',
+    null,
+    { id: 'att-inc-1' }
+  );
+  assert.equal(afterDeleteIncAtt[0].attachments.length, 0);
+
+  const existingLogs = [
+    {
+      ...createAuditEntry(
+        { id: 'mem-1', name: 'Bùi Văn Thoại', username: 'admin' },
+        'create',
+        'task',
+        't-1',
+        'Máy 01',
+        'Cũ hơn'
+      ),
+      id: 'log-1',
+      timestamp: '2026-12-09T08:00:00.000Z',
+    },
+  ];
+
+  const afterAuditInsert = applyRealtimeChangeToAuditLogs(existingLogs, {
+    table: 'audit_logs',
+    eventType: 'INSERT',
+    newRow: {
+      id: 'log-2',
+      created_at: '2026-12-10T09:00:00.000Z',
+      user_name: 'Kỹ sư A',
+      user_role: 'Kỹ sư',
+      action: 'update',
+      entity_type: 'incident',
+      machine_name: 'Máy 02',
+      details: 'Mới hơn',
+    },
+    oldRow: null,
+  });
+  assert.equal(afterAuditInsert.length, 2);
+  assert.equal(afterAuditInsert[0].id, 'log-2');
+
+  const afterAuditDelete = applyRealtimeChangeToAuditLogs(afterAuditInsert, {
+    table: 'audit_logs',
+    eventType: 'DELETE',
+    newRow: null,
+    oldRow: { id: 'log-1' },
+  });
+  assert.equal(afterAuditDelete.length, 1);
+  assert.equal(afterAuditDelete[0].id, 'log-2');
 });

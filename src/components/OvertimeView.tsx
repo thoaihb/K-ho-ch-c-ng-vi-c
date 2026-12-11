@@ -64,6 +64,10 @@ interface OvertimeViewProps {
   machines?: MachineProject[];
   tasks?: WorkTask[];
   currentUser?: TeamMember | null;
+  isSupabaseConnected?: boolean;
+  isLoadingOlderYears?: boolean;
+  hasLoadedAllYears?: boolean;
+  onLoadYearData?: (target: number | 'all') => void;
   onAddEntry: (data: Omit<OvertimeEntry, 'id' | 'createdAt'>) => void;
   onUpdateEntry: (
     id: string,
@@ -87,6 +91,10 @@ export function OvertimeView({
   machines = [],
   tasks = [],
   currentUser,
+  isSupabaseConnected = false,
+  isLoadingOlderYears = false,
+  hasLoadedAllYears = false,
+  onLoadYearData,
   onAddEntry,
   onUpdateEntry,
   onDeleteEntry,
@@ -432,10 +440,27 @@ export function OvertimeView({
           </button>
         </div>
 
-        {/* Status indicator */}
-        <div className="hidden md:flex items-center gap-2 pr-2 text-xs text-slate-500 font-medium">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          <span>Hệ thống Tăng ca TỰ ĐỘNG HOÁ</span>
+        {/* Status indicator & lazy year loader */}
+        <div className="flex flex-wrap items-center gap-2 pr-1 text-xs text-slate-500 font-medium">
+          {isSupabaseConnected && onLoadYearData && !hasLoadedAllYears && (
+            <button
+              type="button"
+              disabled={isLoadingOlderYears}
+              onClick={() => onLoadYearData('all')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer disabled:opacity-50"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span>
+                {isLoadingOlderYears
+                  ? 'Đang tải năm cũ...'
+                  : 'Tải dữ liệu năm cũ'}
+              </span>
+            </button>
+          )}
+          <div className="hidden md:flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span>Hệ thống Tăng ca TỰ ĐỘNG HOÁ</span>
+          </div>
         </div>
       </div>
 
@@ -802,6 +827,17 @@ export function OvertimeView({
                     </option>
                   ))}
                 </select>
+
+                {isSupabaseConnected && onLoadYearData && !hasLoadedAllYears && (
+                  <button
+                    type="button"
+                    disabled={isLoadingOlderYears}
+                    onClick={() => onLoadYearData('all')}
+                    className="px-2.5 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {isLoadingOlderYears ? 'Đang tải...' : '+ Năm cũ'}
+                  </button>
+                )}
               </div>
             </div>
 

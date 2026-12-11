@@ -82,12 +82,35 @@ import {
   isSupabaseConfigured,
 } from './services/supabaseClient';
 import {
+  AttachmentRow,
   AuditLogErrorState,
-  fetchAuditLogsFromSupabase,
+  IncidentRow,
+  MachineRow,
+  MaterialRow,
+  OvertimeRow,
+  SupabaseRealtimeChangeEvent,
+  TeamMemberRow,
+  WorkTaskRow,
+  applyAttachmentRealtimeToIncidents,
+  applyAttachmentRealtimeToTasks,
+  applyRealtimeChangeToAuditLogs,
+  fetchAuditLogsPageFromSupabase,
+  fetchIncidentsForPeriodFromSupabase,
   fetchMembersFromSupabase,
+  fetchOvertimeForPeriodFromSupabase,
+  fetchWorkTasksForPeriodFromSupabase,
   fetchWorkspaceFromSupabase,
+  getAuditCutoffIso,
   insertAuditLogToSupabase,
+  mapIncidentFromRow,
+  mapMachineFromRow,
+  mapMaterialFromRow,
+  mapMemberFromRow,
+  mapOvertimeFromRow,
+  mapTaskFromRow,
+  mergeRecordsById,
   pushWorkspaceToSupabase,
+  removeRecordById,
   subscribeToSupabaseRealtime,
   syncDeleteIncident,
   syncDeleteMachine,
@@ -110,6 +133,7 @@ import {
   syncUpsertTask,
   toAuditLogErrorState,
   toMaterialErrorState,
+  upsertRecordById,
 } from './services/supabaseSync';
 import {
   AppSection,
@@ -353,7 +377,33 @@ export default function App() {
     configured ? [] : loadAuditLogsFromStorage(window.localStorage)
   );
   const [isAuditLoading, setIsAuditLoading] = useState(false);
+  const [isLoadingOlderAudit, setIsLoadingOlderAudit] = useState(false);
+  const [hasMoreAuditLogs, setHasMoreAuditLogs] = useState(false);
+  const [hasLoadedAllAudit, setHasLoadedAllAudit] = useState(false);
+  const auditOldestTimestampRef = useRef<string | null>(null);
   const [auditError, setAuditError] = useState<AuditLogErrorState | null>(null);
+
+  const [loadedTaskYears, setLoadedTaskYears] = useState<Set<number>>(
+    () => new Set([new Date().getFullYear()])
+  );
+  const [hasLoadedAllTaskYears, setHasLoadedAllTaskYears] = useState(false);
+  const [isLoadingOlderTasks, setIsLoadingOlderTasks] = useState(false);
+
+  const [loadedIncidentYears, setLoadedIncidentYears] = useState<Set<number>>(
+    () => new Set([new Date().getFullYear()])
+  );
+  const [hasLoadedAllIncidentYears, setHasLoadedAllIncidentYears] = useState(false);
+  const [isLoadingOlderIncidents, setIsLoadingOlderIncidents] = useState(false);
+
+  const [loadedOvertimeYears, setLoadedOvertimeYears] = useState<Set<number>>(
+    () => new Set([new Date().getFullYear()])
+  );
+  const [hasLoadedAllOvertimeYears, setHasLoadedAllOvertimeYears] = useState(false);
+  const [isLoadingOlderOvertime, setIsLoadingOlderOvertime] = useState(false);
+
+  const workspaceInFlightRef = useRef<Promise<void> | null>(null);
+  const auditInFlightRef = useRef<Promise<void> | null>(null);
+
   const [materialError, setMaterialError] = useState<AuditLogErrorState | null>(null);
   const [spareError, setSpareError] = useState<AuditLogErrorState | null>(null);
   const currentUserRef = useRef<TeamMember | null>(currentUser);
@@ -500,22 +550,232 @@ export default function App() {
       setAuditError(null);
       return;
     }
-    setIsAuditLoading(true);
+    if (auditInFlightRef.current) {
+      return auditInFlightRef.current;
+    }
+
+    const job = (async () => {
+      setIsAuditLoading(true);
+      try {
+        const page = await fetchAuditLogsPageFromSupabase(memberList, {
+          daysBack: 90,
+          limit: 200,
+        });
+        if (page) {
+          setAuditLogs(page.logs);
+          setHasMoreAuditLogs(page.hasMore);
+          setHasLoadedAllAudit(!page.hasMore && page.includeAll);
+          auditOldestTimestampRef.current = page.oldestTimestamp;
+        }
+        setAuditError(null);
+      } catch (err) {
+        setAuditError(
+          toAuditLogErrorState(
+            err,
+            'Không thể tải lịch sử thay đổi (audit_logs) từ Supabase'
+          )
+        );
+      } finally {
+        setIsAuditLoading(false);
+        auditInFlightRef.current = null;
+      }
+    })();
+
+    auditInFlightRef.current = job;
+    return job;
+  };
+
+  const handleLoadMoreOlderAuditLogs = async () => {
+    if (!isSupabaseConfigured() || isLoadingOlderAudit || hasLoadedAllAudit) {
+      return;
+    }
+    setIsLoadingOlderAudit(true);
     try {
-      const remoteLogs = await fetchAuditLogsFromSupabase(memberList);
-      if (remoteLogs) {
-        setAuditLogs(remoteLogs);
+      const oldestTs = auditOldestTimestampRef.current;
+      const page = await fetchAuditLogsPageFromSupabase(
+        membersRef.current,
+        oldestTs
+          ? { beforeTimestamp: oldestTs, limit: 200, includeAll: true }
+          : { includeAll: true, limit: 200 }
+      );
+      if (page) {
+        setAuditLogs((prev) =>
+          mergeRecordsById(prev, page.logs, 'end').sort((a, b) =>
+            b.timestamp.localeCompare(a.timestamp)
+          )
+        );
+        setHasMoreAuditLogs(page.hasMore);
+        if (!page.hasMore) {
+          setHasLoadedAllAudit(true);
+        }
+        if (page.oldestTimestamp) {
+          auditOldestTimestampRef.current = page.oldestTimestamp;
+        }
       }
       setAuditError(null);
     } catch (err) {
       setAuditError(
         toAuditLogErrorState(
           err,
-          'Không thể tải lịch sử thay đổi (audit_logs) từ Supabase'
+          'Không thể tải thêm lịch sử cũ từ Supabase (audit_logs)'
         )
       );
     } finally {
-      setIsAuditLoading(false);
+      setIsLoadingOlderAudit(false);
+    }
+  };
+
+  const handleEnsureOlderAuditRange = async (options?: {
+    startDate?: string;
+    includeAll?: boolean;
+  }) => {
+    if (!isSupabaseConfigured() || isLoadingOlderAudit || hasLoadedAllAudit) {
+      return;
+    }
+    const cutoffDateOnly = getAuditCutoffIso(90).slice(0, 10);
+    const needsOlder =
+      Boolean(options?.includeAll) ||
+      Boolean(options?.startDate && options.startDate < cutoffDateOnly);
+    if (!needsOlder) return;
+
+    setIsLoadingOlderAudit(true);
+    try {
+      const page = await fetchAuditLogsPageFromSupabase(membersRef.current, {
+        startDate: options?.startDate,
+        includeAll: Boolean(options?.includeAll),
+        limit: options?.includeAll ? 500 : 200,
+      });
+      if (page) {
+        setAuditLogs((prev) =>
+          mergeRecordsById(prev, page.logs, 'end').sort((a, b) =>
+            b.timestamp.localeCompare(a.timestamp)
+          )
+        );
+        if (options?.includeAll) {
+          setHasMoreAuditLogs(page.hasMore);
+          if (!page.hasMore) {
+            setHasLoadedAllAudit(true);
+          }
+        }
+        if (
+          page.oldestTimestamp &&
+          (!auditOldestTimestampRef.current ||
+            page.oldestTimestamp < auditOldestTimestampRef.current)
+        ) {
+          auditOldestTimestampRef.current = page.oldestTimestamp;
+        }
+      }
+      setAuditError(null);
+    } catch (err) {
+      setAuditError(
+        toAuditLogErrorState(
+          err,
+          'Không thể tải lịch sử theo khoảng ngày từ Supabase (audit_logs)'
+        )
+      );
+    } finally {
+      setIsLoadingOlderAudit(false);
+    }
+  };
+
+  const handleLoadOlderTaskYear = async (target: number | 'all') => {
+    if (!isSupabaseConfigured() || isLoadingOlderTasks || hasLoadedAllTaskYears) {
+      return;
+    }
+    const currentYear = new Date().getFullYear();
+    if (typeof target === 'number' && loadedTaskYears.has(target)) {
+      return;
+    }
+    setIsLoadingOlderTasks(true);
+    try {
+      const olderTasks = await fetchWorkTasksForPeriodFromSupabase(
+        target === 'all' ? { beforeYear: currentYear } : { year: target }
+      );
+      if (olderTasks) {
+        setTasks((prev) => mergeRecordsById(prev, olderTasks, 'end'));
+        if (target === 'all') {
+          setHasLoadedAllTaskYears(true);
+        } else {
+          setLoadedTaskYears((prev) => new Set(prev).add(target));
+        }
+      }
+      setSupabaseError(null);
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Không thể tải kế hoạch công việc các năm trước')
+      );
+    } finally {
+      setIsLoadingOlderTasks(false);
+    }
+  };
+
+  const handleLoadOlderIncidentYear = async (target: number | 'all') => {
+    if (
+      !isSupabaseConfigured() ||
+      isLoadingOlderIncidents ||
+      hasLoadedAllIncidentYears
+    ) {
+      return;
+    }
+    const currentYear = new Date().getFullYear();
+    if (typeof target === 'number' && loadedIncidentYears.has(target)) {
+      return;
+    }
+    setIsLoadingOlderIncidents(true);
+    try {
+      const olderIncidents = await fetchIncidentsForPeriodFromSupabase(
+        target === 'all' ? { beforeYear: currentYear } : { year: target }
+      );
+      if (olderIncidents) {
+        setIncidents((prev) => mergeRecordsById(prev, olderIncidents, 'end'));
+        if (target === 'all') {
+          setHasLoadedAllIncidentYears(true);
+        } else {
+          setLoadedIncidentYears((prev) => new Set(prev).add(target));
+        }
+      }
+      setSupabaseError(null);
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Không thể tải nhật ký sự cố các năm trước')
+      );
+    } finally {
+      setIsLoadingOlderIncidents(false);
+    }
+  };
+
+  const handleLoadOlderOvertimeYear = async (target: number | 'all') => {
+    if (
+      !isSupabaseConfigured() ||
+      isLoadingOlderOvertime ||
+      hasLoadedAllOvertimeYears
+    ) {
+      return;
+    }
+    const currentYear = new Date().getFullYear();
+    if (typeof target === 'number' && loadedOvertimeYears.has(target)) {
+      return;
+    }
+    setIsLoadingOlderOvertime(true);
+    try {
+      const olderEntries = await fetchOvertimeForPeriodFromSupabase(
+        target === 'all' ? { beforeYear: currentYear } : { year: target }
+      );
+      if (olderEntries) {
+        setOvertimeEntries((prev) => mergeRecordsById(prev, olderEntries, 'end'));
+        if (target === 'all') {
+          setHasLoadedAllOvertimeYears(true);
+        } else {
+          setLoadedOvertimeYears((prev) => new Set(prev).add(target));
+        }
+      }
+      setSupabaseError(null);
+    } catch (err) {
+      setSupabaseError(
+        formatSupabaseError(err, 'Không thể tải dữ liệu tăng ca các năm trước')
+      );
+    } finally {
+      setIsLoadingOlderOvertime(false);
     }
   };
 
@@ -654,95 +914,228 @@ export default function App() {
       return;
     }
 
-    if (!isBackground) {
-      setIsSupabaseSyncing(true);
+    if (workspaceInFlightRef.current) {
+      return workspaceInFlightRef.current;
     }
 
-    try {
-      const res = await fetchWorkspaceFromSupabase();
-      if (!res) {
-        setIsSupabaseConnected(false);
-        return;
+    const job = (async () => {
+      if (!isBackground) {
+        setIsSupabaseSyncing(true);
       }
 
-      setIsSupabaseConnected(true);
-      setSupabaseError(null);
-
-      // Cập nhật members trực tiếp từ Supabase (không ghi đè bằng mật khẩu mặc định)
-      let resolvedMembers = membersRef.current;
-      if (res.data.members.length > 0) {
-        const uniqueMembers = deduplicateMembersById(res.data.members);
-        resolvedMembers = uniqueMembers;
-        membersRef.current = uniqueMembers;
-        setMembers(uniqueMembers);
-        saveToStorage(window.localStorage, MEMBERS_STORAGE_KEY, uniqueMembers);
-        // Đồng bộ session user hiện tại
-        try {
-          const sessionUserId =
-            window.sessionStorage.getItem(AUTH_SESSION_KEY) ||
-            window.localStorage.getItem(AUTH_SESSION_KEY);
-          if (sessionUserId) {
-            const found = uniqueMembers.find((m) => m.id === sessionUserId);
-            if (found && !found.isLocked) {
-              currentUserRef.current = found;
-              setCurrentUser(found);
-            }
-          }
-        } catch {
-          // ignore
+      try {
+        const currentYear = new Date().getFullYear();
+        const res = await fetchWorkspaceFromSupabase({ year: currentYear });
+        if (!res) {
+          setIsSupabaseConnected(false);
+          return;
         }
-      } else {
-        // Nếu DB chưa có user nào, dùng danh sách mặc định để có thể khởi tạo đăng nhập lần đầu
-        resolvedMembers =
-          membersRef.current.length > 0 ? membersRef.current : DEFAULT_TEAM_MEMBERS;
-        setMembers((prev) => (prev.length > 0 ? prev : DEFAULT_TEAM_MEMBERS));
+
+        setIsSupabaseConnected(true);
+        setSupabaseError(null);
+
+        // Cập nhật members trực tiếp từ Supabase (không ghi đè bằng mật khẩu mặc định)
+        let resolvedMembers = membersRef.current;
+        if (res.data.members.length > 0) {
+          const uniqueMembers = deduplicateMembersById(res.data.members);
+          resolvedMembers = uniqueMembers;
+          membersRef.current = uniqueMembers;
+          setMembers(uniqueMembers);
+          saveToStorage(window.localStorage, MEMBERS_STORAGE_KEY, uniqueMembers);
+          // Đồng bộ session user hiện tại
+          try {
+            const sessionUserId =
+              window.sessionStorage.getItem(AUTH_SESSION_KEY) ||
+              window.localStorage.getItem(AUTH_SESSION_KEY);
+            if (sessionUserId) {
+              const found = uniqueMembers.find((m) => m.id === sessionUserId);
+              if (found && !found.isLocked) {
+                currentUserRef.current = found;
+                setCurrentUser(found);
+              }
+            }
+          } catch {
+            // ignore
+          }
+        } else {
+          // Nếu DB chưa có user nào, dùng danh sách mặc định để có thể khởi tạo đăng nhập lần đầu
+          resolvedMembers =
+            membersRef.current.length > 0 ? membersRef.current : DEFAULT_TEAM_MEMBERS;
+          setMembers((prev) => (prev.length > 0 ? prev : DEFAULT_TEAM_MEMBERS));
+        }
+
+        // SSOT: Nạp dữ liệu theo phạm vi năm hiện tại (+ công việc/sự cố chưa xong)
+        setMachines(res.data.machines);
+        setTasks(res.data.tasks);
+        setOvertimeEntries(res.data.overtimeEntries);
+        setMaterials(res.data.materials);
+        setIncidents(res.data.incidents);
+
+        setLoadedTaskYears(new Set([currentYear]));
+        setHasLoadedAllTaskYears(false);
+        setLoadedIncidentYears(new Set([currentYear]));
+        setHasLoadedAllIncidentYears(false);
+        setLoadedOvertimeYears(new Set([currentYear]));
+        setHasLoadedAllOvertimeYears(false);
+
+        // Đồng bộ bảng audit_logs (90 ngày gần nhất, tối đa 200 dòng)
+        await refreshAuditLogs(resolvedMembers);
+      } catch (err) {
+        setIsSupabaseConnected(false);
+        const errMsg = formatSupabaseError(err, 'Lỗi kết nối dữ liệu Supabase');
+        setSupabaseError(errMsg);
+      } finally {
+        setIsSupabaseLoading(false);
+        setIsSupabaseSyncing(false);
+        workspaceInFlightRef.current = null;
       }
+    })();
 
-      // SSOT: Luôn nạp trực tiếp dữ liệu từ 5 bảng nghiệp vụ Supabase
-      setMachines(res.data.machines);
-      setTasks(res.data.tasks);
-      setOvertimeEntries(res.data.overtimeEntries);
-      setMaterials(res.data.materials);
-      setIncidents(res.data.incidents);
-
-      // Đồng bộ bảng audit_logs từ Supabase
-      await refreshAuditLogs(resolvedMembers);
-    } catch (err) {
-      setIsSupabaseConnected(false);
-      const errMsg = formatSupabaseError(err, 'Lỗi kết nối dữ liệu Supabase');
-      setSupabaseError(errMsg);
-    } finally {
-      setIsSupabaseLoading(false);
-      setIsSupabaseSyncing(false);
-    }
+    workspaceInFlightRef.current = job;
+    return job;
   };
 
   useEffect(() => {
     void refreshWorkspace(false);
 
-    // Lắng nghe thay đổi thời gian thực (Supabase Realtime) trên 8 bảng (gồm audit_logs)
-    let workspaceDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-    let auditDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    // Lắng nghe thay đổi thời gian thực (Supabase Realtime) bằng cập nhật Delta từng bản ghi
+    // Tuyệt đối KHÔNG gọi refreshWorkspace(true) hay refreshAuditLogs() để triệt tiêu Egress thừa
+    const handleRealtimeChangeEvent = (event: SupabaseRealtimeChangeEvent) => {
+      const upperEvent = String(event.eventType || '').toUpperCase();
+      const oldId = event.oldRow?.id ? String(event.oldRow.id) : '';
 
-    const handleRealtimeTableChange = (table: string) => {
-      console.log(
-        `[Supabase Realtime] Bảng "${table}" có thay đổi, tự động tải lại dữ liệu...`
-      );
-      if (table === 'audit_logs') {
-        if (auditDebounceTimer) clearTimeout(auditDebounceTimer);
-        auditDebounceTimer = setTimeout(() => {
-          void refreshAuditLogs();
-        }, 250);
-        return;
+      switch (event.table) {
+        case 'audit_logs': {
+          setAuditLogs((prev) =>
+            applyRealtimeChangeToAuditLogs(prev, event, membersRef.current)
+          );
+          break;
+        }
+        case 'machines': {
+          if (upperEvent === 'DELETE') {
+            if (oldId) {
+              setMachines((prev) => removeRecordById(prev, oldId));
+            }
+          } else if (event.newRow) {
+            const mapped = mapMachineFromRow(event.newRow as unknown as MachineRow);
+            setMachines((prev) => upsertRecordById(prev, mapped, 'start'));
+          }
+          break;
+        }
+        case 'work_tasks': {
+          if (upperEvent === 'DELETE') {
+            if (oldId) {
+              setTasks((prev) => removeRecordById(prev, oldId));
+            }
+          } else if (event.newRow) {
+            const row = event.newRow as unknown as WorkTaskRow;
+            setTasks((prev) => {
+              const existing = prev.find((t) => t.id === row.id);
+              const mapped = mapTaskFromRow(row, existing?.attachments ?? []);
+              const merged: WorkTask =
+                existing?.assigneeIds &&
+                existing.assigneeIds.length > 0 &&
+                mapped.assigneeId === existing.assigneeId
+                  ? { ...mapped, assigneeIds: existing.assigneeIds }
+                  : mapped;
+              return upsertRecordById(prev, merged, 'start');
+            });
+          }
+          break;
+        }
+        case 'overtime_entries': {
+          if (upperEvent === 'DELETE') {
+            if (oldId) {
+              setOvertimeEntries((prev) => removeRecordById(prev, oldId));
+            }
+          } else if (event.newRow) {
+            const mapped = mapOvertimeFromRow(
+              event.newRow as unknown as OvertimeRow
+            );
+            setOvertimeEntries((prev) => upsertRecordById(prev, mapped, 'start'));
+          }
+          break;
+        }
+        case 'materials': {
+          if (upperEvent === 'DELETE') {
+            if (oldId) {
+              setMaterials((prev) => removeRecordById(prev, oldId));
+            }
+          } else if (event.newRow) {
+            const mapped = mapMaterialFromRow(
+              event.newRow as unknown as MaterialRow
+            );
+            setMaterials((prev) => upsertRecordById(prev, mapped, 'start'));
+          }
+          break;
+        }
+        case 'incidents': {
+          if (upperEvent === 'DELETE') {
+            if (oldId) {
+              setIncidents((prev) => removeRecordById(prev, oldId));
+            }
+          } else if (event.newRow) {
+            const row = event.newRow as unknown as IncidentRow;
+            setIncidents((prev) => {
+              const existing = prev.find((inc) => inc.id === row.id);
+              const mapped = mapIncidentFromRow(
+                row,
+                existing?.attachments ?? []
+              );
+              return upsertRecordById(prev, mapped, 'start');
+            });
+          }
+          break;
+        }
+        case 'attachments': {
+          const newAtt = event.newRow as Partial<AttachmentRow> | null;
+          const oldAtt = event.oldRow as Partial<AttachmentRow> | null;
+          setTasks((prev) =>
+            applyAttachmentRealtimeToTasks(prev, upperEvent, newAtt, oldAtt)
+          );
+          setIncidents((prev) =>
+            applyAttachmentRealtimeToIncidents(prev, upperEvent, newAtt, oldAtt)
+          );
+          break;
+        }
+        case 'team_members': {
+          setMembers((prev) => {
+            let next: TeamMember[];
+            if (upperEvent === 'DELETE') {
+              if (!oldId) return prev;
+              next = removeRecordById(prev, oldId);
+            } else if (event.newRow) {
+              const mapped = mapMemberFromRow(
+                event.newRow as unknown as TeamMemberRow,
+                prev.length
+              );
+              next = deduplicateMembersById(
+                upsertRecordById(prev, mapped, 'end')
+              );
+            } else {
+              return prev;
+            }
+            membersRef.current = next;
+            saveToStorage(window.localStorage, MEMBERS_STORAGE_KEY, next);
+            const active = currentUserRef.current;
+            if (active) {
+              const updatedSelf = next.find((m) => m.id === active.id);
+              if (updatedSelf && !updatedSelf.isLocked) {
+                currentUserRef.current = updatedSelf;
+                setCurrentUser(updatedSelf);
+              }
+            }
+            return next;
+          });
+          break;
+        }
+        default:
+          break;
       }
-      if (workspaceDebounceTimer) clearTimeout(workspaceDebounceTimer);
-      workspaceDebounceTimer = setTimeout(() => {
-        void refreshWorkspace(true);
-      }, 400);
     };
 
     let unsubscribeRealtime = subscribeToSupabaseRealtime(
-      handleRealtimeTableChange
+      handleRealtimeChangeEvent
     );
 
     const handleConfigChange = () => {
@@ -751,7 +1144,7 @@ export default function App() {
       setIsSupabaseLoading(configuredNow);
       unsubscribeRealtime();
       unsubscribeRealtime = configuredNow
-        ? subscribeToSupabaseRealtime(handleRealtimeTableChange)
+        ? subscribeToSupabaseRealtime(handleRealtimeChangeEvent)
         : () => {};
       void refreshWorkspace(false);
     };
@@ -760,16 +1153,9 @@ export default function App() {
 
     return () => {
       window.removeEventListener('supabase-config-changed', handleConfigChange);
-      if (workspaceDebounceTimer) clearTimeout(workspaceDebounceTimer);
-      if (auditDebounceTimer) clearTimeout(auditDebounceTimer);
       unsubscribeRealtime();
     };
   }, []);
-
-  useEffect(() => {
-    if (activeSection !== 'audit' || !isSupabaseConfigured()) return;
-    void refreshAuditLogs();
-  }, [activeSection]);
 
   useEffect(() => {
     const unsubscribe = initAuth(
@@ -928,7 +1314,8 @@ export default function App() {
       prev.map((m) => (m.id === machine.id ? updatedMachine : m))
     );
     try {
-      await syncUpsertMachine(updatedMachine);
+      const savedMachine = await syncUpsertMachine(updatedMachine);
+      setMachines((prev) => upsertRecordById(prev, savedMachine, 'start'));
       setSupabaseError(null);
       logAudit(
         'progress_change',
@@ -965,7 +1352,7 @@ export default function App() {
       id: createMachineId(),
       updatedAt: getTodayIsoDate(),
     };
-    setMachines((prev) => [created, ...prev]);
+    setMachines((prev) => upsertRecordById(prev, created, 'start'));
     logAudit(
       'create',
       'machine',
@@ -977,7 +1364,8 @@ export default function App() {
     );
     void (async () => {
       try {
-        await syncUpsertMachine(created);
+        const saved = await syncUpsertMachine(created);
+        setMachines((prev) => upsertRecordById(prev, saved, 'start'));
         setSupabaseError(null);
       } catch (err) {
         setSupabaseError(
@@ -1011,20 +1399,16 @@ export default function App() {
           updatedAt: today,
         };
 
-        await syncUpsertMachine(updatedMachine);
-
-        let renamedTasks: WorkTask[] = [];
-        let renamedMaterials: MaterialItem[] = [];
-        let renamedIncidents: IncidentEntry[] = [];
+        const savedMachine = await syncUpsertMachine(updatedMachine);
 
         if (previous && previous.name !== data.name) {
-          renamedTasks = tasks
+          const renamedTasks = tasks
             .filter(
               (t) =>
                 t.machineId === existingId || t.mainContent === previous.name
             )
             .map((t) => ({ ...t, machineId: existingId, mainContent: data.name }));
-          renamedMaterials = materials
+          const renamedMaterials = materials
             .filter(
               (mat) =>
                 mat.machineId === existingId || mat.projectName === previous.name
@@ -1034,7 +1418,7 @@ export default function App() {
               machineId: existingId,
               projectName: data.name,
             }));
-          renamedIncidents = incidents
+          const renamedIncidents = incidents
             .filter(
               (inc) =>
                 inc.machineId === existingId || inc.machineName === previous.name
@@ -1045,36 +1429,22 @@ export default function App() {
               machineName: data.name,
             }));
 
-          for (const t of renamedTasks) await syncUpsertTask(t);
-          for (const m of renamedMaterials) await syncUpsertMaterial(m);
-          for (const inc of renamedIncidents) await syncUpsertIncident(inc);
+          const savedRenamedTasks: WorkTask[] = [];
+          for (const t of renamedTasks) savedRenamedTasks.push(await syncUpsertTask(t));
+          const savedRenamedMaterials: MaterialItem[] = [];
+          for (const m of renamedMaterials) {
+            const mRes = await syncUpsertMaterial(m);
+            savedRenamedMaterials.push(mRes.items?.[0] ?? m);
+          }
+          const savedRenamedIncidents: IncidentEntry[] = [];
+          for (const inc of renamedIncidents) savedRenamedIncidents.push(await syncUpsertIncident(inc));
 
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.machineId === existingId || t.mainContent === previous.name
-                ? { ...t, machineId: existingId, mainContent: data.name }
-                : t
-            )
-          );
-          setMaterials((prev) =>
-            prev.map((mat) =>
-              mat.machineId === existingId || mat.projectName === previous.name
-                ? { ...mat, machineId: existingId, projectName: data.name }
-                : mat
-            )
-          );
-          setIncidents((prev) =>
-            prev.map((inc) =>
-              inc.machineId === existingId || inc.machineName === previous.name
-                ? { ...inc, machineId: existingId, machineName: data.name }
-                : inc
-            )
-          );
+          setTasks((prev) => mergeRecordsById(prev, savedRenamedTasks, 'start'));
+          setMaterials((prev) => mergeRecordsById(prev, savedRenamedMaterials, 'start'));
+          setIncidents((prev) => mergeRecordsById(prev, savedRenamedIncidents, 'start'));
         }
 
-        setMachines((prev) =>
-          prev.map((m) => (m.id === existingId ? updatedMachine : m))
-        );
+        setMachines((prev) => upsertRecordById(prev, savedMachine, 'start'));
         setSupabaseError(null);
         logAudit(
           'update',
@@ -1091,17 +1461,17 @@ export default function App() {
           id: createMachineId(),
           updatedAt: today,
         };
-        await syncUpsertMachine(created);
-        setMachines((prev) => [created, ...prev]);
+        const savedMachine = await syncUpsertMachine(created);
+        setMachines((prev) => upsertRecordById(prev, savedMachine, 'start'));
         setSupabaseError(null);
         logAudit(
           'create',
           'machine',
-          created.id,
-          created.name,
-          `Thêm mới máy "${created.name}" (Mã: ${created.code}, Trạng thái: ${created.status})`,
-          created.code,
-          created.name
+          savedMachine.id,
+          savedMachine.name,
+          `Thêm mới máy "${savedMachine.name}" (Mã: ${savedMachine.code}, Trạng thái: ${savedMachine.status})`,
+          savedMachine.code,
+          savedMachine.name
         );
       }
       setIsMachineModalOpen(false);
@@ -1129,10 +1499,8 @@ export default function App() {
     if (!target) return;
     const updated = { ...target, status, updatedAt: today };
     try {
-      await syncUpsertMachine(updated);
-      setMachines((prev) =>
-        prev.map((m) => (m.id === id ? updated : m))
-      );
+      const savedMachine = await syncUpsertMachine(updated);
+      setMachines((prev) => upsertRecordById(prev, savedMachine, 'start'));
       setSupabaseError(null);
       logAudit(
         'status_change',
@@ -1304,10 +1672,8 @@ export default function App() {
               }
             : taskData;
         const updated: WorkTask = { ...safeTaskData, id: existingId };
-        await syncUpsertTask(updated);
-        setTasks((prev) =>
-          prev.map((item) => (item.id === existingId ? updated : item))
-        );
+        const savedTask = await syncUpsertTask(updated);
+        setTasks((prev) => upsertRecordById(prev, savedTask, 'start'));
         setSupabaseError(null);
 
         const diffs: string[] = [];
@@ -1354,15 +1720,15 @@ export default function App() {
           ...safeNewTaskData,
           id: createTaskId(),
         };
-        await syncUpsertTask(created);
-        setTasks((prev) => [created, ...prev]);
+        const savedTask = await syncUpsertTask(created);
+        setTasks((prev) => upsertRecordById(prev, savedTask, 'start'));
         setSupabaseError(null);
         logAudit(
           'create',
           'task',
-          created.id,
-          created.mainContent,
-          `Tạo công việc mới: "${created.mainContent}" (Hạn: ${created.targetDate}, Tiến độ: ${created.progress}%)`,
+          savedTask.id,
+          savedTask.mainContent,
+          `Tạo công việc mới: "${savedTask.mainContent}" (Hạn: ${savedTask.targetDate}, Tiến độ: ${savedTask.progress}%)`,
           machine?.code,
           machine?.name
         );
@@ -1393,10 +1759,8 @@ export default function App() {
       progress: resolveProgressForStatus(target.progress, status),
     };
     try {
-      await syncUpsertTask(updated);
-      setTasks((prev) =>
-        prev.map((task) => (task.id === taskId ? updated : task))
-      );
+      const savedTask = await syncUpsertTask(updated);
+      setTasks((prev) => upsertRecordById(prev, savedTask, 'start'));
       setSupabaseError(null);
       const machine = machines.find(
         (m) => m.id === target.machineId || m.name === target.mainContent
@@ -1430,10 +1794,8 @@ export default function App() {
     }
     const updated = { ...target, progress: clamped };
     try {
-      await syncUpsertTask(updated);
-      setTasks((prev) =>
-        prev.map((task) => (task.id === taskId ? updated : task))
-      );
+      const savedTask = await syncUpsertTask(updated);
+      setTasks((prev) => upsertRecordById(prev, savedTask, 'start'));
       setSupabaseError(null);
       const machine = machines.find(
         (m) => m.id === target.machineId || m.name === target.mainContent
@@ -1524,8 +1886,8 @@ export default function App() {
       attachments: target.attachments.filter((a) => a.id !== attachmentId),
     };
     try {
-      await syncUpsertTask(updatedTask);
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? updatedTask : t)));
+      const savedTask = await syncUpsertTask(updatedTask);
+      setTasks((prev) => upsertRecordById(prev, savedTask, 'start'));
       setSupabaseError(null);
       const machine = machines.find(
         (m) => m.id === target.machineId || m.name === target.mainContent
@@ -1746,15 +2108,15 @@ export default function App() {
       createdAt: getTodayIsoDate(),
     };
     try {
-      await syncUpsertOvertime(created);
-      setOvertimeEntries((prev) => [created, ...prev]);
+      const savedEntry = await syncUpsertOvertime(created);
+      setOvertimeEntries((prev) => upsertRecordById(prev, savedEntry, 'start'));
       setSupabaseError(null);
       logAudit(
         'create',
         'overtime',
-        created.id,
-        created.content,
-        `Báo giờ tăng ca ngày ${created.date}: ${created.hours}h (${created.dayType}) - ${created.content}`
+        savedEntry.id,
+        savedEntry.content,
+        `Báo giờ tăng ca ngày ${savedEntry.date}: ${savedEntry.hours}h (${savedEntry.dayType}) - ${savedEntry.content}`
       );
     } catch (err) {
       setSupabaseError(
@@ -1778,10 +2140,8 @@ export default function App() {
     if (!existing) return;
     const updated = { ...existing, ...data };
     try {
-      await syncUpsertOvertime(updated);
-      setOvertimeEntries((prev) =>
-        prev.map((entry) => (entry.id === id ? updated : entry))
-      );
+      const savedEntry = await syncUpsertOvertime(updated);
+      setOvertimeEntries((prev) => upsertRecordById(prev, savedEntry, 'start'));
       setSupabaseError(null);
       logAudit(
         'update',
@@ -1808,7 +2168,7 @@ export default function App() {
     const target = overtimeEntries.find((e) => e.id === id);
     try {
       await syncDeleteOvertime(id);
-      setOvertimeEntries((prev) => prev.filter((entry) => entry.id !== id));
+      setOvertimeEntries((prev) => removeRecordById(prev, id));
       setSupabaseError(null);
       if (target) {
         logAudit(
@@ -1841,14 +2201,8 @@ export default function App() {
       return;
     }
     try {
-      await syncUpsertOvertimeBatch(entriesToUpsert);
-      setOvertimeEntries((prev) => {
-        const idMap = new Map(entriesToUpsert.map((e) => [e.id, e]));
-        const kept = prev.map((e) => idMap.get(e.id) || e);
-        const existingIds = new Set(prev.map((e) => e.id));
-        const newOnes = entriesToUpsert.filter((e) => !existingIds.has(e.id));
-        return [...newOnes, ...kept];
-      });
+      const savedBatch = await syncUpsertOvertimeBatch(entriesToUpsert);
+      setOvertimeEntries((prev) => mergeRecordsById(prev, savedBatch, 'start'));
       setSupabaseError(null);
     } catch (err) {
       const errMsg = formatSupabaseError(
@@ -1929,9 +2283,8 @@ export default function App() {
         };
         const upsertRes = await syncUpsertMaterial(updated);
         droppedCols = upsertRes.droppedNonEmptyColumns;
-        setMaterials((prev) =>
-          prev.map((item) => (item.id === existingId ? updated : item))
-        );
+        const savedItem = upsertRes.items?.[0] ?? updated;
+        setMaterials((prev) => upsertRecordById(prev, savedItem, 'start'));
         setSupabaseError(null);
         logAudit(
           'update',
@@ -1950,14 +2303,15 @@ export default function App() {
         };
         const upsertRes = await syncUpsertMaterial(created);
         droppedCols = upsertRes.droppedNonEmptyColumns;
-        setMaterials((prev) => [created, ...prev]);
+        const savedItem = upsertRes.items?.[0] ?? created;
+        setMaterials((prev) => upsertRecordById(prev, savedItem, 'start'));
         setSupabaseError(null);
         logAudit(
           'create',
           'material',
-          created.id,
-          created.name,
-          `Thêm vật tư mới "${created.name}" (${created.specCode || 'N/A'}): SL ${created.quantity} ${created.unit}`,
+          savedItem.id,
+          savedItem.name,
+          `Thêm vật tư mới "${savedItem.name}" (${savedItem.specCode || 'N/A'}): SL ${savedItem.quantity} ${savedItem.unit}`,
           machine?.code,
           machineName
         );
@@ -2118,14 +2472,9 @@ export default function App() {
         );
 
       const upsertRes = await syncUpsertMaterialBatch(reconciledItems);
+      const savedBatch = upsertRes.items ?? reconciledItems;
 
-      setMaterials((prev) => {
-        const updatedMap = new Map(reconciledItems.map((item) => [item.id, item]));
-        const nextExisting = prev.map((item) => updatedMap.get(item.id) ?? item);
-        const existingIds = new Set(prev.map((item) => item.id));
-        const brandNew = reconciledItems.filter((item) => !existingIds.has(item.id));
-        return [...brandNew, ...nextExisting];
-      });
+      setMaterials((prev) => mergeRecordsById(prev, savedBatch, 'start'));
       setSupabaseError(null);
 
       logAudit(
@@ -2195,14 +2544,9 @@ export default function App() {
 
       const batchToSync = [...itemsToUpsert, ...spareStockUpdates];
       const upsertRes = await syncUpsertMaterialBatch(batchToSync);
+      const savedBatch = upsertRes.items ?? batchToSync;
 
-      setMaterials((prev) => {
-        const updatedMap = new Map(batchToSync.map((item) => [item.id, item]));
-        const nextExisting = prev.map((item) => updatedMap.get(item.id) ?? item);
-        const existingIds = new Set(prev.map((item) => item.id));
-        const brandNew = batchToSync.filter((item) => !existingIds.has(item.id));
-        return [...brandNew, ...nextExisting];
-      });
+      setMaterials((prev) => mergeRecordsById(prev, savedBatch, 'start'));
       setSupabaseError(null);
 
       const deductionNote =
@@ -2275,22 +2619,21 @@ export default function App() {
           id: existingId,
           updatedAt: today,
         };
-        await syncUpsertMaterial(updated);
-        setMaterials((prev) =>
-          prev.map((m) => (m.id === existingId ? updated : m))
-        );
+        const upsertRes = await syncUpsertMaterial(updated);
+        const savedItem = upsertRes.items?.[0] ?? updated;
+        setMaterials((prev) => upsertRecordById(prev, savedItem, 'start'));
         setSpareError(null);
         setSupabaseError(null);
         logAudit(
           'update',
           'material',
           existingId,
-          updated.name,
-          `Cập nhật linh kiện dự phòng [${meta.partCode || 'LK'}] "${updated.name}": Tồn ${updated.quantity} ${updated.unit}, Định mức min ${meta.minStock}, Vị trí: ${meta.location || 'Chưa ghi'}`
+          savedItem.name,
+          `Cập nhật linh kiện dự phòng [${meta.partCode || 'LK'}] "${savedItem.name}": Tồn ${savedItem.quantity} ${savedItem.unit}, Định mức min ${meta.minStock}, Vị trí: ${meta.location || 'Chưa ghi'}`
         );
         setPushToast({
           isError: false,
-          message: `Đã cập nhật linh kiện dự phòng [${meta.partCode}] "${updated.name}".`,
+          message: `Đã cập nhật linh kiện dự phòng [${meta.partCode}] "${savedItem.name}".`,
         });
       } else {
         const created: MaterialItem = {
@@ -2298,20 +2641,21 @@ export default function App() {
           id: createMaterialId(),
           updatedAt: today,
         };
-        await syncUpsertMaterial(created);
-        setMaterials((prev) => [created, ...prev]);
+        const upsertRes = await syncUpsertMaterial(created);
+        const savedItem = upsertRes.items?.[0] ?? created;
+        setMaterials((prev) => upsertRecordById(prev, savedItem, 'start'));
         setSpareError(null);
         setSupabaseError(null);
         logAudit(
           'create',
           'material',
-          created.id,
-          created.name,
-          `Thêm linh kiện dự phòng mới [${meta.partCode || 'LK'}] "${created.name}": Tồn ${created.quantity} ${created.unit}, Định mức min ${meta.minStock}, Vị trí: ${meta.location || 'Chưa ghi'}`
+          savedItem.id,
+          savedItem.name,
+          `Thêm linh kiện dự phòng mới [${meta.partCode || 'LK'}] "${savedItem.name}": Tồn ${savedItem.quantity} ${savedItem.unit}, Định mức min ${meta.minStock}, Vị trí: ${meta.location || 'Chưa ghi'}`
         );
         setPushToast({
           isError: false,
-          message: `Đã thêm [${meta.partCode}] "${created.name}" vào Tồn kho dự phòng!`,
+          message: `Đã thêm [${meta.partCode}] "${savedItem.name}" vào Tồn kho dự phòng!`,
         });
       }
     } catch (err) {
@@ -2358,8 +2702,9 @@ export default function App() {
     };
 
     try {
-      await syncUpsertMaterial(updated);
-      setMaterials((prev) => prev.map((m) => (m.id === item.id ? updated : m)));
+      const upsertRes = await syncUpsertMaterial(updated);
+      const savedItem = upsertRes.items?.[0] ?? updated;
+      setMaterials((prev) => upsertRecordById(prev, savedItem, 'start'));
       setSpareError(null);
       setSupabaseError(null);
 
@@ -2429,8 +2774,9 @@ export default function App() {
     };
 
     try {
-      await syncUpsertMaterial(updated);
-      setMaterials((prev) => prev.map((m) => (m.id === item.id ? updated : m)));
+      const upsertRes = await syncUpsertMaterial(updated);
+      const savedItem = upsertRes.items?.[0] ?? updated;
+      setMaterials((prev) => upsertRecordById(prev, savedItem, 'start'));
       setMaterialError(null);
       setSupabaseError(null);
 
@@ -2493,15 +2839,10 @@ export default function App() {
           (idx) => `${createMaterialId()}-${idx}`
         );
 
-      await syncUpsertMaterialBatch(reconciledItems);
+      const upsertRes = await syncUpsertMaterialBatch(reconciledItems);
+      const savedBatch = upsertRes.items ?? reconciledItems;
 
-      setMaterials((prev) => {
-        const updatedMap = new Map(reconciledItems.map((item) => [item.id, item]));
-        const nextExisting = prev.map((item) => updatedMap.get(item.id) ?? item);
-        const existingIds = new Set(prev.map((item) => item.id));
-        const brandNew = reconciledItems.filter((item) => !existingIds.has(item.id));
-        return [...brandNew, ...nextExisting];
-      });
+      setMaterials((prev) => mergeRecordsById(prev, savedBatch, 'start'));
       setSpareError(null);
       setSupabaseError(null);
 
@@ -2546,8 +2887,9 @@ export default function App() {
     });
 
     try {
-      await syncUpsertMaterial(purchaseItem);
-      setMaterials((prev) => [purchaseItem, ...prev]);
+      const upsertRes = await syncUpsertMaterial(purchaseItem);
+      const savedItem = upsertRes.items?.[0] ?? purchaseItem;
+      setMaterials((prev) => upsertRecordById(prev, savedItem, 'start'));
       setSpareError(null);
       setSupabaseError(null);
 
@@ -2558,11 +2900,11 @@ export default function App() {
       logAudit(
         'create',
         'material',
-        purchaseItem.id,
-        purchaseItem.name,
+        savedItem.id,
+        savedItem.name,
         `Đẩy từ Tồn kho [${spare.partCode}] "${spare.name}" sang danh sách Cần đặt mua: ${orderQuantity} ${spare.unit}`,
         linkedMachine?.code,
-        purchaseItem.projectName
+        savedItem.projectName
       );
 
       setPushToast({
@@ -2594,32 +2936,28 @@ export default function App() {
       );
 
     try {
-      await syncUpsertMaterial(itemToSave);
-      setMaterials((prev) => {
-        const exists = prev.some((m) => m.id === itemToSave.id);
-        return exists
-          ? prev.map((m) => (m.id === itemToSave.id ? itemToSave : m))
-          : [itemToSave, ...prev];
-      });
+      const upsertRes = await syncUpsertMaterial(itemToSave);
+      const savedItem = upsertRes.items?.[0] ?? itemToSave;
+      setMaterials((prev) => upsertRecordById(prev, savedItem, 'start'));
       setMaterialError(null);
       setSupabaseError(null);
 
-      const meta = parseSparePartNotes(itemToSave.notes);
+      const meta = parseSparePartNotes(savedItem.notes);
       logAudit(
         isMerged ? 'update' : 'create',
         'material',
-        itemToSave.id,
-        itemToSave.name,
+        savedItem.id,
+        savedItem.name,
         isMerged
-          ? `Cộng ${input.addQuantity} ${itemToSave.unit} từ Vật tư đã về kho vào Tồn kho dự phòng [${meta.partCode}] (Tồn: ${previousQuantity} -> ${itemToSave.quantity} ${itemToSave.unit})`
-          : `Nhập mới [${meta.partCode}] "${itemToSave.name}" (${itemToSave.quantity} ${itemToSave.unit}) từ Vật tư đã về kho vào Tồn kho dự phòng`
+          ? `Cộng ${input.addQuantity} ${savedItem.unit} từ Vật tư đã về kho vào Tồn kho dự phòng [${meta.partCode}] (Tồn: ${previousQuantity} -> ${savedItem.quantity} ${savedItem.unit})`
+          : `Nhập mới [${meta.partCode}] "${savedItem.name}" (${savedItem.quantity} ${savedItem.unit}) từ Vật tư đã về kho vào Tồn kho dự phòng`
       );
 
       setPushToast({
         isError: false,
         message: isMerged
-          ? `Đã cộng thêm ${input.addQuantity} ${itemToSave.unit} vào mã [${meta.partCode}] trong Tồn kho dự phòng (Tồn mới: ${itemToSave.quantity} ${itemToSave.unit})!`
-          : `Đã thêm [${meta.partCode}] "${itemToSave.name}" (${itemToSave.quantity} ${itemToSave.unit}) vào Tồn kho dự phòng!`,
+          ? `Đã cộng thêm ${input.addQuantity} ${savedItem.unit} vào mã [${meta.partCode}] trong Tồn kho dự phòng (Tồn mới: ${savedItem.quantity} ${savedItem.unit})!`
+          : `Đã thêm [${meta.partCode}] "${savedItem.name}" (${savedItem.quantity} ${savedItem.unit}) vào Tồn kho dự phòng!`,
       });
     } catch (err) {
       setMaterialError(
@@ -2657,18 +2995,10 @@ export default function App() {
     }
 
     try {
-      await syncUpsertMaterialBatch(itemsToSync);
+      const upsertRes = await syncUpsertMaterialBatch(itemsToSync);
+      const savedBatch = upsertRes.items ?? itemsToSync;
 
-      setMaterials((prev) => {
-        const syncMap = new Map(itemsToSync.map((it) => [it.id, it]));
-        const updatedExisting = prev.map((m) =>
-          syncMap.has(m.id) ? syncMap.get(m.id)! : m
-        );
-        const newItems = itemsToSync.filter(
-          (it) => !prev.some((m) => m.id === it.id)
-        );
-        return [...newItems, ...updatedExisting];
-      });
+      setMaterials((prev) => mergeRecordsById(prev, savedBatch, 'start'));
 
       setSpareError(null);
       setSupabaseError(null);
@@ -2716,10 +3046,9 @@ export default function App() {
     const machineName = machine?.name || target.projectName || undefined;
     const updated = { ...target, status, updatedAt: today };
     try {
-      await syncUpsertMaterial(updated);
-      setMaterials((prev) =>
-        prev.map((item) => (item.id === id ? updated : item))
-      );
+      const upsertRes = await syncUpsertMaterial(updated);
+      const savedItem = upsertRes.items?.[0] ?? updated;
+      setMaterials((prev) => upsertRecordById(prev, savedItem, 'start'));
       setSupabaseError(null);
       setMaterialError(null);
       logAudit(
@@ -2766,9 +3095,8 @@ export default function App() {
     };
     try {
       const upsertRes = await syncUpsertMaterial(updated);
-      setMaterials((prev) =>
-        prev.map((m) => (m.id === item.id ? updated : m))
-      );
+      const savedItem = upsertRes.items?.[0] ?? updated;
+      setMaterials((prev) => upsertRecordById(prev, savedItem, 'start'));
       setSupabaseError(null);
       if (upsertRes.droppedNonEmptyColumns.includes('image_url')) {
         setMaterialError(
@@ -2956,13 +3284,11 @@ export default function App() {
               }
             : dataWithNormalizedParts;
         const updated: IncidentEntry = { ...safeIncidentData, id: existingId };
-        await syncUpsertIncident(updated);
-        setIncidents((prev) =>
-          prev.map((entry) => (entry.id === existingId ? updated : entry))
-        );
+        const savedIncident = await syncUpsertIncident(updated);
+        setIncidents((prev) => upsertRecordById(prev, savedIncident, 'start'));
         setSupabaseError(null);
         const severityLabel =
-          INCIDENT_SEVERITY_LABELS[getIncidentSeverity(updated)];
+          INCIDENT_SEVERITY_LABELS[getIncidentSeverity(savedIncident)];
         logAudit(
           'update',
           'incident',
@@ -2981,17 +3307,17 @@ export default function App() {
           ...safeNewIncidentData,
           id: createIncidentId(),
         };
-        await syncUpsertIncident(created);
-        setIncidents((prev) => [created, ...prev]);
+        const savedIncident = await syncUpsertIncident(created);
+        setIncidents((prev) => upsertRecordById(prev, savedIncident, 'start'));
         setSupabaseError(null);
         const severityLabel =
-          INCIDENT_SEVERITY_LABELS[getIncidentSeverity(created)];
+          INCIDENT_SEVERITY_LABELS[getIncidentSeverity(savedIncident)];
         logAudit(
           'create',
           'incident',
-          created.id,
-          created.machineName,
-          `Báo cáo sự cố mới máy "${created.machineName}" (${severityLabel}): ${created.description}`,
+          savedIncident.id,
+          savedIncident.machineName,
+          `Báo cáo sự cố mới máy "${savedIncident.machineName}" (${severityLabel}): ${savedIncident.description}`,
           machine?.code,
           machineName
         );
@@ -2999,13 +3325,12 @@ export default function App() {
 
       // 2. Automatically deduct/reconcile spare parts in Supabase & log audit trail
       if (reconciled.updatedSpareMaterials.length > 0) {
-        await syncUpsertMaterialBatch(reconciled.updatedSpareMaterials);
-        const updatedMap = new Map(
-          reconciled.updatedSpareMaterials.map((item) => [item.id, item])
+        const spareRes = await syncUpsertMaterialBatch(
+          reconciled.updatedSpareMaterials
         );
-        setMaterials((prev) =>
-          prev.map((item) => updatedMap.get(item.id) ?? item)
-        );
+        const savedSpareBatch =
+          spareRes.items ?? reconciled.updatedSpareMaterials;
+        setMaterials((prev) => mergeRecordsById(prev, savedSpareBatch, 'start'));
         setSpareError(null);
 
         for (const rec of reconciled.auditRecords) {
@@ -3062,8 +3387,9 @@ export default function App() {
     );
 
     try {
-      await syncUpsertMaterialBatch(newMaterials);
-      setMaterials((prev) => [...newMaterials, ...prev]);
+      const upsertRes = await syncUpsertMaterialBatch(newMaterials);
+      const savedBatch = upsertRes.items ?? newMaterials;
+      setMaterials((prev) => mergeRecordsById(prev, savedBatch, 'start'));
       setMaterialError(null);
       setSpareError(null);
       setSupabaseError(null);
@@ -3121,10 +3447,8 @@ export default function App() {
     const machineName = machine?.name || target.machineName || undefined;
     const updated = { ...target, status };
     try {
-      await syncUpsertIncident(updated);
-      setIncidents((prev) =>
-        prev.map((entry) => (entry.id === id ? updated : entry))
-      );
+      const savedIncident = await syncUpsertIncident(updated);
+      setIncidents((prev) => upsertRecordById(prev, savedIncident, 'start'));
       setSupabaseError(null);
       logAudit(
         'status_change',
@@ -3228,7 +3552,7 @@ export default function App() {
   };
 
   const handlePullSupabase = async (): Promise<string> => {
-    const res = await fetchWorkspaceFromSupabase();
+    const res = await fetchWorkspaceFromSupabase({ includeAllYears: true });
     if (!res || res.isEmpty) {
       return 'Cơ sở dữ liệu Supabase hiện đang trống. Hãy bấm "Đẩy dữ liệu lên Supabase" để đồng bộ dự án hiện tại.';
     }
@@ -3240,6 +3564,9 @@ export default function App() {
     setOvertimeEntries(res.data.overtimeEntries);
     setMaterials(res.data.materials);
     setIncidents(res.data.incidents);
+    setHasLoadedAllTaskYears(true);
+    setHasLoadedAllIncidentYears(true);
+    setHasLoadedAllOvertimeYears(true);
     setSupabaseError(null);
     return `Đã tải từ Supabase: ${res.data.machines.length} máy, ${res.data.tasks.length} công việc, ${res.data.overtimeEntries.length} tăng ca, ${res.data.materials.length} vật tư, ${res.data.incidents.length} sự cố.`;
   };
@@ -3484,6 +3811,10 @@ export default function App() {
                 machines={machines}
                 totalCount={tasks.length}
                 filteredCount={filteredTasks.length}
+                isSupabaseConnected={isSupabaseConnected}
+                isLoadingOlderYears={isLoadingOlderTasks}
+                hasLoadedAllYears={hasLoadedAllTaskYears}
+                onLoadYearData={(target) => void handleLoadOlderTaskYear(target)}
                 onChangeFilter={setFilter}
                 onResetFilter={handleResetFilter}
               />
@@ -3515,6 +3846,10 @@ export default function App() {
               machines={machines}
               tasks={tasks}
               currentUser={currentUser}
+              isSupabaseConnected={isSupabaseConnected}
+              isLoadingOlderYears={isLoadingOlderOvertime}
+              hasLoadedAllYears={hasLoadedAllOvertimeYears}
+              onLoadYearData={(target) => void handleLoadOlderOvertimeYear(target)}
               onAddEntry={handleAddOvertime}
               onUpdateEntry={handleUpdateOvertime}
               onDeleteEntry={handleDeleteOvertime}
@@ -3604,6 +3939,10 @@ export default function App() {
               members={members}
               machines={machines}
               currentUser={currentUser}
+              isSupabaseConnected={isSupabaseConnected}
+              isLoadingOlderYears={isLoadingOlderIncidents}
+              hasLoadedAllYears={hasLoadedAllIncidentYears}
+              onLoadYearData={(target) => void handleLoadOlderIncidentYear(target)}
               onOpenAddModal={() => {
                 setEditingIncident(null);
                 setIncidentDefaultMachineId(undefined);
@@ -3629,8 +3968,13 @@ export default function App() {
               currentUser={currentUser}
               isSupabaseConnected={isSupabaseConnected}
               isLoading={isAuditLoading}
+              isLoadingOlder={isLoadingOlderAudit}
+              hasMoreOlder={hasMoreAuditLogs}
+              hasLoadedAll={hasLoadedAllAudit}
               error={auditError}
               onRefresh={() => void refreshAuditLogs()}
+              onLoadMoreOlder={() => void handleLoadMoreOlderAuditLogs()}
+              onEnsureOlderRange={(opts) => void handleEnsureOlderAuditRange(opts)}
             />
           )}
 

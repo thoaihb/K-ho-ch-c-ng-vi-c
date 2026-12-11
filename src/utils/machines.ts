@@ -15,6 +15,7 @@ import {
 } from '../types/workplan';
 import { parseCalendarDateParts } from './dateFormat';
 import { escapeCsvCell } from './overtime';
+import { sanitizeSafeHttpUrl } from './materialExcel';
 import { isSparePartProject, parseSparePartNotes } from './spareParts';
 import {
   StorageLike,
@@ -148,6 +149,23 @@ function sanitizeMachineAttachments(input: unknown): AttachmentItem[] {
       typeof item.id === 'string' && item.id.trim()
         ? item.id
         : `mac-att-${Date.now()}-${list.length}`;
+    const externalUrl =
+      typeof item.externalUrl === 'string'
+        ? sanitizeSafeHttpUrl(item.externalUrl)
+        : undefined;
+    const viewUrl =
+      typeof item.viewUrl === 'string'
+        ? sanitizeSafeHttpUrl(item.viewUrl)
+        : undefined;
+    const downloadUrl =
+      typeof item.downloadUrl === 'string'
+        ? sanitizeSafeHttpUrl(item.downloadUrl)
+        : undefined;
+    const directImageUrl =
+      typeof item.directImageUrl === 'string'
+        ? sanitizeSafeHttpUrl(item.directImageUrl)
+        : undefined;
+
     const att: AttachmentItem = {
       id,
       name: item.name.trim(),
@@ -156,18 +174,10 @@ function sanitizeMachineAttachments(input: unknown): AttachmentItem[] {
         typeof item.mimeType === 'string' && item.mimeType.trim()
           ? item.mimeType
           : 'application/octet-stream',
-      ...(typeof item.externalUrl === 'string' && item.externalUrl.trim()
-        ? { externalUrl: item.externalUrl.trim() }
-        : {}),
-      ...(typeof item.viewUrl === 'string' && item.viewUrl.trim()
-        ? { viewUrl: item.viewUrl.trim() }
-        : {}),
-      ...(typeof item.downloadUrl === 'string' && item.downloadUrl.trim()
-        ? { downloadUrl: item.downloadUrl.trim() }
-        : {}),
-      ...(typeof item.directImageUrl === 'string' && item.directImageUrl.trim()
-        ? { directImageUrl: item.directImageUrl.trim() }
-        : {}),
+      ...(externalUrl ? { externalUrl } : {}),
+      ...(viewUrl ? { viewUrl } : {}),
+      ...(downloadUrl ? { downloadUrl } : {}),
+      ...(directImageUrl ? { directImageUrl } : {}),
       ...(typeof item.driveFileId === 'string' && item.driveFileId.trim()
         ? { driveFileId: item.driveFileId.trim() }
         : {}),

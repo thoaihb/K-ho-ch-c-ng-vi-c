@@ -76,6 +76,10 @@ interface IncidentsViewProps {
   members: TeamMember[];
   machines: MachineProject[];
   currentUser?: TeamMember | null;
+  isSupabaseConnected?: boolean;
+  isLoadingOlderYears?: boolean;
+  hasLoadedAllYears?: boolean;
+  onLoadYearData?: (target: number | 'all') => void;
   onOpenAddModal: () => void;
   onEditEntry: (entry: IncidentEntry) => void;
   onStatusChange: (id: string, status: IncidentStatus) => void;
@@ -105,6 +109,10 @@ export function IncidentsView({
   members,
   machines,
   currentUser,
+  isSupabaseConnected = false,
+  isLoadingOlderYears = false,
+  hasLoadedAllYears = false,
+  onLoadYearData,
   onOpenAddModal,
   onEditEntry,
   onStatusChange,
@@ -115,6 +123,8 @@ export function IncidentsView({
   const canCreate = hasPermission(currentUser, 'incidents', 'create');
   const canUpdate = hasPermission(currentUser, 'incidents', 'update');
   const canDelete = hasPermission(currentUser, 'incidents', 'delete');
+  const currentYear = new Date().getFullYear();
+  const isEarlyYear = new Date().getMonth() <= 2;
 
   const [filter, setFilter] = useState<IncidentFilter>({
     status: 'all',
@@ -499,10 +509,38 @@ export function IncidentsView({
             id="incidents-time-range"
             ariaLabel="Lọc nhật ký sự cố theo thời gian"
             value={activeTimeRange}
-            onChange={(timeRange) =>
-              setFilter((prev) => ({ ...prev, timeRange }))
-            }
+            onChange={(timeRange) => {
+              setFilter((prev) => ({ ...prev, timeRange }));
+              if (isSupabaseConnected && onLoadYearData && !hasLoadedAllYears) {
+                if (timeRange === 'all') {
+                  onLoadYearData('all');
+                } else if (timeRange === 'last_3_months' && isEarlyYear) {
+                  onLoadYearData(currentYear - 1);
+                }
+              }
+            }}
           />
+
+          {isSupabaseConnected && onLoadYearData && !hasLoadedAllYears && (
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              <span>
+                {isLoadingOlderYears
+                  ? 'Đang tải sự cố năm cũ...'
+                  : `Đang tải năm ${currentYear} (+ sự cố đang mở)`}
+              </span>
+              <button
+                type="button"
+                disabled={isLoadingOlderYears}
+                onClick={() => {
+                  onLoadYearData('all');
+                  setFilter((prev) => ({ ...prev, timeRange: 'all' }));
+                }}
+                className="px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md cursor-pointer disabled:opacity-50"
+              >
+                Tải thêm năm cũ
+              </button>
+            </div>
+          )}
         </div>
       </section>
 

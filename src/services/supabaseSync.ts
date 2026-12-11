@@ -104,6 +104,87 @@ export interface WorkspaceSnapshot {
 export interface SupabaseFetchResult {
   isEmpty: boolean;
   data: WorkspaceSnapshot;
+  loadedYear?: number;
+  includeAllYears?: boolean;
+}
+
+export interface AuditLogPageResult {
+  logs: AuditLogEntry[];
+  hasMore: boolean;
+  oldestTimestamp: string | null;
+  includeAll: boolean;
+}
+
+export type SupabaseRealtimeEventType = 'INSERT' | 'UPDATE' | 'DELETE' | string;
+
+export interface SupabaseRealtimeChangeEvent {
+  table: string;
+  eventType: SupabaseRealtimeEventType;
+  newRow: Record<string, unknown> | null;
+  oldRow: Record<string, unknown> | null;
+}
+
+export const DEFAULT_AUDIT_DAYS_BACK = 90;
+export const DEFAULT_AUDIT_PAGE_LIMIT = 200;
+
+export function getYearDateRange(year: number): {
+  year: number;
+  startIso: string;
+  endIso: string;
+  nextYearStartIso: string;
+} {
+  const safeYear = Number.isFinite(year) ? Math.floor(year) : new Date().getFullYear();
+  return {
+    year: safeYear,
+    startIso: `${safeYear}-01-01`,
+    endIso: `${safeYear}-12-31`,
+    nextYearStartIso: `${safeYear + 1}-01-01`,
+  };
+}
+
+export function getAuditCutoffIso(
+  daysBack: number = DEFAULT_AUDIT_DAYS_BACK,
+  referenceDate: Date = new Date()
+): string {
+  const safeDays = Number.isFinite(daysBack) && daysBack > 0 ? daysBack : DEFAULT_AUDIT_DAYS_BACK;
+  const cutoff = new Date(referenceDate.getTime() - safeDays * 24 * 60 * 60 * 1000);
+  return cutoff.toISOString();
+}
+
+export function upsertRecordById<T extends { id: string }>(
+  prev: readonly T[],
+  record: T,
+  position: 'start' | 'end' = 'start'
+): T[] {
+  const idx = prev.findIndex((item) => item.id === record.id);
+  if (idx >= 0) {
+    const next = [...prev];
+    next[idx] = record;
+    return next;
+  }
+  return position === 'start' ? [record, ...prev] : [...prev, record];
+}
+
+export function mergeRecordsById<T extends { id: string }>(
+  prev: readonly T[],
+  incoming: readonly T[],
+  position: 'start' | 'end' = 'start'
+): T[] {
+  if (incoming.length === 0) return [...prev];
+  const incomingMap = new Map(incoming.map((item) => [item.id, item]));
+  const updatedExisting = prev.map((item) => incomingMap.get(item.id) ?? item);
+  const existingIds = new Set(prev.map((item) => item.id));
+  const brandNew = incoming.filter((item) => !existingIds.has(item.id));
+  return position === 'start'
+    ? [...brandNew, ...updatedExisting]
+    : [...updatedExisting, ...brandNew];
+}
+
+export function removeRecordById<T extends { id: string }>(
+  prev: readonly T[],
+  id: string
+): T[] {
+  return prev.filter((item) => item.id !== id);
 }
 
 export { TEAM_MEMBERS_PIN_SQL };
@@ -252,6 +333,8 @@ export function mapMemberToRow(member: TeamMember): TeamMemberRow {
     parseMemberRoleAndMeta(member.role).role || 'Kỹ sư Tự động hóa';
   const { cleanPermissions } = extractMemberPermMeta(member.permissions);
   const effectivePin = resolveEffectiveMemberPin(member);
+  // Tuyệt đối không lưu chuỗi Base64 (data:image/...) vào Supabase team_members.avatar_url
+  const safeAvatarUrl = sanitizeSafeExternalUrl(member.avatarUrl);
   return {
     id: member.id,
     name: member.name.trim(),
@@ -263,7 +346,7 @@ export function mapMemberToRow(member: TeamMember): TeamMemberRow {
     email: member.email || undefined,
     phone: member.phone || '',
     address: member.address || '',
-    avatar_url: member.avatarUrl || undefined,
+    avatar_url: safeAvatarUrl || undefined,
     avatar_color: member.avatarColor || '#2563EB',
     status: member.status || 'Đang làm việc',
     is_admin: Boolean(member.isAdmin),
@@ -734,108 +817,594 @@ export function assembleWorkspaceFromRows(rows: {
   };
 }
 
+export const TEAM_MEMBER_SELECT_COLUMNS = [
+  'id',
+  'name',
+  'role',
+  'employee_code',
+  'username',
+  'pin',
+  'password',
+  'email',
+  'phone',
+  'address',
+  'avatar_url',
+  'avatar_color',
+  'status',
+  'is_admin',
+  'is_locked',
+  'permissions',
+  'ui_preferences',
+  'created_at',
+  'updated_at',
+] as const;
+
+export const MACHINE_BASE_SELECT_COLUMNS =
+  'id, code, name, description, start_date, status';
+
+export const MACHINE_SELECT_COLUMNS = `${MACHINE_BASE_SELECT_COLUMNS}, updated_at`;
+
+export const WORK_TASK_SELECT_COLUMNS =
+  'id, created_date, machine_id, main_content, detail_content, target_date, assignee_id, status, progress, notes';
+
+export const OVERTIME_BASE_SELECT_COLUMNS =
+  'id, overtime_date, member_id, hours, day_type, content, notes';
+
+export const OVERTIME_SELECT_COLUMNS = `${OVERTIME_BASE_SELECT_COLUMNS}, created_at`;
+
+export const MATERIAL_SELECT_COLUMNS = [
+  'id',
+  'name',
+  'name_cn',
+  'spec_code',
+  'quantity',
+  'unit',
+  'supplier_link',
+  'image_url',
+  'machine_id',
+  'project_name',
+  'status',
+  'notes',
+  'updated_at',
+] as const;
+
+export const INCIDENT_BASE_SELECT_COLUMNS =
+  'id, occurred_at, repair_time, machine_id, machine_name, description, resolution, assignee_id, status';
+
+export const INCIDENT_WITH_SEVERITY_SELECT_COLUMNS = `${INCIDENT_BASE_SELECT_COLUMNS}, severity`;
+
+// Tuyệt đối KHÔNG select cột data_url để tránh tải chuỗi Base64 nặng từ Supabase
+export const ATTACHMENT_SELECT_COLUMNS =
+  'id, task_id, incident_id, name, size_bytes, mime_type, external_url, added_at';
+
+const skippedSelectMemberCols = new Set<string>();
+const skippedSelectMaterialCols = new Set<string>();
+let detectedMachineHasUpdatedAtCol: boolean | null = null;
+let detectedOvertimeHasCreatedAtCol: boolean | null = null;
+let detectedMaterialHasCreatedAtOrder: boolean | null = null;
+
+function getMemberSelectColumnsString(): string {
+  return TEAM_MEMBER_SELECT_COLUMNS.filter(
+    (col) => !skippedSelectMemberCols.has(col)
+  ).join(', ');
+}
+
+function getMaterialSelectColumnsString(): string {
+  return MATERIAL_SELECT_COLUMNS.filter(
+    (col) => !skippedSelectMaterialCols.has(col)
+  ).join(', ');
+}
+
+function getMachineSelectColumnsString(): string {
+  return detectedMachineHasUpdatedAtCol === false
+    ? MACHINE_BASE_SELECT_COLUMNS
+    : MACHINE_SELECT_COLUMNS;
+}
+
+function getOvertimeSelectColumnsString(): string {
+  return detectedOvertimeHasCreatedAtCol === false
+    ? OVERTIME_BASE_SELECT_COLUMNS
+    : OVERTIME_SELECT_COLUMNS;
+}
+
+function getIncidentSelectColumnsString(): string {
+  return detectedIncidentHasSeverityCol === false
+    ? INCIDENT_BASE_SELECT_COLUMNS
+    : INCIDENT_WITH_SEVERITY_SELECT_COLUMNS;
+}
+
+export function extractMissingColumnNameFromError(err: unknown): string | null {
+  const info =
+    err && typeof err === 'object' && 'code' in err && 'message' in err && !('status' in err) && !('stack' in err)
+      ? (err as SupabaseRawErrorInfo)
+      : extractSupabaseErrorInfo(err);
+  const combined = `${info.message} ${info.details} ${info.hint}`;
+  const match = combined.match(
+    /Could not find the ['"]?([a-zA-Z0-9_]+)['"]? column|column (?:(?:["']?[a-zA-Z0-9_]+["']?\.)+)?["']?([a-zA-Z0-9_]+)["']?(?: of relation ['"]?[a-zA-Z0-9_.]+['"]?)? does not exist/i
+  );
+  const col = (match?.[1] || match?.[2] || '').trim().toLowerCase();
+  return col || null;
+}
+
+function extractAnyMissingColumnName(
+  err: unknown,
+  allowedCols: ReadonlySet<string>
+): string | null {
+  const col = extractMissingColumnNameFromError(err);
+  if (col && allowedCols.has(col)) {
+    return col;
+  }
+  return null;
+}
+
+async function selectMemberRowsResilient(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  errorContext: string
+): Promise<TeamMemberRow[]> {
+  for (let attempt = 0; attempt < TEAM_MEMBER_SELECT_COLUMNS.length; attempt++) {
+    const { data, error } = await client
+      .from('team_members')
+      .select(getMemberSelectColumnsString());
+
+    if (!error) {
+      return (data ?? []) as unknown as TeamMemberRow[];
+    }
+
+    const missingCol = extractMissingMemberColumn(error);
+    if (
+      missingCol &&
+      !skippedSelectMemberCols.has(missingCol) &&
+      !['id', 'name', 'role'].includes(missingCol)
+    ) {
+      skippedSelectMemberCols.add(missingCol);
+      continue;
+    }
+
+    throw new Error(formatSupabaseError(error, errorContext));
+  }
+
+  const { data, error } = await client
+    .from('team_members')
+    .select('id, name, role');
+  if (error) {
+    throw new Error(formatSupabaseError(error, errorContext));
+  }
+  return (data ?? []) as unknown as TeamMemberRow[];
+}
+
+async function selectMachineRowsResilient(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  errorContext: string
+): Promise<MachineRow[]> {
+  const cols = getMachineSelectColumnsString();
+  const { data, error } = await client
+    .from('machines')
+    .select(cols)
+    .order('start_date', { ascending: false });
+
+  if (!error) {
+    if (cols === MACHINE_SELECT_COLUMNS) {
+      detectedMachineHasUpdatedAtCol = true;
+    }
+    return (data ?? []) as unknown as MachineRow[];
+  }
+
+  const missingCol = extractMissingColumnNameFromError(error);
+  if (missingCol === 'updated_at' && cols !== MACHINE_BASE_SELECT_COLUMNS) {
+    detectedMachineHasUpdatedAtCol = false;
+    const { data: fallbackData, error: fallbackError } = await client
+      .from('machines')
+      .select(MACHINE_BASE_SELECT_COLUMNS)
+      .order('start_date', { ascending: false });
+    if (!fallbackError) {
+      return (fallbackData ?? []) as unknown as MachineRow[];
+    }
+    throw new Error(formatSupabaseError(fallbackError, errorContext));
+  }
+
+  throw new Error(formatSupabaseError(error, errorContext));
+}
+
+async function selectOvertimeRowsResilient(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  applyFilter: (query: any) => any,
+  errorContext: string
+): Promise<OvertimeRow[]> {
+  const buildQuery = (cols: string) =>
+    applyFilter(
+      client
+        .from('overtime_entries')
+        .select(cols)
+        .order('overtime_date', { ascending: false })
+    );
+
+  const firstCols = getOvertimeSelectColumnsString();
+  const { data, error } = await buildQuery(firstCols);
+
+  if (!error) {
+    if (firstCols === OVERTIME_SELECT_COLUMNS) {
+      detectedOvertimeHasCreatedAtCol = true;
+    }
+    return (data ?? []) as unknown as OvertimeRow[];
+  }
+
+  const missingCol = extractMissingColumnNameFromError(error);
+  if (missingCol === 'created_at' && firstCols !== OVERTIME_BASE_SELECT_COLUMNS) {
+    detectedOvertimeHasCreatedAtCol = false;
+    const { data: fallbackData, error: fallbackError } = await buildQuery(
+      OVERTIME_BASE_SELECT_COLUMNS
+    );
+    if (!fallbackError) {
+      return (fallbackData ?? []) as unknown as OvertimeRow[];
+    }
+    throw new Error(formatSupabaseError(fallbackError, errorContext));
+  }
+
+  throw new Error(formatSupabaseError(error, errorContext));
+}
+
+const OPTIONAL_SELECT_MATERIAL_COLS = new Set([
+  'name_cn',
+  'supplier_link',
+  'image_url',
+  'updated_at',
+]);
+
+async function selectMaterialRowsResilient(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  errorContext: string
+): Promise<MaterialRow[]> {
+  for (let attempt = 0; attempt <= OPTIONAL_SELECT_MATERIAL_COLS.size + 1; attempt++) {
+    let query = client
+      .from('materials')
+      .select(getMaterialSelectColumnsString());
+    if (detectedMaterialHasCreatedAtOrder !== false) {
+      query = query.order('created_at', { ascending: false });
+    }
+
+    const { data, error } = await query;
+
+    if (!error) {
+      if (detectedMaterialHasCreatedAtOrder === null) {
+        detectedMaterialHasCreatedAtOrder = true;
+      }
+      return (data ?? []) as unknown as MaterialRow[];
+    }
+
+    const missingRawCol = extractMissingColumnNameFromError(error);
+    if (missingRawCol === 'created_at' && detectedMaterialHasCreatedAtOrder !== false) {
+      detectedMaterialHasCreatedAtOrder = false;
+      continue;
+    }
+
+    const missingCol = extractAnyMissingColumnName(
+      error,
+      OPTIONAL_SELECT_MATERIAL_COLS
+    );
+    if (missingCol && !skippedSelectMaterialCols.has(missingCol)) {
+      skippedSelectMaterialCols.add(missingCol);
+      continue;
+    }
+
+    throw new Error(formatSupabaseError(error, errorContext));
+  }
+
+  return [];
+}
+
+async function selectIncidentRowsResilient(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  applyFilter: (query: any) => any,
+  errorContext: string
+): Promise<IncidentRow[]> {
+  const buildQuery = (cols: string) =>
+    applyFilter(
+      client
+        .from('incidents')
+        .select(cols)
+        .order('occurred_at', { ascending: false })
+    );
+
+  const firstCols = getIncidentSelectColumnsString();
+  const { data, error } = await buildQuery(firstCols);
+
+  if (!error) {
+    const rows = (data ?? []) as unknown as IncidentRow[];
+    if (firstCols.includes('severity')) {
+      detectedIncidentHasSeverityCol = true;
+    }
+    return rows;
+  }
+
+  const info = extractSupabaseErrorInfo(error);
+  if (
+    firstCols.includes('severity') &&
+    isMissingIncidentSeverityColumnError(info)
+  ) {
+    detectedIncidentHasSeverityCol = false;
+    const { data: fallbackData, error: fallbackError } = await buildQuery(
+      INCIDENT_BASE_SELECT_COLUMNS
+    );
+    if (!fallbackError) {
+      return (fallbackData ?? []) as unknown as IncidentRow[];
+    }
+    throw new Error(formatSupabaseError(fallbackError, errorContext));
+  }
+
+  throw new Error(formatSupabaseError(error, errorContext));
+}
+
+async function fetchAttachmentsForIds(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  taskIds: string[],
+  incidentIds: string[]
+): Promise<AttachmentRow[]> {
+  const uniqueTaskIds = Array.from(new Set(taskIds.filter(Boolean)));
+  const uniqueIncidentIds = Array.from(new Set(incidentIds.filter(Boolean)));
+
+  if (uniqueTaskIds.length === 0 && uniqueIncidentIds.length === 0) {
+    return [];
+  }
+
+  const CHUNK_SIZE = 100;
+  const queries: Promise<AttachmentRow[]>[] = [];
+
+  for (let i = 0; i < uniqueTaskIds.length; i += CHUNK_SIZE) {
+    const chunk = uniqueTaskIds.slice(i, i + CHUNK_SIZE);
+    queries.push(
+      Promise.resolve(
+        client
+          .from('attachments')
+          .select(ATTACHMENT_SELECT_COLUMNS)
+          .in('task_id', chunk)
+      ).then(({ data, error }) => {
+        if (error) {
+          throw new Error(
+            formatSupabaseError(error, 'Không thể tải file đính kèm công việc từ Supabase')
+          );
+        }
+        return (data ?? []) as unknown as AttachmentRow[];
+      })
+    );
+  }
+
+  for (let i = 0; i < uniqueIncidentIds.length; i += CHUNK_SIZE) {
+    const chunk = uniqueIncidentIds.slice(i, i + CHUNK_SIZE);
+    queries.push(
+      Promise.resolve(
+        client
+          .from('attachments')
+          .select(ATTACHMENT_SELECT_COLUMNS)
+          .in('incident_id', chunk)
+      ).then(({ data, error }) => {
+        if (error) {
+          throw new Error(
+            formatSupabaseError(error, 'Không thể tải file đính kèm sự cố từ Supabase')
+          );
+        }
+        return (data ?? []) as unknown as AttachmentRow[];
+      })
+    );
+  }
+
+  const batches = await Promise.all(queries);
+  const seenIds = new Set<string>();
+  const combined: AttachmentRow[] = [];
+  for (const batch of batches) {
+    for (const row of batch) {
+      if (seenIds.has(row.id)) continue;
+      seenIds.add(row.id);
+      combined.push(row);
+    }
+  }
+  return combined;
+}
+
 export async function fetchMembersFromSupabase(): Promise<TeamMember[] | null> {
   const client = getSupabaseClient();
   if (!client) return null;
 
-  const { data, error } = await client.from('team_members').select('*');
-  if (error) {
-    throw new Error(
-      formatSupabaseError(error, 'Không thể tải danh sách tài khoản từ Supabase')
-    );
-  }
-  const rows = (data ?? []) as TeamMemberRow[];
+  const rows = await selectMemberRowsResilient(
+    client,
+    'Không thể tải danh sách tài khoản từ Supabase'
+  );
   return deduplicateMembersById(
     rows.map((row, index) => mapMemberFromRow(row, index))
   );
 }
 
-export async function fetchWorkspaceFromSupabase(): Promise<SupabaseFetchResult | null> {
+export async function fetchWorkspaceFromSupabase(options?: {
+  year?: number;
+  includeAllYears?: boolean;
+}): Promise<SupabaseFetchResult | null> {
   const client = getSupabaseClient();
   if (!client) return null;
 
+  const targetYear = options?.year ?? new Date().getFullYear();
+  const includeAllYears = Boolean(options?.includeAllYears);
+  const { startIso: yearStart } = getYearDateRange(targetYear);
+
+  let tasksQuery = client
+    .from('work_tasks')
+    .select(WORK_TASK_SELECT_COLUMNS)
+    .order('created_date', { ascending: false });
+
+  if (!includeAllYears) {
+    tasksQuery = tasksQuery.or(
+      `target_date.gte.${yearStart},created_date.gte.${yearStart},status.neq.Hoàn thành`
+    );
+  }
+
   const [
-    membersRes,
-    machinesRes,
+    memberRows,
+    machineRows,
     tasksRes,
-    overtimeRes,
-    materialsRes,
-    incidentsRes,
-    attachmentsRes,
+    overtimeRows,
+    materialRows,
+    incidentRows,
   ] = await Promise.all([
-    client.from('team_members').select('*'),
-    client
-      .from('machines')
-      .select('id, code, name, description, start_date, status, updated_at')
-      .order('created_at', { ascending: false }),
-    client
-      .from('work_tasks')
-      .select(
-        'id, created_date, machine_id, main_content, detail_content, target_date, assignee_id, status, progress, notes'
-      )
-      .order('created_at', { ascending: false }),
-    client
-      .from('overtime_entries')
-      .select('id, overtime_date, member_id, hours, day_type, content, notes, created_at')
-      .order('overtime_date', { ascending: false }),
-    client
-      .from('materials')
-      .select('*')
-      .order('created_at', { ascending: false }),
-    client
-      .from('incidents')
-      .select(
-        'id, occurred_at, repair_time, machine_id, machine_name, description, resolution, assignee_id, status'
-      )
-      .order('occurred_at', { ascending: false }),
-    client
-      .from('attachments')
-      .select(
-        'id, task_id, incident_id, name, size_bytes, mime_type, external_url, data_url, added_at'
-      ),
+    selectMemberRowsResilient(client, 'Không thể tải dữ liệu tài khoản từ Supabase'),
+    selectMachineRowsResilient(client, 'Không thể tải danh mục máy từ Supabase'),
+    tasksQuery,
+    selectOvertimeRowsResilient(
+      client,
+      (q) => (includeAllYears ? q : q.gte('overtime_date', yearStart)),
+      'Không thể tải dữ liệu tăng ca từ Supabase'
+    ),
+    selectMaterialRowsResilient(client, 'Không thể tải danh sách vật tư từ Supabase'),
+    selectIncidentRowsResilient(
+      client,
+      (q) =>
+        includeAllYears
+          ? q
+          : q.or(`occurred_at.gte.${yearStart},status.neq.Đã khắc phục`),
+      'Không thể tải nhật ký sự cố từ Supabase'
+    ),
   ]);
 
-  const errors = [
-    membersRes.error,
-    machinesRes.error,
-    tasksRes.error,
-    overtimeRes.error,
-    materialsRes.error,
-    incidentsRes.error,
-    attachmentsRes.error,
-  ].filter(Boolean);
-
-  if (errors.length > 0) {
+  if (tasksRes.error) {
     throw new Error(
-      formatSupabaseError(errors[0], 'Không thể tải dữ liệu từ Supabase')
+      formatSupabaseError(tasksRes.error, 'Không thể tải dữ liệu từ Supabase')
     );
   }
 
-  const materialRows = (materialsRes.data ?? []) as MaterialRow[];
-  if (materialRows.length > 0) {
-    detectedMaterialHasSupplierCol = Object.prototype.hasOwnProperty.call(
-      materialRows[0],
-      'supplier'
-    );
-  }
+  const taskRows = (tasksRes.data ?? []) as unknown as WorkTaskRow[];
+  const attachmentRows = await fetchAttachmentsForIds(
+    client,
+    taskRows.map((t) => t.id),
+    incidentRows.map((inc) => inc.id)
+  );
 
-  const incidentRows = (incidentsRes.data ?? []) as IncidentRow[];
-  if (incidentRows.length > 0) {
-    detectedIncidentHasSeverityCol = Object.prototype.hasOwnProperty.call(
-      incidentRows[0],
-      'severity'
-    );
-  }
-
-  return assembleWorkspaceFromRows({
-    members: (membersRes.data ?? []) as TeamMemberRow[],
-    machines: (machinesRes.data ?? []) as MachineRow[],
-    tasks: (tasksRes.data ?? []) as WorkTaskRow[],
-    overtimeEntries: (overtimeRes.data ?? []) as OvertimeRow[],
+  const assembled = assembleWorkspaceFromRows({
+    members: memberRows,
+    machines: machineRows,
+    tasks: taskRows,
+    overtimeEntries: overtimeRows,
     materials: materialRows,
     incidents: incidentRows,
-    attachments: (attachmentsRes.data ?? []) as AttachmentRow[],
+    attachments: attachmentRows,
   });
+
+  return {
+    ...assembled,
+    loadedYear: targetYear,
+    includeAllYears,
+  };
+}
+
+export async function fetchWorkTasksForPeriodFromSupabase(options: {
+  year?: number;
+  beforeYear?: number;
+}): Promise<WorkTask[] | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  let query = client
+    .from('work_tasks')
+    .select(WORK_TASK_SELECT_COLUMNS)
+    .order('created_date', { ascending: false });
+
+  if (typeof options.year === 'number') {
+    const { startIso, nextYearStartIso } = getYearDateRange(options.year);
+    query = query.or(
+      `and(created_date.gte.${startIso},created_date.lt.${nextYearStartIso}),and(target_date.gte.${startIso},target_date.lt.${nextYearStartIso})`
+    );
+  } else if (typeof options.beforeYear === 'number') {
+    const { startIso } = getYearDateRange(options.beforeYear);
+    query = query.or(
+      `created_date.lt.${startIso},target_date.lt.${startIso}`
+    );
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    throw new Error(
+      formatSupabaseError(error, 'Không thể tải công việc các năm trước từ Supabase')
+    );
+  }
+
+  const taskRows = (data ?? []) as unknown as WorkTaskRow[];
+  const attachmentRows = await fetchAttachmentsForIds(
+    client,
+    taskRows.map((t) => t.id),
+    []
+  );
+  const attMap = new Map<string, AttachmentItem[]>();
+  for (const row of attachmentRows) {
+    if (!row.task_id) continue;
+    const list = attMap.get(row.task_id) ?? [];
+    list.push(mapAttachmentFromRow(row));
+    attMap.set(row.task_id, list);
+  }
+
+  return taskRows.map((row) => mapTaskFromRow(row, attMap.get(row.id) ?? []));
+}
+
+export async function fetchIncidentsForPeriodFromSupabase(options: {
+  year?: number;
+  beforeYear?: number;
+}): Promise<IncidentEntry[] | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  const incidentRows = await selectIncidentRowsResilient(
+    client,
+    (q) => {
+      if (typeof options.year === 'number') {
+        const { startIso, nextYearStartIso } = getYearDateRange(options.year);
+        return q.gte('occurred_at', startIso).lt('occurred_at', nextYearStartIso);
+      }
+      if (typeof options.beforeYear === 'number') {
+        const { startIso } = getYearDateRange(options.beforeYear);
+        return q.lt('occurred_at', startIso);
+      }
+      return q;
+    },
+    'Không thể tải nhật ký sự cố các năm trước từ Supabase'
+  );
+
+  const attachmentRows = await fetchAttachmentsForIds(
+    client,
+    [],
+    incidentRows.map((inc) => inc.id)
+  );
+  const attMap = new Map<string, AttachmentItem[]>();
+  for (const row of attachmentRows) {
+    if (!row.incident_id) continue;
+    const list = attMap.get(row.incident_id) ?? [];
+    list.push(mapAttachmentFromRow(row));
+    attMap.set(row.incident_id, list);
+  }
+
+  return incidentRows.map((row) =>
+    mapIncidentFromRow(row, attMap.get(row.id) ?? [])
+  );
+}
+
+export async function fetchOvertimeForPeriodFromSupabase(options: {
+  year?: number;
+  beforeYear?: number;
+}): Promise<OvertimeEntry[] | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  const rows = await selectOvertimeRowsResilient(
+    client,
+    (q) => {
+      if (typeof options.year === 'number') {
+        const { startIso, nextYearStartIso } = getYearDateRange(options.year);
+        return q.gte('overtime_date', startIso).lt('overtime_date', nextYearStartIso);
+      }
+      if (typeof options.beforeYear === 'number') {
+        const { startIso } = getYearDateRange(options.beforeYear);
+        return q.lt('overtime_date', startIso);
+      }
+      return q;
+    },
+    'Không thể tải dữ liệu tăng ca các năm trước từ Supabase'
+  );
+
+  return rows.map(mapOvertimeFromRow);
 }
 
 export interface PreparedSupabaseRows {
@@ -1353,7 +1922,7 @@ export function extractMissingMemberColumn(err: unknown): string | null {
   if (pgrstMatch?.[1]) return pgrstMatch[1];
 
   const pgMatch = combined.match(
-    /column ["']?([a-zA-Z0-9_]+)["']? of relation ["']?team_members["']? does not exist/i
+    /column (?:(?:["']?team_members["']?\.)+)?["']?([a-zA-Z0-9_]+)["']?(?: of relation ["']?team_members["']?)? does not exist/i
   );
   if (pgMatch?.[1]) return pgMatch[1];
 
@@ -1377,7 +1946,10 @@ export function buildMemberFallbackMeta(
   if (skippedCols.has('email')) meta.email = member.email;
   if (skippedCols.has('phone')) meta.phone = member.phone;
   if (skippedCols.has('address')) meta.address = member.address;
-  if (skippedCols.has('avatar_url')) meta.avatarUrl = member.avatarUrl;
+  if (skippedCols.has('avatar_url')) {
+    const safeAvatar = sanitizeSafeExternalUrl(member.avatarUrl);
+    if (safeAvatar) meta.avatarUrl = safeAvatar;
+  }
   if (skippedCols.has('avatar_color')) meta.avatarColor = member.avatarColor;
   if (skippedCols.has('ui_preferences') && member.uiPreferences) {
     meta.uiPreferences = normalizeUiPreferences(member.uiPreferences);
@@ -1810,15 +2382,42 @@ export async function syncUpdateMemberPassword(
   return result.mode;
 }
 
-export async function syncUpsertMachine(machine: MachineProject): Promise<void> {
+export async function syncUpsertMachine(
+  machine: MachineProject
+): Promise<MachineProject> {
   const client = getSupabaseClient();
-  if (!client) return;
-  const { error } = await client
+  if (!client) return machine;
+  const row = mapMachineToRow(machine);
+  const cols = getMachineSelectColumnsString();
+  const { data, error } = await client
     .from('machines')
-    .upsert(mapMachineToRow(machine), { onConflict: 'id' });
+    .upsert(row, { onConflict: 'id' })
+    .select(cols)
+    .single();
   if (error) {
+    const missingCol = extractMissingColumnNameFromError(error);
+    if (missingCol === 'updated_at' && cols !== MACHINE_BASE_SELECT_COLUMNS) {
+      detectedMachineHasUpdatedAtCol = false;
+      const retry = await client
+        .from('machines')
+        .upsert(row, { onConflict: 'id' })
+        .select(MACHINE_BASE_SELECT_COLUMNS)
+        .single();
+      if (retry.error) {
+        throw new Error(formatSupabaseError(retry.error, 'Lỗi lưu máy/dự án lên Supabase'));
+      }
+      return retry.data
+        ? mapMachineFromRow(retry.data as unknown as MachineRow)
+        : machine;
+    }
     throw new Error(formatSupabaseError(error, 'Lỗi lưu máy/dự án lên Supabase'));
   }
+  if (cols === MACHINE_SELECT_COLUMNS) {
+    detectedMachineHasUpdatedAtCol = true;
+  }
+  return data
+    ? mapMachineFromRow(data as unknown as MachineRow)
+    : machine;
 }
 
 export async function syncDeleteMachine(machineId: string): Promise<void> {
@@ -1830,12 +2429,14 @@ export async function syncDeleteMachine(machineId: string): Promise<void> {
   }
 }
 
-export async function syncUpsertTask(task: WorkTask): Promise<void> {
+export async function syncUpsertTask(task: WorkTask): Promise<WorkTask> {
   const client = getSupabaseClient();
-  if (!client) return;
-  const { error: taskError } = await client
+  if (!client) return task;
+  const { data: savedTaskRow, error: taskError } = await client
     .from('work_tasks')
-    .upsert(mapTaskToRow(task), { onConflict: 'id' });
+    .upsert(mapTaskToRow(task), { onConflict: 'id' })
+    .select(WORK_TASK_SELECT_COLUMNS)
+    .single();
   if (taskError) {
     throw new Error(formatSupabaseError(taskError, 'Lỗi lưu công việc lên Supabase'));
   }
@@ -1850,20 +2451,39 @@ export async function syncUpsertTask(task: WorkTask): Promise<void> {
     );
   }
 
+  let savedAttachments = task.attachments;
   if (task.attachments.length > 0) {
-    const { error: insAttError } = await client
+    const { data: insAttData, error: insAttError } = await client
       .from('attachments')
       .insert(
         task.attachments.map((att) =>
           mapAttachmentToRow(att, { taskId: task.id })
         )
-      );
+      )
+      .select(ATTACHMENT_SELECT_COLUMNS);
     if (insAttError) {
       throw new Error(
         formatSupabaseError(insAttError, 'Lỗi lưu file đính kèm lên Supabase')
       );
     }
+    if (Array.isArray(insAttData)) {
+      savedAttachments = (insAttData as unknown as AttachmentRow[]).map(
+        mapAttachmentFromRow
+      );
+    }
   }
+
+  if (!savedTaskRow) return task;
+  const mapped = mapTaskFromRow(
+    savedTaskRow as unknown as WorkTaskRow,
+    savedAttachments
+  );
+  return {
+    ...mapped,
+    ...(task.assigneeIds && task.assigneeIds.length > 0
+      ? { assigneeIds: task.assigneeIds }
+      : {}),
+  };
 }
 
 export async function syncDeleteTask(taskId: string): Promise<void> {
@@ -1875,9 +2495,11 @@ export async function syncDeleteTask(taskId: string): Promise<void> {
   }
 }
 
-export async function syncUpsertOvertime(entry: OvertimeEntry): Promise<void> {
+export async function syncUpsertOvertime(
+  entry: OvertimeEntry
+): Promise<OvertimeEntry> {
   const client = getSupabaseClient();
-  if (!client) return;
+  if (!client) return entry;
 
   if (!entry.memberId || typeof entry.memberId !== 'string' || !entry.memberId.trim()) {
     throw new Error('Chưa chọn nhân sự tăng ca.');
@@ -1892,17 +2514,44 @@ export async function syncUpsertOvertime(entry: OvertimeEntry): Promise<void> {
     hours: Number(h.toFixed(2)),
   };
 
-  const { error } = await client
+  const row = mapOvertimeToRow(sanitizedEntry);
+  const cols = getOvertimeSelectColumnsString();
+  const { data, error } = await client
     .from('overtime_entries')
-    .upsert(mapOvertimeToRow(sanitizedEntry), { onConflict: 'id' });
+    .upsert(row, { onConflict: 'id' })
+    .select(cols)
+    .single();
   if (error) {
+    const missingCol = extractMissingColumnNameFromError(error);
+    if (missingCol === 'created_at' && cols !== OVERTIME_BASE_SELECT_COLUMNS) {
+      detectedOvertimeHasCreatedAtCol = false;
+      const retry = await client
+        .from('overtime_entries')
+        .upsert(row, { onConflict: 'id' })
+        .select(OVERTIME_BASE_SELECT_COLUMNS)
+        .single();
+      if (retry.error) {
+        throw new Error(formatSupabaseError(retry.error, 'Lỗi lưu giờ tăng ca lên Supabase'));
+      }
+      return retry.data
+        ? mapOvertimeFromRow(retry.data as unknown as OvertimeRow)
+        : sanitizedEntry;
+    }
     throw new Error(formatSupabaseError(error, 'Lỗi lưu giờ tăng ca lên Supabase'));
   }
+  if (cols === OVERTIME_SELECT_COLUMNS) {
+    detectedOvertimeHasCreatedAtCol = true;
+  }
+  return data
+    ? mapOvertimeFromRow(data as unknown as OvertimeRow)
+    : sanitizedEntry;
 }
 
-export async function syncUpsertOvertimeBatch(entries: OvertimeEntry[]): Promise<void> {
+export async function syncUpsertOvertimeBatch(
+  entries: OvertimeEntry[]
+): Promise<OvertimeEntry[]> {
   const client = getSupabaseClient();
-  if (!client || entries.length === 0) return;
+  if (!client || entries.length === 0) return entries;
 
   // Lọc và chuẩn hóa dữ liệu:
   // 1. Tự động bỏ qua các dòng trống chưa có thông tin nhân viên hoặc giờ công.
@@ -1920,16 +2569,38 @@ export async function syncUpsertOvertimeBatch(entries: OvertimeEntry[]): Promise
     }));
 
   if (validEntries.length === 0) {
-    return;
+    return [];
   }
 
   const rows = validEntries.map(mapOvertimeToRow);
-  const { error } = await client
+  const cols = getOvertimeSelectColumnsString();
+  const { data, error } = await client
     .from('overtime_entries')
-    .upsert(rows, { onConflict: 'id' });
+    .upsert(rows, { onConflict: 'id' })
+    .select(cols);
   if (error) {
+    const missingCol = extractMissingColumnNameFromError(error);
+    if (missingCol === 'created_at' && cols !== OVERTIME_BASE_SELECT_COLUMNS) {
+      detectedOvertimeHasCreatedAtCol = false;
+      const retry = await client
+        .from('overtime_entries')
+        .upsert(rows, { onConflict: 'id' })
+        .select(OVERTIME_BASE_SELECT_COLUMNS);
+      if (retry.error) {
+        throw new Error(formatSupabaseError(retry.error, 'Lỗi lưu danh sách tăng ca lên Supabase'));
+      }
+      return Array.isArray(retry.data)
+        ? (retry.data as unknown as OvertimeRow[]).map(mapOvertimeFromRow)
+        : validEntries;
+    }
     throw new Error(formatSupabaseError(error, 'Lỗi lưu danh sách tăng ca lên Supabase'));
   }
+  if (cols === OVERTIME_SELECT_COLUMNS) {
+    detectedOvertimeHasCreatedAtCol = true;
+  }
+  return Array.isArray(data)
+    ? (data as unknown as OvertimeRow[]).map(mapOvertimeFromRow)
+    : validEntries;
 }
 
 export async function syncDeleteOvertime(entryId: string): Promise<void> {
@@ -2060,9 +2731,10 @@ const OPTIONAL_MATERIAL_COLUMNS = new Set([
   'name_cn',
   'supplier_link',
   'supplier',
+  'updated_at',
 ]);
 
-let detectedMaterialHasSupplierCol: boolean | null = null;
+let detectedMaterialHasSupplierCol: boolean | null = false;
 let detectedIncidentHasSeverityCol: boolean | null = null;
 
 export function isMissingIncidentSeverityColumnError(
@@ -2083,8 +2755,8 @@ async function upsertIncidentRowsResilient(
   validMachineIds: Set<string> | undefined,
   validMemberIds: Set<string> | undefined,
   contextMessage: string
-): Promise<void> {
-  if (entries.length === 0) return;
+): Promise<IncidentRow[]> {
+  if (entries.length === 0) return [];
 
   const includeSeverity = detectedIncidentHasSeverityCol !== false;
   const rows = entries.map((entry) =>
@@ -2093,15 +2765,20 @@ async function upsertIncidentRowsResilient(
     })
   );
 
-  const { error } = await client
+  const selectCols = includeSeverity
+    ? INCIDENT_WITH_SEVERITY_SELECT_COLUMNS
+    : INCIDENT_BASE_SELECT_COLUMNS;
+
+  const { data, error } = await client
     .from('incidents')
-    .upsert(rows, { onConflict: 'id' });
+    .upsert(rows, { onConflict: 'id' })
+    .select(selectCols);
 
   if (!error) {
     if (includeSeverity) {
       detectedIncidentHasSeverityCol = true;
     }
-    return;
+    return (data ?? []) as unknown as IncidentRow[];
   }
 
   const info = extractSupabaseErrorInfo(error);
@@ -2112,13 +2789,14 @@ async function upsertIncidentRowsResilient(
         includeSeverityCol: false,
       })
     );
-    const { error: fallbackError } = await client
+    const { data: fallbackData, error: fallbackError } = await client
       .from('incidents')
-      .upsert(fallbackRows, { onConflict: 'id' });
+      .upsert(fallbackRows, { onConflict: 'id' })
+      .select(INCIDENT_BASE_SELECT_COLUMNS);
     if (fallbackError) {
       throw new Error(formatSupabaseError(fallbackError, contextMessage));
     }
-    return;
+    return (fallbackData ?? []) as unknown as IncidentRow[];
   }
 
   throw new Error(formatSupabaseError(error, contextMessage));
@@ -2127,11 +2805,7 @@ async function upsertIncidentRowsResilient(
 export function extractMissingMaterialColumn(
   info: SupabaseRawErrorInfo
 ): string | null {
-  const combined = `${info.message} ${info.details} ${info.hint}`;
-  const match = combined.match(
-    /Could not find the ['"]?([a-zA-Z0-9_]+)['"]? column|column ['"]?([a-zA-Z0-9_]+)['"]?(?: of relation ['"]?[a-zA-Z0-9_.]+['"]?)? does not exist/i
-  );
-  const col = (match?.[1] || match?.[2] || '').trim().toLowerCase();
+  const col = extractMissingColumnNameFromError(info);
   if (col && OPTIONAL_MATERIAL_COLUMNS.has(col)) {
     return col;
   }
@@ -2141,6 +2815,7 @@ export function extractMissingMaterialColumn(
 export interface MaterialUpsertResult {
   skippedColumns: string[];
   droppedNonEmptyColumns: string[];
+  items?: MaterialItem[];
 }
 
 export function stripColumnsFromMaterialRows(
@@ -2163,36 +2838,41 @@ async function upsertMaterialRowsResilient(
   rows: Omit<MaterialRow, 'updated_at'>[],
   errorContext: string
 ): Promise<MaterialUpsertResult> {
-  const skippedSet = new Set<string>();
+  const skippedSet = new Set<string>(skippedSelectMaterialCols);
   const droppedNonEmptySet = new Set<string>();
 
-  if (detectedMaterialHasSupplierCol === false) {
+  if (detectedMaterialHasSupplierCol !== true) {
     skippedSet.add('supplier');
   }
 
   const enrichedRows: Omit<MaterialRow, 'updated_at'>[] = rows.map((r) => ({
     ...r,
-    ...(detectedMaterialHasSupplierCol !== false
+    ...(detectedMaterialHasSupplierCol === true && !skippedSet.has('supplier')
       ? { supplier: r.supplier ?? r.supplier_link ?? null }
       : {}),
   }));
 
-  for (let attempt = 0; attempt <= OPTIONAL_MATERIAL_COLUMNS.size; attempt++) {
+  for (let attempt = 0; attempt <= OPTIONAL_MATERIAL_COLUMNS.size + 1; attempt++) {
     const payload =
       skippedSet.size > 0
         ? stripColumnsFromMaterialRows(enrichedRows, skippedSet)
         : enrichedRows;
-    const { error } = await client
+    const selectCols = MATERIAL_SELECT_COLUMNS.filter(
+      (col) => !skippedSet.has(col)
+    ).join(', ');
+    const { data, error } = await client
       .from('materials')
-      .upsert(payload, { onConflict: 'id' });
+      .upsert(payload, { onConflict: 'id' })
+      .select(selectCols);
 
     if (!error) {
-      if (!skippedSet.has('supplier')) {
-        detectedMaterialHasSupplierCol = true;
-      }
+      const savedItems = Array.isArray(data)
+        ? (data as unknown as MaterialRow[]).map(mapMaterialFromRow)
+        : undefined;
       return {
-        skippedColumns: Array.from(skippedSet),
+        skippedColumns: Array.from(skippedSet).filter((c) => c !== 'supplier'),
         droppedNonEmptyColumns: Array.from(droppedNonEmptySet),
+        items: savedItems,
       };
     }
 
@@ -2200,7 +2880,6 @@ async function upsertMaterialRowsResilient(
     const missingCol = extractMissingMaterialColumn(info);
     if (missingCol && !skippedSet.has(missingCol)) {
       if (missingCol === 'supplier') {
-        // Cột supplier chỉ là cột dự phòng song song với supplier_link
         detectedMaterialHasSupplierCol = false;
       } else {
         const hadNonEmpty = enrichedRows.some((r) => {
@@ -2212,6 +2891,9 @@ async function upsertMaterialRowsResilient(
         }
       }
       skippedSet.add(missingCol);
+      if (OPTIONAL_SELECT_MATERIAL_COLS.has(missingCol)) {
+        skippedSelectMaterialCols.add(missingCol);
+      }
       continue;
     }
 
@@ -2219,7 +2901,7 @@ async function upsertMaterialRowsResilient(
   }
 
   return {
-    skippedColumns: Array.from(skippedSet),
+    skippedColumns: Array.from(skippedSet).filter((c) => c !== 'supplier'),
     droppedNonEmptyColumns: Array.from(droppedNonEmptySet),
   };
 }
@@ -2228,7 +2910,9 @@ export async function syncUpsertMaterial(
   item: MaterialItem
 ): Promise<MaterialUpsertResult> {
   const client = getSupabaseClient();
-  if (!client) return { skippedColumns: [], droppedNonEmptyColumns: [] };
+  if (!client) {
+    return { skippedColumns: [], droppedNonEmptyColumns: [], items: [item] };
+  }
   return upsertMaterialRowsResilient(
     client,
     [mapMaterialToRow(item)],
@@ -2241,7 +2925,7 @@ export async function syncUpsertMaterialBatch(
 ): Promise<MaterialUpsertResult> {
   const client = getSupabaseClient();
   if (!client || items.length === 0) {
-    return { skippedColumns: [], droppedNonEmptyColumns: [] };
+    return { skippedColumns: [], droppedNonEmptyColumns: [], items };
   }
   const rows = items.map((item) => mapMaterialToRow(item));
   return upsertMaterialRowsResilient(
@@ -2269,34 +2953,11 @@ export async function syncOverwriteMaterialLinksBatch(
     };
   }
 
-  let includeSupplierMirror = detectedMaterialHasSupplierCol !== false;
-
-  const buildPatch = (link: string) =>
-    includeSupplierMirror
-      ? { supplier_link: link, supplier: link }
-      : { supplier_link: link };
-
-  // Thăm dò dòng đầu tiên để phát hiện xem bảng có cột supplier song song hay thiếu supplier_link
   const first = cleanUpdates[0];
-  let firstRes = await client
+  const firstRes = await client
     .from('materials')
-    .update(buildPatch(first.supplierLink))
+    .update({ supplier_link: first.supplierLink })
     .eq('id', first.id);
-
-  if (firstRes.error) {
-    const info = extractSupabaseErrorInfo(firstRes.error);
-    const missingCol = extractMissingMaterialColumn(info);
-    if (missingCol === 'supplier') {
-      detectedMaterialHasSupplierCol = false;
-      includeSupplierMirror = false;
-      firstRes = await client
-        .from('materials')
-        .update({ supplier_link: first.supplierLink })
-        .eq('id', first.id);
-    }
-  } else if (includeSupplierMirror) {
-    detectedMaterialHasSupplierCol = true;
-  }
 
   if (firstRes.error) {
     throw new MaterialSyncError(
@@ -2313,7 +2974,7 @@ export async function syncOverwriteMaterialLinksBatch(
       chunk.map((entry) =>
         client
           .from('materials')
-          .update(buildPatch(entry.supplierLink))
+          .update({ supplier_link: entry.supplierLink })
           .eq('id', entry.id)
       )
     );
@@ -2433,10 +3094,12 @@ export async function syncDeleteMaterial(itemId: string): Promise<void> {
   }
 }
 
-export async function syncUpsertIncident(entry: IncidentEntry): Promise<void> {
+export async function syncUpsertIncident(
+  entry: IncidentEntry
+): Promise<IncidentEntry> {
   const client = getSupabaseClient();
-  if (!client) return;
-  await upsertIncidentRowsResilient(
+  if (!client) return entry;
+  const savedRows = await upsertIncidentRowsResilient(
     client,
     [entry],
     undefined,
@@ -2454,20 +3117,32 @@ export async function syncUpsertIncident(entry: IncidentEntry): Promise<void> {
     );
   }
 
+  let savedAttachments = entry.attachments;
   if (entry.attachments.length > 0) {
-    const { error: insAttError } = await client
+    const { data: insAttData, error: insAttError } = await client
       .from('attachments')
       .insert(
         entry.attachments.map((att) =>
           mapAttachmentToRow(att, { incidentId: entry.id })
         )
-      );
+      )
+      .select(ATTACHMENT_SELECT_COLUMNS);
     if (insAttError) {
       throw new Error(
         formatSupabaseError(insAttError, 'Lỗi lưu file sự cố lên Supabase')
       );
     }
+    if (Array.isArray(insAttData)) {
+      savedAttachments = (insAttData as unknown as AttachmentRow[]).map(
+        mapAttachmentFromRow
+      );
+    }
   }
+
+  if (savedRows.length > 0) {
+    return mapIncidentFromRow(savedRows[0], savedAttachments);
+  }
+  return { ...entry, attachments: savedAttachments };
 }
 
 export async function syncDeleteIncident(entryId: string): Promise<void> {
@@ -2743,49 +3418,160 @@ function isMissingColumnOrderError(err: unknown): boolean {
   );
 }
 
-export async function fetchAuditLogsFromSupabase(
+const AUDIT_SELECT_BASE_COLS = [
+  'id',
+  'created_at',
+  'timestamp',
+  'user_name',
+  'user_role',
+  'action',
+  'entity_type',
+  'machine_name',
+  'details',
+] as const;
+
+const skippedAuditSelectCols = new Set<string>(['timestamp']);
+let detectedAuditTimestampCol: 'created_at' | 'timestamp' | null = 'created_at';
+
+function getAuditSelectColumnsString(): string {
+  return AUDIT_SELECT_BASE_COLS.filter(
+    (col) => !skippedAuditSelectCols.has(col)
+  ).join(', ');
+}
+
+function extractMissingAuditColumn(err: unknown): string | null {
+  const col = extractMissingColumnNameFromError(err);
+  if (
+    col &&
+    ['created_at', 'timestamp', 'user_role', 'machine_name'].includes(col)
+  ) {
+    return col;
+  }
+  return null;
+}
+
+export async function fetchAuditLogsPageFromSupabase(
   members: TeamMember[] = [],
-  limit = 500
-): Promise<AuditLogEntry[] | null> {
+  options?: {
+    daysBack?: number;
+    limit?: number;
+    beforeTimestamp?: string;
+    startDate?: string;
+    endDate?: string;
+    includeAll?: boolean;
+  }
+): Promise<AuditLogPageResult | null> {
   const client = getSupabaseClient();
   if (!client) return null;
 
-  let { data, error } = await client
-    .from('audit_logs')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(limit);
+  const daysBack = options?.daysBack ?? DEFAULT_AUDIT_DAYS_BACK;
+  const limit = options?.limit ?? DEFAULT_AUDIT_PAGE_LIMIT;
+  const includeAll = Boolean(options?.includeAll);
+  const fetchLimit = limit + 1;
 
-  // Fallback linh hoạt nếu bảng sử dụng cột timestamp thay vì created_at
-  if (error && isMissingColumnOrderError(error)) {
-    const byTimestamp = await client
+  for (let attempt = 0; attempt < 6; attempt++) {
+    let query = client
       .from('audit_logs')
-      .select('*')
-      .order('timestamp', { ascending: false })
-      .limit(limit);
-    data = byTimestamp.data;
-    error = byTimestamp.error;
+      .select(getAuditSelectColumnsString());
 
-    if (error && isMissingColumnOrderError(error)) {
-      const unordered = await client
-        .from('audit_logs')
-        .select('*')
-        .limit(limit);
-      data = unordered.data;
-      error = unordered.error;
+    const tsCol = detectedAuditTimestampCol;
+    if (tsCol) {
+      if (!includeAll && !options?.beforeTimestamp && !options?.startDate) {
+        query = query.gte(tsCol, getAuditCutoffIso(daysBack));
+      }
+      if (options?.startDate) {
+        query = query.gte(tsCol, `${options.startDate}T00:00:00.000Z`);
+      }
+      if (options?.endDate) {
+        query = query.lte(tsCol, `${options.endDate}T23:59:59.999Z`);
+      }
+      if (options?.beforeTimestamp) {
+        query = query.lt(tsCol, options.beforeTimestamp);
+      }
+      query = query.order(tsCol, { ascending: false });
     }
-  }
 
-  if (error) {
+    const { data, error } = await query.limit(fetchLimit);
+
+    if (!error) {
+      const rawRows = (data ?? []) as unknown as AuditLogRow[];
+      const hasMore = rawRows.length > limit;
+      const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
+      const logs = pageRows
+        .map((row) => mapAuditLogFromRow(row, members))
+        .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+      const oldestTimestamp =
+        logs.length > 0 ? logs[logs.length - 1].timestamp : null;
+
+      return {
+        logs,
+        hasMore,
+        oldestTimestamp,
+        includeAll,
+      };
+    }
+
+    const missingCol = extractMissingAuditColumn(error);
+    if (missingCol) {
+      if (missingCol === 'created_at') {
+        skippedAuditSelectCols.add('created_at');
+        if (detectedAuditTimestampCol === 'created_at') {
+          skippedAuditSelectCols.delete('timestamp');
+          detectedAuditTimestampCol = 'timestamp';
+        }
+        continue;
+      }
+      if (missingCol === 'timestamp') {
+        skippedAuditSelectCols.add('timestamp');
+        if (detectedAuditTimestampCol === 'timestamp') {
+          detectedAuditTimestampCol = null;
+        }
+        continue;
+      }
+      if (!skippedAuditSelectCols.has(missingCol)) {
+        skippedAuditSelectCols.add(missingCol);
+        continue;
+      }
+    }
+
+    if (isMissingColumnOrderError(error)) {
+      if (detectedAuditTimestampCol === 'created_at') {
+        skippedAuditSelectCols.add('created_at');
+        skippedAuditSelectCols.delete('timestamp');
+        detectedAuditTimestampCol = 'timestamp';
+        continue;
+      }
+      if (detectedAuditTimestampCol === 'timestamp') {
+        skippedAuditSelectCols.add('timestamp');
+        detectedAuditTimestampCol = null;
+        continue;
+      }
+    }
+
     throw new AuditLogSyncError(
       'Không thể tải lịch sử thay đổi (audit_logs) từ Supabase',
       extractSupabaseErrorInfo(error)
     );
   }
 
-  return ((data ?? []) as AuditLogRow[])
-    .map((row) => mapAuditLogFromRow(row, members))
-    .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  return {
+    logs: [],
+    hasMore: false,
+    oldestTimestamp: null,
+    includeAll,
+  };
+}
+
+export async function fetchAuditLogsFromSupabase(
+  members: TeamMember[] = [],
+  limit = DEFAULT_AUDIT_PAGE_LIMIT,
+  daysBack = DEFAULT_AUDIT_DAYS_BACK
+): Promise<AuditLogEntry[] | null> {
+  const page = await fetchAuditLogsPageFromSupabase(members, {
+    limit,
+    daysBack,
+  });
+  return page ? page.logs : null;
 }
 
 export async function insertAuditLogToSupabase(
@@ -2796,11 +3582,32 @@ export async function insertAuditLogToSupabase(
   if (!client) return null;
 
   const payload = mapAuditLogToInsertPayload(entry);
+  let selectCols = getAuditSelectColumnsString();
+
   let { data, error } = await client
     .from('audit_logs')
     .insert(payload)
-    .select('*')
+    .select(selectCols)
     .single();
+
+  if (error && isMissingColumnOrderError(error)) {
+    const missingCol = extractMissingAuditColumn(error);
+    if (missingCol) {
+      skippedAuditSelectCols.add(missingCol);
+      if (missingCol === 'created_at') {
+        skippedAuditSelectCols.delete('timestamp');
+        detectedAuditTimestampCol = 'timestamp';
+      }
+      selectCols = getAuditSelectColumnsString();
+      const retrySelect = await client
+        .from('audit_logs')
+        .insert(payload)
+        .select(selectCols)
+        .single();
+      data = retrySelect.data;
+      error = retrySelect.error;
+    }
+  }
 
   // Dự phòng trường hợp cột id trong Supabase chưa đặt DEFAULT gen_random_uuid()
   if (
@@ -2811,7 +3618,7 @@ export async function insertAuditLogToSupabase(
     const retryRes = await client
       .from('audit_logs')
       .insert(retryPayload)
-      .select('*')
+      .select(selectCols)
       .single();
     data = retryRes.data;
     error = retryRes.error;
@@ -2824,15 +3631,121 @@ export async function insertAuditLogToSupabase(
     );
   }
 
-  return data ? mapAuditLogFromRow(data as AuditLogRow, members) : null;
+  return data ? mapAuditLogFromRow(data as unknown as AuditLogRow, members) : null;
+}
+
+/**
+ * Pure helpers để cập nhật từng bản ghi Realtime (delta update) vào state React
+ * mà không cần tải lại toàn bộ bảng từ Supabase.
+ */
+export function applyAttachmentRealtimeToTasks(
+  prevTasks: readonly WorkTask[],
+  eventType: SupabaseRealtimeEventType,
+  newRow: Partial<AttachmentRow> | null,
+  oldRow: Partial<AttachmentRow> | null
+): WorkTask[] {
+  const upperEvent = String(eventType || '').toUpperCase();
+  if (upperEvent === 'DELETE') {
+    const deletedId = oldRow?.id ? String(oldRow.id) : '';
+    if (!deletedId) return [...prevTasks];
+    let changed = false;
+    const next = prevTasks.map((task) => {
+      if (!task.attachments.some((att) => att.id === deletedId)) return task;
+      changed = true;
+      return {
+        ...task,
+        attachments: task.attachments.filter((att) => att.id !== deletedId),
+      };
+    });
+    return changed ? next : [...prevTasks];
+  }
+
+  if (!newRow || !newRow.id || !newRow.task_id) {
+    return [...prevTasks];
+  }
+
+  const mappedAtt = mapAttachmentFromRow(newRow as AttachmentRow);
+  const targetTaskId = String(newRow.task_id);
+  let changed = false;
+  const next = prevTasks.map((task) => {
+    if (task.id !== targetTaskId) return task;
+    changed = true;
+    return {
+      ...task,
+      attachments: upsertRecordById(task.attachments, mappedAtt, 'end'),
+    };
+  });
+  return changed ? next : [...prevTasks];
+}
+
+export function applyAttachmentRealtimeToIncidents(
+  prevIncidents: readonly IncidentEntry[],
+  eventType: SupabaseRealtimeEventType,
+  newRow: Partial<AttachmentRow> | null,
+  oldRow: Partial<AttachmentRow> | null
+): IncidentEntry[] {
+  const upperEvent = String(eventType || '').toUpperCase();
+  if (upperEvent === 'DELETE') {
+    const deletedId = oldRow?.id ? String(oldRow.id) : '';
+    if (!deletedId) return [...prevIncidents];
+    let changed = false;
+    const next = prevIncidents.map((inc) => {
+      if (!inc.attachments.some((att) => att.id === deletedId)) return inc;
+      changed = true;
+      return {
+        ...inc,
+        attachments: inc.attachments.filter((att) => att.id !== deletedId),
+      };
+    });
+    return changed ? next : [...prevIncidents];
+  }
+
+  if (!newRow || !newRow.id || !newRow.incident_id) {
+    return [...prevIncidents];
+  }
+
+  const mappedAtt = mapAttachmentFromRow(newRow as AttachmentRow);
+  const targetIncidentId = String(newRow.incident_id);
+  let changed = false;
+  const next = prevIncidents.map((inc) => {
+    if (inc.id !== targetIncidentId) return inc;
+    changed = true;
+    return {
+      ...inc,
+      attachments: upsertRecordById(inc.attachments, mappedAtt, 'end'),
+    };
+  });
+  return changed ? next : [...prevIncidents];
+}
+
+export function applyRealtimeChangeToAuditLogs(
+  prevLogs: readonly AuditLogEntry[],
+  event: SupabaseRealtimeChangeEvent,
+  members: TeamMember[] = [],
+  maxItems = 500
+): AuditLogEntry[] {
+  const upperEvent = String(event.eventType || '').toUpperCase();
+  if (upperEvent === 'DELETE') {
+    const oldId = event.oldRow?.id ? String(event.oldRow.id) : '';
+    if (!oldId) return [...prevLogs];
+    return removeRecordById(prevLogs, oldId);
+  }
+  if (!event.newRow) return [...prevLogs];
+  const mapped = mapAuditLogFromRow(
+    event.newRow as unknown as AuditLogRow,
+    members
+  );
+  return upsertRecordById(prevLogs, mapped, 'start')
+    .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+    .slice(0, maxItems);
 }
 
 /**
  * Đăng ký kênh Realtime Supabase lắng nghe toàn bộ thay đổi (INSERT, UPDATE, DELETE)
- * trên các bảng dữ liệu chính và audit_logs để đồng bộ đa thiết bị.
+ * và truyền trực tiếp bản ghi thay đổi (payload.new / payload.old) về UI để cập nhật Delta.
  */
 export function subscribeToSupabaseRealtime(
-  onTableChange: (table: string) => void
+  onTableChange: (event: SupabaseRealtimeChangeEvent) => void
 ): () => void {
   const client = getSupabaseClient();
   if (!client) return () => {};
@@ -2854,19 +3767,30 @@ export function subscribeToSupabaseRealtime(
       'postgres_changes',
       { event: '*', schema: 'public', table: tableName },
       (payload) => {
-        console.log(
-          `[Supabase Realtime] Bảng "${tableName}" có thay đổi (${payload.eventType}):`,
-          payload
-        );
-        onTableChange(tableName);
+        const rawNew =
+          payload.new &&
+          typeof payload.new === 'object' &&
+          Object.keys(payload.new).length > 0
+            ? (payload.new as Record<string, unknown>)
+            : null;
+        const rawOld =
+          payload.old &&
+          typeof payload.old === 'object' &&
+          Object.keys(payload.old).length > 0
+            ? (payload.old as Record<string, unknown>)
+            : null;
+        onTableChange({
+          table: tableName,
+          eventType: payload.eventType,
+          newRow: rawNew,
+          oldRow: rawOld,
+        });
       }
     );
   });
 
   channel.subscribe((status, err) => {
-    if (status === 'SUBSCRIBED') {
-      console.log('[Supabase Realtime] Đã kết nối kênh Realtime thành công cho 8 bảng (bao gồm audit_logs).');
-    } else if (status === 'CHANNEL_ERROR') {
+    if (status === 'CHANNEL_ERROR') {
       console.warn('[Supabase Realtime] Lỗi kênh Realtime:', err);
     }
   });

@@ -15,6 +15,10 @@ interface FilterToolbarProps {
   machines: MachineProject[];
   totalCount: number;
   filteredCount: number;
+  isSupabaseConnected?: boolean;
+  isLoadingOlderYears?: boolean;
+  hasLoadedAllYears?: boolean;
+  onLoadYearData?: (target: number | 'all') => void;
   onChangeFilter: (next: TaskFilter) => void;
   onResetFilter: () => void;
 }
@@ -30,9 +34,15 @@ export function FilterToolbar({
   machines,
   totalCount,
   filteredCount,
+  isSupabaseConnected = false,
+  isLoadingOlderYears = false,
+  hasLoadedAllYears = false,
+  onLoadYearData,
   onChangeFilter,
   onResetFilter,
 }: FilterToolbarProps) {
+  const currentYear = new Date().getFullYear();
+  const isEarlyYear = new Date().getMonth() <= 2;
   const activeTimeRange = filter.timeRange ?? DEFAULT_TIME_RANGE;
   const hasActiveFilter =
     filter.status !== 'all' ||
@@ -164,8 +174,38 @@ export function FilterToolbar({
           id="workplan-time-range"
           ariaLabel="Lọc kế hoạch công việc theo thời gian"
           value={activeTimeRange}
-          onChange={(timeRange) => onChangeFilter({ ...filter, timeRange })}
+          onChange={(timeRange) => {
+            onChangeFilter({ ...filter, timeRange });
+            if (isSupabaseConnected && onLoadYearData && !hasLoadedAllYears) {
+              if (timeRange === 'all') {
+                onLoadYearData('all');
+              } else if (timeRange === 'last_3_months' && isEarlyYear) {
+                onLoadYearData(currentYear - 1);
+              }
+            }
+          }}
         />
+
+        {isSupabaseConnected && onLoadYearData && !hasLoadedAllYears && (
+          <div className="flex items-center gap-2 text-xs text-slate-500">
+            <span>
+              {isLoadingOlderYears
+                ? 'Đang tải dữ liệu năm cũ...'
+                : `Đang tải năm ${currentYear} (+ việc chưa hoàn thành)`}
+            </span>
+            <button
+              type="button"
+              disabled={isLoadingOlderYears}
+              onClick={() => {
+                onLoadYearData('all');
+                onChangeFilter({ ...filter, timeRange: 'all' });
+              }}
+              className="px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md cursor-pointer disabled:opacity-50"
+            >
+              Tải thêm năm cũ
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );

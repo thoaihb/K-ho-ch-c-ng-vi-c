@@ -52,8 +52,13 @@ interface AuditLogViewProps {
   currentUser: TeamMember | null;
   isSupabaseConnected?: boolean;
   isLoading?: boolean;
+  isLoadingOlder?: boolean;
+  hasMoreOlder?: boolean;
+  hasLoadedAll?: boolean;
   error?: AuditLogErrorState | string | null;
   onRefresh?: () => void;
+  onLoadMoreOlder?: () => void;
+  onEnsureOlderRange?: (options?: { startDate?: string; includeAll?: boolean }) => void;
 }
 
 const INITIAL_AUDIT_FILTER: AuditFilter = {
@@ -90,8 +95,13 @@ export function AuditLogView({
   machines,
   isSupabaseConnected = false,
   isLoading = false,
+  isLoadingOlder = false,
+  hasMoreOlder = false,
+  hasLoadedAll = false,
   error = null,
   onRefresh,
+  onLoadMoreOlder,
+  onEnsureOlderRange,
 }: AuditLogViewProps) {
   const [filter, setFilter] = useState<AuditFilter>(INITIAL_AUDIT_FILTER);
   const [page, setPage] = useState<number>(1);
@@ -328,13 +338,33 @@ export function AuditLogView({
               Nhật ký thay đổi hệ thống (Audit Log)
             </h2>
             <p className="text-xs text-slate-500">
-              Hiển thị {filteredLogs.length}/{logs.length} bản ghi thao tác gần nhất
-              {isSupabaseConnected ? ' · Đồng bộ Realtime từ Supabase' : ''}
+              Hiển thị {filteredLogs.length}/{logs.length} bản ghi
+              {isSupabaseConnected
+                ? hasLoadedAll
+                  ? ' · Đã tải toàn bộ lịch sử · Đồng bộ Realtime'
+                  : ' · Mặc định 90 ngày gần nhất (tối đa 200 dòng) · Đồng bộ Realtime'
+                : ''}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isSupabaseConnected && onLoadMoreOlder && hasMoreOlder && !hasLoadedAll && (
+            <button
+              type="button"
+              onClick={onLoadMoreOlder}
+              disabled={isLoadingOlder || isLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-purple-700 bg-purple-50 border border-purple-200 hover:bg-purple-100 rounded-lg cursor-pointer disabled:opacity-50"
+            >
+              <History
+                className={`w-3.5 h-3.5 ${isLoadingOlder ? 'animate-spin' : ''}`}
+              />
+              <span>
+                {isLoadingOlder ? 'Đang tải thêm...' : 'Tải thêm lịch sử cũ'}
+              </span>
+            </button>
+          )}
+
           {isSupabaseConnected && onRefresh && (
             <button
               type="button"
@@ -542,14 +572,17 @@ export function AuditLogView({
             id="audit-time-range"
             ariaLabel="Lọc lịch sử thay đổi theo thời gian"
             value={activeTimeRange}
-            onChange={(timeRange) =>
+            onChange={(timeRange) => {
               setFilter((prev) => ({
                 ...prev,
                 timeRange,
                 startDate: '',
                 endDate: '',
-              }))
-            }
+              }));
+              if (timeRange === 'all' && onEnsureOlderRange && !hasLoadedAll) {
+                onEnsureOlderRange({ includeAll: true });
+              }
+            }}
           />
 
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
@@ -557,13 +590,17 @@ export function AuditLogView({
             <input
               type="date"
               value={filter.startDate}
-              onChange={(e) =>
+              onChange={(e) => {
+                const nextStart = e.target.value;
                 setFilter((prev) => ({
                   ...prev,
-                  startDate: e.target.value,
-                  timeRange: e.target.value ? 'all' : prev.timeRange,
-                }))
-              }
+                  startDate: nextStart,
+                  timeRange: nextStart ? 'all' : prev.timeRange,
+                }));
+                if (nextStart && onEnsureOlderRange && !hasLoadedAll) {
+                  onEnsureOlderRange({ startDate: nextStart });
+                }
+              }}
               className="h-8 px-2 text-xs font-mono border border-slate-300 rounded-md"
             />
             <span>Đến ngày:</span>
@@ -598,29 +635,44 @@ export function AuditLogView({
       {filteredLogs.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl px-6 py-12 text-center">
           <h3 className="text-sm font-semibold text-slate-900">
-            {isLoading
+            {isLoading || isLoadingOlder
               ? 'Đang tải lịch sử thay đổi từ Supabase...'
               : 'Chưa có bản ghi lịch sử phù hợp'}
           </h3>
           <p className="mt-1 text-xs text-slate-500">
             Mọi thao tác thêm, sửa, xóa, đổi trạng thái hoặc đồng bộ sẽ tự động được ghi nhận tại đây.
           </p>
-          {logs.length > 0 && activeTimeRange !== 'all' && (
-            <button
-              type="button"
-              onClick={() =>
-                setFilter((prev) => ({
-                  ...prev,
-                  timeRange: 'all',
-                  startDate: '',
-                  endDate: '',
-                }))
-              }
-              className="mt-4 px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
-            >
-              Xem tất cả thời gian ({logs.length} bản ghi)
-            </button>
-          )}
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            {logs.length > 0 && activeTimeRange !== 'all' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilter((prev) => ({
+                    ...prev,
+                    timeRange: 'all',
+                    startDate: '',
+                    endDate: '',
+                  }));
+                  if (onEnsureOlderRange && !hasLoadedAll) {
+                    onEnsureOlderRange({ includeAll: true });
+                  }
+                }}
+                className="px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
+              >
+                Xem tất cả thời gian ({logs.length} bản ghi)
+              </button>
+            )}
+            {isSupabaseConnected && onLoadMoreOlder && hasMoreOlder && !hasLoadedAll && (
+              <button
+                type="button"
+                onClick={onLoadMoreOlder}
+                disabled={isLoadingOlder}
+                className="px-3.5 py-2 text-xs font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-lg cursor-pointer disabled:opacity-50"
+              >
+                {isLoadingOlder ? 'Đang tải lịch sử cũ...' : 'Tải thêm lịch sử cũ'}
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <div className="md:bg-white md:border md:border-slate-200 md:rounded-xl md:overflow-hidden md:shadow-2xs">
@@ -758,6 +810,27 @@ export function AuditLogView({
               }
             />
           </div>
+
+          {isSupabaseConnected && onLoadMoreOlder && hasMoreOlder && !hasLoadedAll && (
+            <div className="px-4 py-3 bg-purple-50/60 border-t border-purple-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-purple-900">
+                Đang hiển thị dữ liệu 90 ngày gần nhất / đã tải {logs.length} dòng. Còn lịch sử cũ hơn trên Supabase.
+              </span>
+              <button
+                type="button"
+                onClick={onLoadMoreOlder}
+                disabled={isLoadingOlder || isLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-purple-800 bg-white border border-purple-300 hover:bg-purple-50 rounded-lg cursor-pointer disabled:opacity-50"
+              >
+                <History
+                  className={`w-3.5 h-3.5 ${isLoadingOlder ? 'animate-spin' : ''}`}
+                />
+                <span>
+                  {isLoadingOlder ? 'Đang tải thêm...' : 'Tải thêm lịch sử cũ'}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
