@@ -35,7 +35,9 @@ import {
 } from './components/MaterialsView';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { OvertimeView } from './components/OvertimeView';
+import { PersonalNotesView } from './components/PersonalNotesView';
 import { ProfileAvatarModal } from './components/ProfileAvatarModal';
+import { QuickNoteModal } from './components/QuickNoteModal';
 import { Sidebar } from './components/Sidebar';
 import { StockAdjustmentPayload } from './components/SparePartStockModal';
 import { SparePartsView } from './components/SparePartsView';
@@ -160,6 +162,22 @@ import {
   WorkTask,
   WorkspaceBackupPayload,
 } from './types/workplan';
+import type {
+  PersonalNote,
+  PersonalNoteInput,
+  TaskPrefillDraft,
+} from './types/personalNote';
+import {
+  buildTaskPrefillFromNote,
+  createPersonalNoteId,
+  deletePersonalNoteForUser,
+  fetchPersonalNotesForUser,
+  loadPersonalNotesFromStorage,
+  savePersonalNotesToStorage,
+  sortPersonalNotes,
+  toPersonalNotesErrorState,
+  upsertPersonalNoteForUser,
+} from './services/personalNotesSync';
 import {
   BomMaterialSelection,
   buildBomMaterialsForMachine,
@@ -311,6 +329,8 @@ export default function App() {
   const [taskDefaultMachineId, setTaskDefaultMachineId] = useState<
     string | undefined
   >(undefined);
+  const [taskPrefillDraft, setTaskPrefillDraft] =
+    useState<TaskPrefillDraft | null>(null);
 
   const [isMaterialModalOpen, setIsMaterialModalOpen] = useState(false);
   const [editingMaterial, setEditingMaterial] = useState<MaterialItem | null>(
@@ -441,6 +461,17 @@ export default function App() {
   const [driveUploadTrigger, setDriveUploadTrigger] = useState(0);
   const [spareQuickAddTrigger, setSpareQuickAddTrigger] = useState(0);
 
+  // Ghi chú & Bản nháp cá nhân (tách biệt tuyệt đối theo currentUser.id, chỉ lazy-load khi mở)
+  const [personalNotes, setPersonalNotes] = useState<PersonalNote[]>([]);
+  const [notesLoadedForUserId, setNotesLoadedForUserId] = useState<string | null>(
+    null
+  );
+  const [isNotesLoading, setIsNotesLoading] = useState(false);
+  const [isNotesSaving, setIsNotesSaving] = useState(false);
+  const [notesError, setNotesError] = useState<AuditLogErrorState | null>(null);
+  const [isQuickNoteOpen, setIsQuickNoteOpen] = useState(false);
+  const notesFetchSeqRef = useRef(0);
+
   // Đồng bộ định dạng ngày/giờ dùng chung ngay trong quá trình render để mọi bảng/thẻ luôn nhận giá trị mới nhất
   setActiveUiDateTimePreferences(uiPreferences);
 
@@ -536,17 +567,91 @@ export default function App() {
     [materials]
   );
 
-  // Auto-redirect nếu thành viên không có quyền xem phân mục hiện tại (riêng dashboard & settings hiển thị cá nhân luôn mở cho mọi tài khoản)
+  // Auto-redirect nếu thành viên không có quyền xem phân mục hiện tại (riêng dashboard, notes & settings hiển thị cá nhân luôn mở cho mọi tài khoản)
   useEffect(() => {
     if (!currentUser) return;
     const isAllowed =
-      activeSection === 'dashboard' || activeSection === 'settings'
+      activeSection === 'dashboard' ||
+      activeSection === 'notes' ||
+      activeSection === 'settings'
         ? true
         : hasPermission(currentUser, activeSection as ModuleKey, 'view');
     if (!isAllowed) {
       setActiveSection('dashboard');
     }
   }, [currentUser, activeSection]);
+
+  // Xóa sạch state ghi chú cũ khi đổi tài khoản hoặc đăng xuất để chống rò rỉ dữ liệu giữa các user
+  useEffect(() => {
+    notesFetchSeqRef.current += 1;
+    setPersonalNotes([]);
+    setNotesLoadedForUserId(null);
+    setNotesError(null);
+    setIsNotesLoading(false);
+    if (!currentUser?.id) {
+      setIsQuickNoteOpen(false);
+    }
+  }, [currentUser?.id]);
+
+  const loadPersonalNotesIfNeeded = async (forceRefresh = false) => {
+    const activeUserId = currentUserRef.current?.id?.trim();
+    if (!activeUserId) return;
+    if (!forceRefresh && notesLoadedForUserId === activeUserId) return;
+
+    const cachedLocal = loadPersonalNotesFromStorage(
+      window.localStorage,
+      activeUserId
+    );
+    if (cachedLocal.length > 0) {
+      setPersonalNotes((prev) => (prev.length > 0 ? prev : cachedLocal));
+    }
+
+    if (!isSupabaseConfigured()) {
+      setPersonalNotes(cachedLocal);
+      setNotesLoadedForUserId(activeUserId);
+      setNotesError(null);
+      return;
+    }
+
+    const seq = ++notesFetchSeqRef.current;
+    setIsNotesLoading(true);
+    try {
+      const remoteNotes = await fetchPersonalNotesForUser(activeUserId);
+      if (
+        seq !== notesFetchSeqRef.current ||
+        currentUserRef.current?.id?.trim() !== activeUserId
+      ) {
+        return;
+      }
+      const finalNotes = remoteNotes ?? cachedLocal;
+      setPersonalNotes(finalNotes);
+      savePersonalNotesToStorage(window.localStorage, activeUserId, finalNotes);
+      setNotesLoadedForUserId(activeUserId);
+      setNotesError(null);
+    } catch (err) {
+      if (
+        seq !== notesFetchSeqRef.current ||
+        currentUserRef.current?.id?.trim() !== activeUserId
+      ) {
+        return;
+      }
+      setPersonalNotes(cachedLocal);
+      setNotesLoadedForUserId(activeUserId);
+      setNotesError(toPersonalNotesErrorState(err));
+    } finally {
+      if (seq === notesFetchSeqRef.current) {
+        setIsNotesLoading(false);
+      }
+    }
+  };
+
+  // Lazy-load ghi chú cá nhân CHỈ KHI người dùng mở phân mục Ghi chú hoặc bấm Ghi chú nhanh
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    if (activeSection !== 'notes' && !isQuickNoteOpen) return;
+    if (notesLoadedForUserId === currentUser.id) return;
+    void loadPersonalNotesIfNeeded(false);
+  }, [currentUser?.id, activeSection, isQuickNoteOpen, notesLoadedForUserId]);
 
   const refreshAuditLogs = async (memberList: TeamMember[] = membersRef.current) => {
     if (!isSupabaseConfigured()) {
@@ -1560,13 +1665,163 @@ export default function App() {
 
   const handleOpenAddModal = (defaultMachine?: MachineProject) => {
     setEditingTask(null);
+    setTaskPrefillDraft(null);
     setTaskDefaultMachineId(defaultMachine?.id);
     setIsTaskModalOpen(true);
   };
 
   const handleOpenEditModal = (task: WorkTask) => {
     setEditingTask(task);
+    setTaskPrefillDraft(null);
     setTaskDefaultMachineId(undefined);
+    setIsTaskModalOpen(true);
+  };
+
+  const handleCreatePersonalNote = async (
+    input: PersonalNoteInput
+  ): Promise<PersonalNote | null> => {
+    const activeUser = currentUserRef.current;
+    if (!activeUser?.id) return null;
+    const nowIso = new Date().toISOString();
+    const draft: PersonalNote = {
+      id: createPersonalNoteId(),
+      userId: activeUser.id,
+      title: input.title,
+      content: input.content,
+      label: input.label,
+      color: input.color,
+      ...(input.machineId ? { machineId: input.machineId } : {}),
+      ...(input.machineName ? { machineName: input.machineName } : {}),
+      isPinned: Boolean(input.isPinned),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    setIsNotesSaving(true);
+    try {
+      const saved = await upsertPersonalNoteForUser(draft, activeUser.id);
+      setPersonalNotes((prev) => {
+        const next = sortPersonalNotes([
+          saved,
+          ...prev.filter((n) => n.id !== saved.id && n.userId === activeUser.id),
+        ]);
+        savePersonalNotesToStorage(window.localStorage, activeUser.id, next);
+        return next;
+      });
+      setNotesError(null);
+      return saved;
+    } catch (err) {
+      setNotesError(toPersonalNotesErrorState(err));
+      setPersonalNotes((prev) => {
+        const next = sortPersonalNotes([
+          draft,
+          ...prev.filter((n) => n.id !== draft.id && n.userId === activeUser.id),
+        ]);
+        savePersonalNotesToStorage(window.localStorage, activeUser.id, next);
+        return next;
+      });
+      return draft;
+    } finally {
+      setIsNotesSaving(false);
+    }
+  };
+
+  const handleUpdatePersonalNote = async (
+    noteId: string,
+    patch: Partial<PersonalNoteInput>
+  ): Promise<PersonalNote | null> => {
+    const activeUser = currentUserRef.current;
+    if (!activeUser?.id) return null;
+    const existing = personalNotes.find(
+      (n) => n.id === noteId && n.userId === activeUser.id
+    );
+    if (!existing) return null;
+
+    const nextMachineId =
+      patch.machineId !== undefined ? patch.machineId : existing.machineId;
+    const nextMachineName =
+      patch.machineName !== undefined
+        ? patch.machineName
+        : existing.machineName;
+
+    const candidate: PersonalNote = {
+      ...existing,
+      userId: activeUser.id,
+      title: patch.title !== undefined ? patch.title : existing.title,
+      content: patch.content !== undefined ? patch.content : existing.content,
+      label: patch.label !== undefined ? patch.label : existing.label,
+      color: patch.color !== undefined ? patch.color : existing.color,
+      isPinned:
+        patch.isPinned !== undefined ? patch.isPinned : existing.isPinned,
+      machineId: nextMachineId?.trim() ? nextMachineId.trim() : undefined,
+      machineName: nextMachineName?.trim()
+        ? nextMachineName.trim()
+        : undefined,
+      updatedAt: new Date().toISOString(),
+    };
+
+    setIsNotesSaving(true);
+    try {
+      const saved = await upsertPersonalNoteForUser(candidate, activeUser.id);
+      setPersonalNotes((prev) => {
+        const next = sortPersonalNotes(
+          prev.map((item) => (item.id === saved.id ? saved : item))
+        );
+        savePersonalNotesToStorage(window.localStorage, activeUser.id, next);
+        return next;
+      });
+      setNotesError(null);
+      return saved;
+    } catch (err) {
+      setNotesError(toPersonalNotesErrorState(err));
+      setPersonalNotes((prev) => {
+        const next = sortPersonalNotes(
+          prev.map((item) => (item.id === candidate.id ? candidate : item))
+        );
+        savePersonalNotesToStorage(window.localStorage, activeUser.id, next);
+        return next;
+      });
+      return candidate;
+    } finally {
+      setIsNotesSaving(false);
+    }
+  };
+
+  const handleDeletePersonalNote = async (noteId: string): Promise<boolean> => {
+    const activeUser = currentUserRef.current;
+    if (!activeUser?.id) return false;
+    const existing = personalNotes.find(
+      (n) => n.id === noteId && n.userId === activeUser.id
+    );
+    if (!existing) return false;
+
+    try {
+      await deletePersonalNoteForUser(noteId, activeUser.id);
+      setPersonalNotes((prev) => {
+        const next = prev.filter((item) => item.id !== noteId);
+        savePersonalNotesToStorage(window.localStorage, activeUser.id, next);
+        return next;
+      });
+      setNotesError(null);
+      return true;
+    } catch (err) {
+      setNotesError(toPersonalNotesErrorState(err));
+      return false;
+    }
+  };
+
+  const handleConvertNoteToTask = (note: PersonalNote) => {
+    if (!hasPermission(currentUser, 'workplan', 'create')) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền thêm hạng mục công việc mới.',
+      });
+      return;
+    }
+    const prefill = buildTaskPrefillFromNote(note, machines);
+    setEditingTask(null);
+    setTaskDefaultMachineId(prefill.machineId || undefined);
+    setTaskPrefillDraft(prefill);
     setIsTaskModalOpen(true);
   };
 
@@ -1739,6 +1994,7 @@ export default function App() {
       setIsTaskModalOpen(false);
       setEditingTask(null);
       setTaskDefaultMachineId(undefined);
+      setTaskPrefillDraft(null);
     } catch (err) {
       setSupabaseError(
         formatSupabaseError(err, 'Lỗi lưu công việc lên Supabase')
@@ -3734,6 +3990,7 @@ export default function App() {
             setIsIncidentModalOpen(true);
           }}
           onQuickCreateOvertime={() => setActiveSection('overtime')}
+          onOpenQuickNote={() => setIsQuickNoteOpen(true)}
         />
 
         <main className="flex-1 w-full max-w-[1600px] mx-auto px-3 sm:px-6 py-4 md:py-6 pb-24 md:pb-6 space-y-4 md:space-y-5">
@@ -3929,6 +4186,25 @@ export default function App() {
               onAuditLog={(action, targetType, targetId, targetName, details) => {
                 logAudit(action, targetType, targetId, targetName, details);
               }}
+            />
+          )}
+
+          {activeSection === 'notes' && (
+            <PersonalNotesView
+              notes={personalNotes}
+              machines={machines}
+              currentUser={currentUser}
+              isSupabaseConnected={isSupabaseConnected}
+              isLoading={isNotesLoading}
+              isSaving={isNotesSaving}
+              error={notesError}
+              canConvertToTask={hasPermission(currentUser, 'workplan', 'create')}
+              onDismissError={() => setNotesError(null)}
+              onRefresh={() => void loadPersonalNotesIfNeeded(true)}
+              onCreateNote={handleCreatePersonalNote}
+              onUpdateNote={handleUpdatePersonalNote}
+              onDeleteNote={handleDeletePersonalNote}
+              onConvertToTask={handleConvertNoteToTask}
             />
           )}
 
@@ -4185,6 +4461,7 @@ export default function App() {
         isOpen={isTaskModalOpen}
         editingTask={editingTask}
         defaultMachineId={taskDefaultMachineId}
+        prefillDraft={taskPrefillDraft}
         members={members}
         machines={machines}
         tasks={tasks}
@@ -4196,12 +4473,33 @@ export default function App() {
           setIsTaskModalOpen(false);
           setEditingTask(null);
           setTaskDefaultMachineId(undefined);
+          setTaskPrefillDraft(null);
         }}
         onQuickCreateMachine={handleQuickCreateMachine}
         onSave={handleSaveTask}
         onOpenDriveWebhookModal={
           isUserAdmin(currentUser) ? () => setIsDriveWebhookModalOpen(true) : undefined
         }
+      />
+
+      <QuickNoteModal
+        isOpen={isQuickNoteOpen}
+        notes={personalNotes}
+        machines={machines}
+        currentUser={currentUser}
+        isLoading={isNotesLoading}
+        isSaving={isNotesSaving}
+        canConvertToTask={hasPermission(currentUser, 'workplan', 'create')}
+        onClose={() => setIsQuickNoteOpen(false)}
+        onOpenFullNotes={() => {
+          setIsQuickNoteOpen(false);
+          setActiveSection('notes');
+        }}
+        onCreateNote={handleCreatePersonalNote}
+        onTogglePin={async (note) => {
+          await handleUpdatePersonalNote(note.id, { isPinned: !note.isPinned });
+        }}
+        onConvertToTask={handleConvertNoteToTask}
       />
 
       <MaterialFormModal

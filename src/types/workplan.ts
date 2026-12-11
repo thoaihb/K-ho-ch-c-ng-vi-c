@@ -140,6 +140,7 @@ export type AppSection =
   | 'machines'
   | 'workplan'
   | 'overtime'
+  | 'notes'
   | 'materials'
   | 'spare-parts'
   | 'incidents'

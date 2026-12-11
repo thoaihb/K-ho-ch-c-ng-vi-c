@@ -11,6 +11,7 @@ import {
   TeamMember,
   WorkTask,
 } from '../types/workplan';
+import type { TaskPrefillDraft } from '../types/personalNote';
 import { findMachineForRecord } from '../utils/machines';
 import {
   clampProgress,
@@ -33,6 +34,7 @@ interface TaskFormModalProps {
   isOpen: boolean;
   editingTask: WorkTask | null;
   defaultMachineId?: string;
+  prefillDraft?: TaskPrefillDraft | null;
   members: TeamMember[];
   machines: MachineProject[];
   tasks?: WorkTask[];
@@ -52,6 +54,7 @@ export function TaskFormModal({
   isOpen,
   editingTask,
   defaultMachineId,
+  prefillDraft,
   members,
   machines,
   tasks = [],
@@ -132,9 +135,18 @@ export function TaskFormModal({
       setAttachments(editingTask.attachments);
       setNotes(editingTask.notes);
     } else {
-      const preselected = defaultMachineId
-        ? currentMachines.find((m) => m.id === defaultMachineId)
-        : undefined;
+      const targetMachineId = prefillDraft?.machineId || defaultMachineId;
+      const preselected =
+        (targetMachineId
+          ? currentMachines.find((m) => m.id === targetMachineId)
+          : undefined) ||
+        (prefillDraft?.mainContent
+          ? currentMachines.find(
+              (m) =>
+                m.name.trim().toLowerCase() ===
+                prefillDraft.mainContent!.trim().toLowerCase()
+            )
+          : undefined);
       // Tự động tìm tài khoản đang đăng nhập trong danh sách thành viên
       const matchedCurrentUser = currentMembers.find(
         (m) =>
@@ -145,20 +157,20 @@ export function TaskFormModal({
         matchedCurrentUser?.id || currentUser?.id || currentMembers[0]?.id || '';
       const initialAssignees = initialMemberId ? [initialMemberId] : [];
       setCreatedAt(getTodayIsoDate());
-      setMachineId(preselected?.id ?? '');
-      setMainContent(preselected?.name ?? '');
-      setDetailContent('');
+      setMachineId(preselected?.id ?? prefillDraft?.machineId ?? '');
+      setMainContent(preselected?.name ?? prefillDraft?.mainContent ?? '');
+      setDetailContent(prefillDraft?.detailContent ?? '');
       setTargetDate('');
       setAssigneeId(initialMemberId);
       setAssigneeIds(initialAssignees);
       setStatus('Đang thực hiện');
       setProgress(0);
       setAttachments([]);
-      setNotes('');
+      setNotes(prefillDraft?.notes ?? '');
     }
     setIsDrivePickerOpen(false);
     setErrors({});
-  }, [isOpen, editingTask, defaultMachineId, currentUser]);
+  }, [isOpen, editingTask, defaultMachineId, prefillDraft, currentUser]);
 
   if (!isOpen) return null;
 

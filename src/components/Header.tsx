@@ -13,6 +13,7 @@ import {
   Palette,
   Plus,
   RefreshCw,
+  StickyNote,
 } from 'lucide-react';
 import { AppSection, ModuleKey, TeamMember } from '../types/workplan';
 import { hasPermission, isUserAdmin } from '../utils/rbac';
@@ -40,6 +41,7 @@ interface HeaderProps {
   onQuickCreateTask?: () => void;
   onQuickCreateIncident?: () => void;
   onQuickCreateOvertime?: () => void;
+  onOpenQuickNote?: () => void;
 }
 
 const SECTION_TITLES: Record<AppSection, string> = {
@@ -47,6 +49,7 @@ const SECTION_TITLES: Record<AppSection, string> = {
   machines: 'Danh mục Máy / Dự án',
   workplan: 'Kế hoạch công việc',
   overtime: 'Báo giờ tăng ca',
+  notes: 'Ghi chú & Bản nháp',
   materials: 'Vật tư & Linh kiện',
   'spare-parts': 'Tồn kho (Linh kiện dự phòng)',
   incidents: 'Nhật ký sự cố & Xử lý',
@@ -61,6 +64,7 @@ const MOBILE_SHORT_TITLES: Record<AppSection, string> = {
   machines: 'Máy / Dự án',
   workplan: 'Công việc',
   overtime: 'Tăng ca',
+  notes: 'Ghi chú',
   materials: 'Vật tư',
   'spare-parts': 'Tồn kho',
   incidents: 'Sự cố',
@@ -94,6 +98,7 @@ export function Header({
   onQuickCreateTask,
   onQuickCreateIncident,
   onQuickCreateOvertime,
+  onOpenQuickNote,
 }: HeaderProps) {
   const [now, setNow] = useState<Date>(() => new Date());
   const [isQuickMenuOpen, setIsQuickMenuOpen] = useState(false);
@@ -233,6 +238,24 @@ export function Header({
             />
             <span>{liveClockLabel}</span>
           </div>
+
+          {/* Ghi chú nhanh */}
+          {onOpenQuickNote && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsQuickMenuOpen(false);
+                setIsProfileMenuOpen(false);
+                onOpenQuickNote();
+              }}
+              aria-label="Mở Ghi chú nhanh"
+              title="Ghi chú nhanh riêng tư"
+              className="h-9 inline-flex items-center gap-1.5 px-2.5 sm:px-3 text-xs font-semibold rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50/90 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <StickyNote className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Ghi chú nhanh</span>
+            </button>
+          )}
 
           {/* + Tạo nhanh Dropdown */}
           {hasAnyQuickCreate && (
