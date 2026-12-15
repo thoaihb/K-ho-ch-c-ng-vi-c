@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS public.modules (
   sort_order INT NOT NULL DEFAULT 0
 );
 
--- Nạp sẵn danh mục 10 module chính thức của AUTO 1
+-- Nạp sẵn danh mục 11 module chính thức của AUTO 1
 INSERT INTO public.modules (key, name, description, sort_order)
 VALUES
   ('machines', 'Danh mục Máy / Dự án', 'Quản lý thông tin máy, tiến độ, FAT/SAT và bàn giao', 1),
@@ -67,11 +67,12 @@ VALUES
   ('overtime', 'Báo giờ tăng ca', 'Chấm công, khai báo tăng ca ngày thường, cuối tuần, lễ', 3),
   ('materials', 'Vật tư & Linh kiện', 'Danh mục BOM, tình trạng mua sắm và liên kết nhà cung cấp', 4),
   ('spare-parts', 'Tồn kho (Linh kiện dự phòng)', 'Quản lý kho phụ tùng, số lượng tối thiểu và xuất nhập', 5),
-  ('incidents', 'Nhật ký sự cố & Xử lý', 'Ghi nhận hư hỏng, thời gian sửa chữa và giải pháp', 6),
-  ('audit', 'Lịch sử thay đổi (Audit Log)', 'Nhật ký kiểm toán mọi thao tác thêm/sửa/xóa/phân quyền', 7),
-  ('summary', 'Tổng hợp & Xuất dữ liệu', 'Báo cáo KPI tuần/tháng/năm, xuất PPTX và Excel', 8),
-  ('drive', 'Google Drive', 'Quản lý file đính kèm, sao lưu và đồng bộ cloud', 9),
-  ('settings', 'Cài đặt hệ thống (RBAC)', 'Quản lý tài khoản, phân quyền và cấu hình hệ thống', 10)
+  ('loans', 'Quản lý Vay mượn Đồ & Vật tư', 'Theo dõi cho nhóm khác vay và đi vay đồ/vật tư, hẹn trả và xác nhận trả', 6),
+  ('incidents', 'Nhật ký sự cố & Xử lý', 'Ghi nhận hư hỏng, thời gian sửa chữa và giải pháp', 7),
+  ('audit', 'Lịch sử thay đổi (Audit Log)', 'Nhật ký kiểm toán mọi thao tác thêm/sửa/xóa/phân quyền', 8),
+  ('summary', 'Tổng hợp & Xuất dữ liệu', 'Báo cáo KPI tuần/tháng/năm, xuất PPTX và Excel', 9),
+  ('drive', 'Google Drive', 'Quản lý file đính kèm, sao lưu và đồng bộ cloud', 10),
+  ('settings', 'Cài đặt hệ thống (RBAC)', 'Quản lý tài khoản, phân quyền và cấu hình hệ thống', 11)
 ON CONFLICT (key) DO UPDATE SET
   name = EXCLUDED.name,
   description = EXCLUDED.description,

@@ -13,6 +13,7 @@ export const DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL =
 export const MATERIAL_DRIVE_FOLDER_NAME = 'DU_AN_TU_DONG_HOA_FILES';
 export const DEFAULT_DRIVE_FOLDER_NAME = MATERIAL_DRIVE_FOLDER_NAME;
 export const MATERIAL_DRIVE_SUBFOLDER_NAME = 'VAT_TU_LINH_KIEN';
+export const LOAN_DRIVE_SUBFOLDER_NAME = 'VAY_MUON_DO';
 export const AVATAR_DRIVE_SUBFOLDER_NAME = 'AVATARS';
 export const GOOGLE_APPS_SCRIPT_TEMPLATE = `function doPost(e) {
   // DU_AN_TU_DONG_HOA_FILES
@@ -305,6 +306,7 @@ export async function uploadMaterialImageToDrive(
   input: File | Blob,
   options?: {
     fileName?: string;
+    subFolder?: string;
     isCameraCapture?: boolean;
     onProgress?: (statusMsg: string) => void;
   }
@@ -333,7 +335,7 @@ export async function uploadMaterialImageToDrive(
 
   const uploaded = await uploadFileToGoogleDriveWebhook(fileObj, {
     folderName: MATERIAL_DRIVE_FOLDER_NAME,
-    subFolder: MATERIAL_DRIVE_SUBFOLDER_NAME,
+    subFolder: options?.subFolder || MATERIAL_DRIVE_SUBFOLDER_NAME,
     isCameraCapture: options?.isCameraCapture,
     onProgress: options?.onProgress,
   });

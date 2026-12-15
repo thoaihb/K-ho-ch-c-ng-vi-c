@@ -16,6 +16,7 @@ import {
 import { parseCalendarDateParts } from './dateFormat';
 import { escapeCsvCell } from './overtime';
 import { sanitizeSafeHttpUrl } from './materialExcel';
+import { isLoanProject } from './loans';
 import { isSparePartProject, parseSparePartNotes } from './spareParts';
 import {
   StorageLike,
@@ -717,6 +718,7 @@ export function buildBomMaterialsForMachine(
   const existingMachineBom = existingMaterials.filter(
     (m) =>
       !isSparePartProject(m.projectName) &&
+      !isLoanProject(m.projectName) &&
       isRecordLinkedToMachine(machine, m.machineId, m.projectName)
   );
   const bomById = new Map(existingMachineBom.map((m) => [m.id, m]));

@@ -8,6 +8,7 @@ import {
   WorkTask,
   WorkspaceBackupPayload,
 } from '../types/workplan';
+import { isLoanItem } from './loans';
 import { isSparePartItem } from './spareParts';
 import { getTodayIsoDate } from './workplan';
 
@@ -66,6 +67,9 @@ export function computeSystemBackupCounts(input: {
   let spareParts = 0;
   let purchaseMaterials = 0;
   for (const item of input.materials) {
+    if (isLoanItem(item)) {
+      continue;
+    }
     if (isSparePartItem(item)) {
       spareParts += 1;
     } else {
@@ -99,7 +103,7 @@ export function buildSystemBackupPayload(
   input: BuildSystemBackupInput
 ): FullSystemBackupPayload {
   const purchaseMaterials = input.materials.filter(
-    (item) => !isSparePartItem(item)
+    (item) => !isSparePartItem(item) && !isLoanItem(item)
   );
   const spareParts = input.materials.filter((item) =>
     isSparePartItem(item)

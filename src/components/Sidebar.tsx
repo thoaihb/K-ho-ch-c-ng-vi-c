@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import {
   Archive,
+  ArrowLeftRight,
   BarChart3,
   Boxes,
   ChevronLeft,
@@ -63,6 +64,11 @@ const NAV_ITEMS: Array<{
   },
   { id: 'materials', label: 'Vật tư & Linh kiện', icon: Package },
   { id: 'spare-parts', label: 'Tồn kho (Linh kiện dự phòng)', icon: Archive },
+  {
+    id: 'loans',
+    label: 'Quản lý Vay mượn Đồ & Vật tư',
+    icon: ArrowLeftRight,
+  },
   { id: 'incidents', label: 'Nhật ký sự cố & Xử lý', icon: Wrench },
   { id: 'audit', label: 'Lịch sử thay đổi', icon: History },
   { id: 'summary', label: 'Tổng hợp & Xuất dữ liệu', icon: BarChart3 },

@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import { MaterialItem } from '../types/workplan';
+import { isLoanItem } from './loans';
 import {
   expandWorksheetMerges,
   extractCellHyperlink,
@@ -132,6 +133,9 @@ export function splitMaterialsAndSpareParts(allMaterials: MaterialItem[]): {
   const sparePartMaterials: MaterialItem[] = [];
 
   for (const item of allMaterials) {
+    if (isLoanItem(item)) {
+      continue;
+    }
     if (isSparePartItem(item)) {
       sparePartMaterials.push(item);
     } else {
@@ -140,6 +144,28 @@ export function splitMaterialsAndSpareParts(allMaterials: MaterialItem[]): {
   }
 
   return { purchaseMaterials, sparePartMaterials };
+}
+
+export function splitMaterialsByCategory(allMaterials: MaterialItem[]): {
+  purchaseMaterials: MaterialItem[];
+  sparePartMaterials: MaterialItem[];
+  loanMaterials: MaterialItem[];
+} {
+  const purchaseMaterials: MaterialItem[] = [];
+  const sparePartMaterials: MaterialItem[] = [];
+  const loanMaterials: MaterialItem[] = [];
+
+  for (const item of allMaterials) {
+    if (isLoanItem(item)) {
+      loanMaterials.push(item);
+    } else if (isSparePartItem(item)) {
+      sparePartMaterials.push(item);
+    } else {
+      purchaseMaterials.push(item);
+    }
+  }
+
+  return { purchaseMaterials, sparePartMaterials, loanMaterials };
 }
 
 export function normalizeSparePartCategory(raw?: unknown): SparePartCategory {

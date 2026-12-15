@@ -16,6 +16,7 @@ import { Header } from './components/Header';
 import { ImageLightboxModal } from './components/ImageLightboxModal';
 import { IncidentFormModal } from './components/IncidentFormModal';
 import { IncidentsView } from './components/IncidentsView';
+import { LoansView } from './components/LoansView';
 import {
   LowStockPurchaseAlertModal,
   LowStockPurchaseSelection,
@@ -162,6 +163,7 @@ import {
   WorkTask,
   WorkspaceBackupPayload,
 } from './types/workplan';
+import type { LoanFormPayloadInput, LoanViewItem } from './types/loan';
 import type {
   PersonalNote,
   PersonalNoteInput,
@@ -211,8 +213,13 @@ import {
   isSparePartItem,
   parseSparePartNotes,
   reconcileSparePartImportBatch,
-  splitMaterialsAndSpareParts,
+  splitMaterialsByCategory,
 } from './utils/spareParts';
+import {
+  buildLoanMaterialPayload,
+  buildLoanReturnPayload,
+  isLoanItem,
+} from './utils/loans';
 import {
   SIDEBAR_COLLAPSED_KEY,
   createOvertimeId,
@@ -429,6 +436,7 @@ export default function App() {
 
   const [materialError, setMaterialError] = useState<AuditLogErrorState | null>(null);
   const [spareError, setSpareError] = useState<AuditLogErrorState | null>(null);
+  const [loanError, setLoanError] = useState<AuditLogErrorState | null>(null);
   const currentUserRef = useRef<TeamMember | null>(currentUser);
   currentUserRef.current = currentUser;
   const membersRef = useRef<TeamMember[]>(members);
@@ -460,6 +468,7 @@ export default function App() {
   const [driveAuthError, setDriveAuthError] = useState<string | null>(null);
   const [driveUploadTrigger, setDriveUploadTrigger] = useState(0);
   const [spareQuickAddTrigger, setSpareQuickAddTrigger] = useState(0);
+  const [loanQuickAddTrigger, setLoanQuickAddTrigger] = useState(0);
 
   // Ghi chú & Bản nháp cá nhân (tách biệt tuyệt đối theo currentUser.id, chỉ lazy-load khi mở)
   const [personalNotes, setPersonalNotes] = useState<PersonalNote[]>([]);
@@ -562,8 +571,8 @@ export default function App() {
     handleUpdateUiPreferences({ ...DEFAULT_UI_PREFERENCES });
   };
 
-  const { purchaseMaterials, sparePartMaterials } = useMemo(
-    () => splitMaterialsAndSpareParts(materials),
+  const { purchaseMaterials, sparePartMaterials, loanMaterials } = useMemo(
+    () => splitMaterialsByCategory(materials),
     [materials]
   );
 
@@ -1875,6 +1884,8 @@ export default function App() {
       setIsMaterialModalOpen(true);
     } else if (activeSection === 'spare-parts') {
       setSpareQuickAddTrigger((prev) => prev + 1);
+    } else if (activeSection === 'loans') {
+      setLoanQuickAddTrigger((prev) => prev + 1);
     } else if (activeSection === 'incidents') {
       setEditingIncident(null);
       setIncidentDefaultMachineId(undefined);
@@ -3462,14 +3473,188 @@ export default function App() {
     }
   };
 
+  const handleSaveLoan = async (
+    payload: LoanFormPayloadInput,
+    existingId?: string
+  ) => {
+    const permAction: 'create' | 'update' = existingId ? 'update' : 'create';
+    if (!hasPermission(currentUser, 'loans', permAction)) {
+      const msg = existingId
+        ? 'Bạn không có quyền chỉnh sửa phiếu vay mượn.'
+        : 'Bạn không có quyền tạo phiếu vay mượn mới.';
+      setPushToast({ isError: true, message: msg });
+      throw new Error(msg);
+    }
+
+    const today = getTodayIsoDate();
+    const builtPayload = buildLoanMaterialPayload(payload, today);
+
+    try {
+      if (existingId) {
+        const updated: MaterialItem = {
+          ...builtPayload,
+          id: existingId,
+          updatedAt: today,
+        };
+        const upsertRes = await syncUpsertMaterial(updated);
+        const savedItem = upsertRes.items?.[0] ?? updated;
+        setMaterials((prev) => upsertRecordById(prev, savedItem, 'start'));
+        setLoanError(null);
+        setSupabaseError(null);
+        const dirText = payload.loanDirection === 'OUT' ? 'Cho vay' : 'Đi vay';
+        logAudit(
+          'update',
+          'material',
+          existingId,
+          payload.itemName,
+          `Cập nhật phiếu ${dirText} "${payload.itemName}" (${payload.quantity} ${payload.unit}) · Người vay: ${payload.borrowerName} · Người cho vay: ${payload.lenderName}`
+        );
+        setPushToast({
+          isError: false,
+          message: `Đã cập nhật phiếu vay mượn "${payload.itemName}".`,
+        });
+      } else {
+        const created: MaterialItem = {
+          ...builtPayload,
+          id: createMaterialId(),
+          updatedAt: today,
+        };
+        const upsertRes = await syncUpsertMaterial(created);
+        const savedItem = upsertRes.items?.[0] ?? created;
+        setMaterials((prev) => upsertRecordById(prev, savedItem, 'start'));
+        setLoanError(null);
+        setSupabaseError(null);
+        const dirText = payload.loanDirection === 'OUT' ? 'Cho vay' : 'Đi vay';
+        logAudit(
+          'create',
+          'material',
+          savedItem.id,
+          payload.itemName,
+          `Ghi nhận phiếu ${dirText} "${payload.itemName}" (${payload.quantity} ${payload.unit}) · Người vay: ${payload.borrowerName} · Người cho vay: ${payload.lenderName}`
+        );
+        setPushToast({
+          isError: false,
+          message: `Đã lưu phiếu ${dirText} "${payload.itemName}" (${payload.quantity} ${payload.unit})!`,
+        });
+      }
+    } catch (err) {
+      setLoanError(
+        toMaterialErrorState(
+          err,
+          'Lỗi lưu phiếu Vay mượn Đồ & Vật tư lên Supabase (materials)'
+        )
+      );
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi lưu phiếu vay mượn lên Supabase')
+      );
+      throw err;
+    }
+  };
+
+  const handleConfirmLoanReturn = async (
+    item: LoanViewItem,
+    options: { actualReturnDate: string; returnNote: string }
+  ) => {
+    if (!hasPermission(currentUser, 'loans', 'update')) {
+      const msg = 'Bạn không có quyền xác nhận trả đồ vay mượn.';
+      setPushToast({ isError: true, message: msg });
+      throw new Error(msg);
+    }
+
+    const today = getTodayIsoDate();
+    const returnedPayload = buildLoanReturnPayload(item, options);
+    const updated: MaterialItem = {
+      ...returnedPayload,
+      id: item.id,
+      updatedAt: today,
+    };
+
+    try {
+      const upsertRes = await syncUpsertMaterial(updated);
+      const savedItem = upsertRes.items?.[0] ?? updated;
+      setMaterials((prev) => upsertRecordById(prev, savedItem, 'start'));
+      setLoanError(null);
+      setSupabaseError(null);
+
+      const dirText = item.loanDirection === 'OUT' ? 'Cho vay' : 'Đi vay';
+      logAudit(
+        'status_change',
+        'material',
+        item.id,
+        item.itemName,
+        `Xác nhận ĐÃ TRẢ (${dirText}) "${item.itemName}" (${item.quantity} ${item.unit}) lúc ${options.actualReturnDate}${
+          options.returnNote ? ` · Ghi chú trả: ${options.returnNote}` : ''
+        }`
+      );
+      setPushToast({
+        isError: false,
+        message: `✓ Đã xác nhận trả "${item.itemName}" (${item.quantity} ${item.unit})!`,
+      });
+    } catch (err) {
+      setLoanError(
+        toMaterialErrorState(
+          err,
+          'Lỗi xác nhận trả đồ trên Supabase (materials)'
+        )
+      );
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi xác nhận trả đồ trên Supabase')
+      );
+      throw err;
+    }
+  };
+
+  const handleDeleteLoan = async (item: LoanViewItem) => {
+    if (!hasPermission(currentUser, 'loans', 'delete')) {
+      setPushToast({
+        isError: true,
+        message: 'Bạn không có quyền xóa phiếu vay mượn.',
+      });
+      return;
+    }
+    try {
+      await syncDeleteMaterial(item.id);
+      setMaterials((prev) => prev.filter((m) => m.id !== item.id));
+      setLoanError(null);
+      setSupabaseError(null);
+      const dirText = item.loanDirection === 'OUT' ? 'Cho vay' : 'Đi vay';
+      logAudit(
+        'delete',
+        'material',
+        item.id,
+        item.itemName,
+        `Xóa phiếu ${dirText} "${item.itemName}" (${item.quantity} ${item.unit})`
+      );
+      setPushToast({
+        isError: false,
+        message: `Đã xóa phiếu vay mượn "${item.itemName}".`,
+      });
+    } catch (err) {
+      setLoanError(
+        toMaterialErrorState(err, 'Lỗi xóa phiếu vay mượn trên Supabase')
+      );
+      setSupabaseError(
+        formatSupabaseError(err, 'Lỗi xóa phiếu vay mượn trên Supabase')
+      );
+      throw err;
+    }
+  };
+
   const handleDeleteMaterial = async (id: string) => {
     const target = materials.find((item) => item.id === id);
-    const isSparePart = Boolean(target && isSparePartItem(target));
-    const permModule: ModuleKey = isSparePart ? 'spare-parts' : 'materials';
+    const isLoan = Boolean(target && isLoanItem(target));
+    const isSparePart = Boolean(target && !isLoan && isSparePartItem(target));
+    const permModule: ModuleKey = isLoan
+      ? 'loans'
+      : isSparePart
+      ? 'spare-parts'
+      : 'materials';
     if (!hasPermission(currentUser, permModule, 'delete')) {
       setPushToast({
         isError: true,
-        message: isSparePart
+        message: isLoan
+          ? 'Bạn không có quyền xóa phiếu vay mượn.'
+          : isSparePart
           ? 'Bạn không có quyền xóa linh kiện dự phòng.'
           : 'Bạn không có quyền xóa vật tư.',
       });
@@ -4271,6 +4456,28 @@ export default function App() {
               onImportExcelBatch={handleImportSparePartsBatch}
               onBatchAddMaterialsToSpareParts={handleBatchAddMaterialsToSpareParts}
               onPushToPurchase={handlePushSparePartToPurchase}
+              onOpenDriveWebhookModal={
+                isUserAdmin(currentUser)
+                  ? () => setIsDriveWebhookModalOpen(true)
+                  : undefined
+              }
+              onPreviewImages={handlePreviewImageGroup}
+            />
+          )}
+
+          {activeSection === 'loans' && (
+            <LoansView
+              rawItems={loanMaterials}
+              purchaseMaterials={purchaseMaterials}
+              sparePartMaterials={sparePartMaterials}
+              currentUser={currentUser}
+              loanError={loanError}
+              quickAddTrigger={loanQuickAddTrigger}
+              onDismissError={() => setLoanError(null)}
+              onSaveLoan={handleSaveLoan}
+              onConfirmReturn={handleConfirmLoanReturn}
+              onDeleteLoan={handleDeleteLoan}
+              onUpdateItemImage={handleUpdateMaterialImage}
               onOpenDriveWebhookModal={
                 isUserAdmin(currentUser)
                   ? () => setIsDriveWebhookModalOpen(true)

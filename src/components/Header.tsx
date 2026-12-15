@@ -52,6 +52,7 @@ const SECTION_TITLES: Record<AppSection, string> = {
   notes: 'Ghi chú & Bản nháp',
   materials: 'Vật tư & Linh kiện',
   'spare-parts': 'Tồn kho (Linh kiện dự phòng)',
+  loans: 'Quản lý Vay mượn Đồ & Vật tư',
   incidents: 'Nhật ký sự cố & Xử lý',
   audit: 'Lịch sử thay đổi',
   drive: 'Google Drive',
@@ -67,6 +68,7 @@ const MOBILE_SHORT_TITLES: Record<AppSection, string> = {
   notes: 'Ghi chú',
   materials: 'Vật tư',
   'spare-parts': 'Tồn kho',
+  loans: 'Vay mượn đồ',
   incidents: 'Sự cố',
   audit: 'Lịch sử',
   drive: 'Drive',
@@ -78,6 +80,7 @@ const CONTEXTUAL_ADD_LABELS: Partial<Record<AppSection, string>> = {
   machines: 'Thêm Máy / Dự án mới',
   materials: 'Thêm Vật tư mới',
   'spare-parts': 'Thêm Linh kiện dự phòng',
+  loans: 'Ghi nhận Vay / Cho vay',
   drive: 'Tải tệp lên Drive',
 };
 

@@ -2,6 +2,7 @@ import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Archive,
+  ArrowLeftRight,
   ArrowRight,
   BarChart3,
   Boxes,
@@ -206,6 +207,7 @@ const MODULE_ICONS: Record<ModuleKey, typeof ClipboardList> = {
   overtime: Clock,
   materials: Package,
   'spare-parts': Archive,
+  loans: ArrowLeftRight,
   incidents: Wrench,
   audit: History,
   summary: BarChart3,
