@@ -190,6 +190,7 @@ export function computeUserRelevantMachineIds({
   incidents = [],
   auditLogs = [],
   recentIds = [],
+  excludeStatuses = [],
 }: {
   currentUser?: Pick<TeamMember, 'id' | 'name' | 'username'> | null;
   machines: MachineProject[];
@@ -197,10 +198,16 @@ export function computeUserRelevantMachineIds({
   incidents?: IncidentEntry[];
   auditLogs?: AuditLogEntry[];
   recentIds?: string[];
+  excludeStatuses?: readonly MachineStatus[];
 }): string[] {
+  const excludedSet = new Set(excludeStatuses);
+  const eligibleMachines =
+    excludedSet.size > 0
+      ? machines.filter((m) => !excludedSet.has(m.status))
+      : machines;
   const orderedIds: string[] = [];
   const seen = new Set<string>();
-  const machineIdSet = new Set(machines.map((m) => m.id));
+  const machineIdSet = new Set(eligibleMachines.map((m) => m.id));
 
   const addIfValid = (id: string | undefined) => {
     if (!id || !machineIdSet.has(id) || seen.has(id)) return;
@@ -235,14 +242,16 @@ export function computeUserRelevantMachineIds({
 
     let matched: MachineProject | undefined;
     if (log.targetType === 'machine' && machineIdSet.has(log.targetId)) {
-      matched = machines.find((m) => m.id === log.targetId);
+      matched = eligibleMachines.find((m) => m.id === log.targetId);
     }
     if (!matched && log.machineCode) {
       const codeNorm = log.machineCode.trim().toLowerCase();
-      matched = machines.find((m) => m.code.trim().toLowerCase() === codeNorm);
+      matched = eligibleMachines.find(
+        (m) => m.code.trim().toLowerCase() === codeNorm
+      );
     }
     if (!matched && log.machineName) {
-      matched = findMachineForRecord(machines, undefined, log.machineName);
+      matched = findMachineForRecord(eligibleMachines, undefined, log.machineName);
     }
     if (matched && !seen.has(matched.id)) {
       addIfValid(matched.id);
@@ -261,7 +270,11 @@ export function computeUserRelevantMachineIds({
     });
 
   for (const task of userTasks) {
-    const matched = findMachineForRecord(machines, task.machineId, task.mainContent);
+    const matched = findMachineForRecord(
+      eligibleMachines,
+      task.machineId,
+      task.mainContent
+    );
     if (!matched) continue;
     if (task.status !== 'Hoàn thành' || isActiveMachineStatus(matched.status)) {
       addIfValid(matched.id);
@@ -274,7 +287,11 @@ export function computeUserRelevantMachineIds({
     .sort((a, b) => (b.occurredAt || '').localeCompare(a.occurredAt || ''));
 
   for (const inc of userIncidents) {
-    const matched = findMachineForRecord(machines, inc.machineId, inc.machineName);
+    const matched = findMachineForRecord(
+      eligibleMachines,
+      inc.machineId,
+      inc.machineName
+    );
     if (!matched) continue;
     if (inc.status !== 'Đã khắc phục' || isActiveMachineStatus(matched.status)) {
       addIfValid(matched.id);
@@ -289,19 +306,26 @@ export function buildGroupedMachineOptions({
   searchQuery,
   pinnedIds = [],
   relevantIds = [],
+  excludeStatuses = [],
 }: {
   machines: MachineProject[];
   searchQuery: string;
   pinnedIds?: string[];
   relevantIds?: string[];
+  excludeStatuses?: readonly MachineStatus[];
 }): MachineOptionGroup[] {
+  const excludedSet = new Set(excludeStatuses);
+  const eligibleMachines =
+    excludedSet.size > 0
+      ? machines.filter((m) => !excludedSet.has(m.status))
+      : machines;
   const pinnedSet = new Set(pinnedIds);
   const relevantSet = new Set(relevantIds);
   const trimmedQuery = searchQuery.trim();
 
   if (trimmedQuery) {
     const normQuery = normalizeVietnameseSearch(trimmedQuery);
-    const matched = machines
+    const matched = eligibleMachines
       .filter((m) => matchesMachineSearchQuery(m, trimmedQuery))
       .sort((a, b) => {
         const aCode = normalizeVietnameseSearch(a.code);
@@ -330,7 +354,7 @@ export function buildGroupedMachineOptions({
       : [];
   }
 
-  const machineById = new Map(machines.map((m) => [m.id, m]));
+  const machineById = new Map(eligibleMachines.map((m) => [m.id, m]));
   const placed = new Set<string>();
 
   // Nhóm 1: ★ Đã ghim
@@ -355,10 +379,10 @@ export function buildGroupedMachineOptions({
 
   // Nhóm 3: Đang triển khai / Chạy thử FAT-SAT
   const activeGroup: MachineProject[] = [];
-  // Nhóm 4: Đã bàn giao / Tạm dừng
+  // Nhóm 4: Đã bàn giao / Huỷ bỏ
   const archivedGroup: MachineProject[] = [];
 
-  for (const m of machines) {
+  for (const m of eligibleMachines) {
     if (placed.has(m.id)) continue;
     placed.add(m.id);
     if (isActiveMachineStatus(m.status)) {
@@ -391,9 +415,10 @@ export function buildGroupedMachineOptions({
     });
   }
   if (archivedGroup.length > 0) {
+    const hasCancelled = archivedGroup.some((m) => m.status === 'Huỷ bỏ');
     groups.push({
       id: 'archived',
-      label: 'Đã bàn giao / Tạm dừng',
+      label: hasCancelled ? 'Đã bàn giao / Huỷ bỏ' : 'Đã bàn giao',
       machines: archivedGroup,
     });
   }

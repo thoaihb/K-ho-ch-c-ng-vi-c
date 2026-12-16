@@ -172,8 +172,8 @@ export function DashboardView({
     const statusOrder: Record<MachineProject['status'], number> = {
       'Đang triển khai': 0,
       'Chạy thử FAT/SAT': 1,
-      'Tạm dừng': 2,
-      'Đã bàn giao': 3,
+      'Đã bàn giao': 2,
+      'Huỷ bỏ': 3,
     };
     return [...machines]
       .sort((a, b) => {

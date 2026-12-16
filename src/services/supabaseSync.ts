@@ -28,6 +28,7 @@ import {
 import {
   encodeMachineDescriptionWithAttachments,
   findMachineForRecord,
+  normalizeMachineStatus,
   parseMachineDescriptionAndAttachments,
 } from '../utils/machines';
 import { normalizeIncidentSeverity } from '../utils/operations';
@@ -367,9 +368,7 @@ export function mapMemberToRow(member: TeamMember): TeamMemberRow {
 
 export function mapMachineFromRow(row: MachineRow): MachineProject {
   const today = getTodayIsoDate();
-  const status = MACHINE_STATUSES.includes(row.status as MachineStatus)
-    ? (row.status as MachineStatus)
-    : 'Đang triển khai';
+  const status = normalizeMachineStatus(row.status);
   const parsed = parseMachineDescriptionAndAttachments(row.description);
   return {
     id: row.id,
@@ -399,7 +398,7 @@ export function mapMachineToRow(
       machine.stageProgress
     ),
     start_date: toIsoDateOnly(machine.startDate, getTodayIsoDate()),
-    status: machine.status,
+    status: normalizeMachineStatus(machine.status),
   };
 }
 

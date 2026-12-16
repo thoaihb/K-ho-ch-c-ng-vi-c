@@ -488,7 +488,7 @@ test('sortMachinesByStartDate and filterMachines sort newest/oldest with missing
       name: 'Máy rỗng ngày',
       description: 'SQ5',
       startDate: '',
-      status: 'Tạm dừng',
+      status: 'Huỷ bỏ',
       updatedAt: '2026-01-01',
     },
   ];
@@ -529,6 +529,35 @@ test('sortMachinesByStartDate and filterMachines sort newest/oldest with missing
     combined.map((m) => m.id),
     ['m-new', 'm-mid']
   );
+});
+
+test('normalizeMachineStatus maps legacy Tạm dừng and Paused statuses to Huỷ bỏ', async () => {
+  const { normalizeMachineStatus, normalizeStoredMachine } = await import('./machines');
+  assert.equal(normalizeMachineStatus('Tạm dừng'), 'Huỷ bỏ');
+  assert.equal(normalizeMachineStatus('Paused'), 'Huỷ bỏ');
+  assert.equal(normalizeMachineStatus('Huỷ bỏ'), 'Huỷ bỏ');
+  assert.equal(normalizeMachineStatus('Hủy bỏ'), 'Huỷ bỏ');
+  assert.equal(normalizeMachineStatus('Đang triển khai'), 'Đang triển khai');
+
+  const legacy = normalizeStoredMachine({
+    id: 'm-legacy',
+    code: 'MAY-99',
+    name: 'Máy cũ tạm dừng',
+    status: 'Tạm dừng',
+    startDate: '2025-05-01',
+  });
+  assert.ok(legacy);
+  assert.equal(legacy.status, 'Huỷ bỏ');
+
+  const legacyPaused = normalizeStoredMachine({
+    id: 'm-legacy-en',
+    code: 'MAY-98',
+    name: 'Legacy Paused Machine',
+    status: 'Paused',
+    startDate: '2025-05-01',
+  });
+  assert.ok(legacyPaused);
+  assert.equal(legacyPaused.status, 'Huỷ bỏ');
 });
 
 

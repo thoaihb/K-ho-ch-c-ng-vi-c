@@ -57,7 +57,7 @@ const SAMPLE_MACHINES: MachineProject[] = [
     name: 'Máy Hàn Kết Hợp Robot',
     description: 'S-LINE robot hàn',
     startDate: '2026-06-18',
-    status: 'Tạm dừng',
+    status: 'Huỷ bỏ',
     updatedAt: '2026-11-20',
   },
   {
@@ -164,5 +164,48 @@ test('buildGroupedMachineOptions partitions into pinned, relevant, active, and a
   assert.deepEqual(
     searchGroups[0].machines.map((m) => m.id),
     ['m-3', 'm-4']
+  );
+  assert.equal(
+    groups.find((g) => g.id === 'archived')?.label,
+    'Đã bàn giao / Huỷ bỏ'
+  );
+});
+
+test('excludeStatuses hides Huỷ bỏ machines across pinned, relevant, archived, and search results', () => {
+  const relevantExcludingCancelled = computeUserRelevantMachineIds({
+    currentUser: { id: 'mem-3', name: 'Lê Mạnh Chiến', username: 'chien.le' },
+    machines: SAMPLE_MACHINES,
+    recentIds: ['m-4', 'm-5'],
+    excludeStatuses: ['Huỷ bỏ'],
+  });
+  assert.deepEqual(relevantExcludingCancelled, ['m-5']);
+
+  const groupsWithoutCancelled = buildGroupedMachineOptions({
+    machines: SAMPLE_MACHINES,
+    searchQuery: '',
+    pinnedIds: ['m-4'],
+    relevantIds: ['m-4', 'm-5'],
+    excludeStatuses: ['Huỷ bỏ'],
+  });
+  const allIds = groupsWithoutCancelled.flatMap((g) =>
+    g.machines.map((m) => m.id)
+  );
+  assert.equal(allIds.includes('m-4'), false);
+  assert.equal(groupsWithoutCancelled.some((g) => g.id === 'pinned'), false);
+  assert.equal(
+    groupsWithoutCancelled.find((g) => g.id === 'archived')?.label,
+    'Đã bàn giao'
+  );
+
+  const searchWithoutCancelled = buildGroupedMachineOptions({
+    machines: SAMPLE_MACHINES,
+    searchQuery: 'han',
+    pinnedIds: ['m-4', 'm-3'],
+    relevantIds: ['m-4'],
+    excludeStatuses: ['Huỷ bỏ'],
+  });
+  assert.deepEqual(
+    searchWithoutCancelled[0]?.machines.map((m) => m.id),
+    ['m-3']
   );
 });

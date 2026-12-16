@@ -1427,8 +1427,8 @@ export function buildAuto1MonthlyPresentation(
             ? GREEN
             : row.machine.status === 'Chạy thử FAT/SAT'
             ? TEAL
-            : row.machine.status === 'Tạm dừng'
-            ? ORANGE
+            : row.machine.status === 'Huỷ bỏ'
+            ? RED
             : BLUE;
 
         s7.addShape(pres.ShapeType.roundRect, {

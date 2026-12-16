@@ -155,13 +155,13 @@ export type MachineStatus =
   | 'Đang triển khai'
   | 'Chạy thử FAT/SAT'
   | 'Đã bàn giao'
-  | 'Tạm dừng';
+  | 'Huỷ bỏ';
 
 export const MACHINE_STATUSES: readonly MachineStatus[] = [
   'Đang triển khai',
   'Chạy thử FAT/SAT',
   'Đã bàn giao',
-  'Tạm dừng',
+  'Huỷ bỏ',
 ] as const;
 
 export type MachineStageKey =

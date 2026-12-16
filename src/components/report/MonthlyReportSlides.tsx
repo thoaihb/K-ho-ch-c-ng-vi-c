@@ -1321,16 +1321,16 @@ export function MonthlyReportSlides({
                       ? 'bg-emerald-600'
                       : row.machine.status === 'Chạy thử FAT/SAT'
                       ? 'bg-[#0D9488]'
-                      : row.machine.status === 'Tạm dừng'
-                      ? 'bg-[#EA580C]'
+                      : row.machine.status === 'Huỷ bỏ'
+                      ? 'bg-red-500'
                       : 'bg-[#2563EB]';
                   const pctColor =
                     row.machine.status === 'Đã bàn giao'
                       ? 'text-emerald-600'
                       : row.machine.status === 'Chạy thử FAT/SAT'
                       ? 'text-[#0D9488]'
-                      : row.machine.status === 'Tạm dừng'
-                      ? 'text-[#EA580C]'
+                      : row.machine.status === 'Huỷ bỏ'
+                      ? 'text-red-600'
                       : 'text-[#2563EB]';
 
                   return (

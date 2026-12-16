@@ -633,7 +633,7 @@ export function inferMachineSixStages(
       };
     }
 
-    // For 'Đang triển khai' or 'Tạm dừng', infer from tasks + materials keywords
+    // For 'Đang triển khai' or 'Huỷ bỏ', infer from tasks + materials keywords
     const stageBuckets: Record<StageKey, WorkTask[]> = {
       stage1: [],
       stage2: [],

@@ -74,8 +74,8 @@ function getMachineStatusStyle(
   if (status === 'Chạy thử FAT/SAT') {
     return 'bg-indigo-50 text-indigo-800 border-indigo-200 font-semibold';
   }
-  if (status === 'Tạm dừng') {
-    return 'bg-amber-50 text-amber-800 border-amber-200 font-semibold';
+  if (status === 'Huỷ bỏ') {
+    return 'bg-red-50 text-red-700 border-red-200 font-semibold';
   }
   return 'bg-blue-50 text-blue-800 border-blue-200 font-semibold';
 }
@@ -174,7 +174,8 @@ export function MachinesView({
               {stats.total}
             </p>
             <p className="mt-1.5 text-xs text-slate-500 font-medium">
-              Tạm dừng: <span className="font-semibold text-slate-700">{stats.paused}</span>
+              Huỷ bỏ:{' '}
+              <span className="font-semibold text-red-700">{stats.paused}</span>
             </p>
           </div>
           <div className="w-10 h-10 rounded-xl bg-indigo-100/80 border border-indigo-200/60 text-indigo-700 flex items-center justify-center shrink-0 shadow-xs">

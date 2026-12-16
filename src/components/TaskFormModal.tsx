@@ -6,6 +6,7 @@ import {
   DriveAuthProps,
   IncidentEntry,
   MachineProject,
+  MachineStatus,
   TASK_STATUSES,
   TaskStatus,
   TeamMember,
@@ -29,6 +30,8 @@ import {
   useDriveAttachmentUpload,
 } from './AttachmentSection';
 import { MemberAvatar } from './MemberAvatar';
+
+const HIDDEN_TASK_MACHINE_STATUSES: readonly MachineStatus[] = ['Huỷ bỏ'];
 
 interface TaskFormModalProps {
   isOpen: boolean;
@@ -299,6 +302,7 @@ export function TaskFormModal({
             tasks={tasks}
             incidents={incidents}
             auditLogs={auditLogs}
+            excludeStatuses={HIDDEN_TASK_MACHINE_STATUSES}
             onChange={(sel) => {
               setMachineId(sel.machineId);
               setMainContent(sel.machineName);

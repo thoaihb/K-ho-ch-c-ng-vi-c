@@ -35,6 +35,41 @@ export function normalizeMachineName(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+export function normalizeMachineStatus(rawStatus: unknown): MachineStatus {
+  if (MACHINE_STATUSES.includes(rawStatus as MachineStatus)) {
+    return rawStatus as MachineStatus;
+  }
+  if (typeof rawStatus === 'string') {
+    const norm = rawStatus.trim().toLowerCase();
+    if (
+      norm === 'tạm dừng' ||
+      norm === 'tam dung' ||
+      norm === 'tạm ngừng' ||
+      norm === 'tam ngung' ||
+      norm === 'paused' ||
+      norm === 'huỷ bỏ' ||
+      norm === 'hủy bỏ' ||
+      norm === 'huy bo' ||
+      norm === 'cancelled' ||
+      norm === 'canceled'
+    ) {
+      return 'Huỷ bỏ';
+    }
+    if (norm === 'đã bàn giao' || norm === 'da ban giao' || norm === 'delivered') {
+      return 'Đã bàn giao';
+    }
+    if (
+      norm === 'chạy thử fat/sat' ||
+      norm === 'chay thu fat/sat' ||
+      norm === 'fat/sat' ||
+      norm === 'testing'
+    ) {
+      return 'Chạy thử FAT/SAT';
+    }
+  }
+  return 'Đang triển khai';
+}
+
 export function generateNextMachineCode(
   existing: Pick<MachineProject, 'code'>[]
 ): string {
@@ -86,7 +121,7 @@ export function extractMachinesFromTasks(
     const status: MachineStatus = allCompleted
       ? 'Đã bàn giao'
       : allPaused
-      ? 'Tạm dừng'
+      ? 'Huỷ bỏ'
       : 'Đang triển khai';
 
     const firstDetail =
@@ -273,9 +308,17 @@ export function normalizeStoredMachine(item: unknown): MachineProject | null {
   if (
     typeof c.id !== 'string' ||
     typeof c.name !== 'string' ||
-    !c.name.trim() ||
-    !MACHINE_STATUSES.includes(c.status as MachineStatus)
+    !c.name.trim()
   ) {
+    return null;
+  }
+  const rawStatusStr = typeof c.status === 'string' ? c.status.trim() : '';
+  const isKnownLegacyStatus =
+    rawStatusStr.toLowerCase() === 'tạm dừng' ||
+    rawStatusStr.toLowerCase() === 'paused' ||
+    rawStatusStr.toLowerCase() === 'hủy bỏ' ||
+    MACHINE_STATUSES.includes(c.status as MachineStatus);
+  if (!isKnownLegacyStatus) {
     return null;
   }
 
@@ -302,7 +345,7 @@ export function normalizeStoredMachine(item: unknown): MachineProject | null {
       typeof c.startDate === 'string' && c.startDate
         ? c.startDate
         : getTodayIsoDate(),
-    status: c.status as MachineStatus,
+    status: normalizeMachineStatus(c.status),
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(stageProgress ? { stageProgress } : {}),
     updatedAt:
@@ -561,7 +604,7 @@ export function computeMachineStats(
     if (m.status === 'Đang triển khai') inProgress += 1;
     else if (m.status === 'Chạy thử FAT/SAT') testing += 1;
     else if (m.status === 'Đã bàn giao') delivered += 1;
-    else if (m.status === 'Tạm dừng') paused += 1;
+    else if (m.status === 'Huỷ bỏ') paused += 1;
   }
 
   return {

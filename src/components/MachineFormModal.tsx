@@ -7,7 +7,10 @@ import {
   MachineProject,
   MachineStatus,
 } from '../types/workplan';
-import { generateNextMachineCode } from '../utils/machines';
+import {
+  generateNextMachineCode,
+  normalizeMachineStatus,
+} from '../utils/machines';
 import { getTodayIsoDate } from '../utils/workplan';
 import { DrivePickerModal } from './DrivePickerModal';
 import {
@@ -72,7 +75,7 @@ export function MachineFormModal({
       setName(editingMachine.name);
       setStartDate(editingMachine.startDate);
       setDescription(editingMachine.description);
-      setStatus(editingMachine.status);
+      setStatus(normalizeMachineStatus(editingMachine.status));
       setAttachments(editingMachine.attachments ?? []);
     } else {
       setCode(generateNextMachineCode(existingMachines));
@@ -271,8 +274,8 @@ export function MachineFormModal({
                           ? 'bg-emerald-50 border-emerald-300 text-emerald-800 font-semibold'
                           : opt === 'Chạy thử FAT/SAT'
                           ? 'bg-indigo-50 border-indigo-300 text-indigo-800 font-semibold'
-                          : opt === 'Tạm dừng'
-                          ? 'bg-amber-50 border-amber-300 text-amber-800 font-semibold'
+                          : opt === 'Huỷ bỏ'
+                          ? 'bg-red-50 border-red-300 text-red-700 font-semibold'
                           : 'bg-blue-50 border-blue-300 text-blue-800 font-semibold'
                         : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
                     }`}

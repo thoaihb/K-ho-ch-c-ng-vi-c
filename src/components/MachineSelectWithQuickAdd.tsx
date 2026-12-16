@@ -51,6 +51,7 @@ interface MachineSelectWithQuickAddProps {
   tasks?: WorkTask[];
   incidents?: IncidentEntry[];
   auditLogs?: AuditLogEntry[];
+  excludeStatuses?: readonly MachineStatus[];
   onChange: (selection: { machineId: string; machineName: string }) => void;
   onQuickCreateMachine: (data: QuickAddMachineInput) => MachineProject;
 }
@@ -78,11 +79,11 @@ function getCompactStatusBadge(status: MachineStatus): {
         className:
           'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/70',
       };
-    case 'Tạm dừng':
+    case 'Huỷ bỏ':
       return {
-        label: 'Tạm dừng',
+        label: 'Huỷ bỏ',
         className:
-          'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/70',
+          'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/60 dark:text-red-300 dark:border-red-800/70',
       };
   }
 }
@@ -119,6 +120,7 @@ export function MachineSelectWithQuickAdd({
   tasks = [],
   incidents = [],
   auditLogs = [],
+  excludeStatuses = [],
   onChange,
   onQuickCreateMachine,
 }: MachineSelectWithQuickAddProps) {
@@ -182,6 +184,21 @@ export function MachineSelectWithQuickAdd({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isOpen]);
 
+  const excludedSet = useMemo(
+    () => new Set(excludeStatuses),
+    [excludeStatuses]
+  );
+
+  const selectableMachines = useMemo(
+    () =>
+      excludedSet.size > 0
+        ? machines.filter((m) => !excludedSet.has(m.status))
+        : machines,
+    [machines, excludedSet]
+  );
+
+  const hiddenExcludedCount = machines.length - selectableMachines.length;
+
   const selectedMachine = useMemo(
     () =>
       selectedMachineId
@@ -197,24 +214,34 @@ export function MachineSelectWithQuickAdd({
     () =>
       computeUserRelevantMachineIds({
         currentUser,
-        machines,
+        machines: selectableMachines,
         tasks,
         incidents,
         auditLogs,
         recentIds,
+        excludeStatuses,
       }),
-    [currentUser, machines, tasks, incidents, auditLogs, recentIds]
+    [
+      currentUser,
+      selectableMachines,
+      tasks,
+      incidents,
+      auditLogs,
+      recentIds,
+      excludeStatuses,
+    ]
   );
 
   const groupedOptions = useMemo(
     () =>
       buildGroupedMachineOptions({
-        machines,
+        machines: selectableMachines,
         searchQuery,
         pinnedIds,
         relevantIds,
+        excludeStatuses,
       }),
-    [machines, searchQuery, pinnedIds, relevantIds]
+    [selectableMachines, searchQuery, pinnedIds, relevantIds, excludeStatuses]
   );
 
   const flatMachines = useMemo(
@@ -620,9 +647,13 @@ export function MachineSelectWithQuickAdd({
 
           {/* Subtle Footer Hint */}
           {groupedOptions.length > 0 && (
-            <div className="px-3 py-1.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between text-[11px] text-slate-500">
+            <div className="px-3 py-1.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2 text-[11px] text-slate-500">
               <span>
-                Hiển thị {flatMachines.length}/{machines.length} máy/dự án
+                Hiển thị {flatMachines.length}/{selectableMachines.length}{' '}
+                máy/dự án
+                {hiddenExcludedCount > 0
+                  ? ` (đã ẩn ${hiddenExcludedCount} dự án Huỷ bỏ)`
+                  : ''}
               </span>
               <span className="hidden sm:inline">
                 Bấm ★ để ghim máy dùng thường xuyên
@@ -682,11 +713,13 @@ export function MachineSelectWithQuickAdd({
               onChange={(e) => setNewStatus(e.target.value as MachineStatus)}
               className="h-9 px-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
             >
-              {MACHINE_STATUSES.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
+              {MACHINE_STATUSES.filter((st) => !excludedSet.has(st)).map(
+                (st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                )
+              )}
             </select>
           </div>
 
