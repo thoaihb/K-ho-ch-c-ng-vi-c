@@ -20,8 +20,8 @@ import {
   Loader2,
   Paperclip,
   Plus,
-  Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { AttachmentItem, DriveAuthProps } from '../types/workplan';
 import {
@@ -197,8 +197,8 @@ export function useDriveAttachmentUpload({
       setIsUploadingFiles(true);
       setFileNotice(
         hasAnyImage || isFromCamera || isFromClipboard
-          ? 'Đang tối ưu & tải ảnh lên Drive...'
-          : 'Đang chuẩn bị tải tệp lên Google Drive...'
+          ? 'Đang tối ưu & tải ảnh lên Google Drive...'
+          : 'Đang tải file lên Google Drive...'
       );
 
       try {
@@ -211,9 +211,11 @@ export function useDriveAttachmentUpload({
           setFileNotice(
             fileIsImage || isFromCamera || isFromClipboard
               ? preparedFiles.length > 1
-                ? `Đang tối ưu & tải ảnh lên Drive... (${i + 1}/${preparedFiles.length})`
-                : 'Đang tối ưu & tải ảnh lên Drive...'
-              : `Đang tải lên Google Drive (${i + 1}/${preparedFiles.length}): ${file.name}...`
+                ? `Đang tối ưu & tải ảnh lên Google Drive... (${i + 1}/${preparedFiles.length})`
+                : 'Đang tối ưu & tải ảnh lên Google Drive...'
+              : preparedFiles.length > 1
+              ? `Đang tải file lên Google Drive (${i + 1}/${preparedFiles.length}): ${file.name}...`
+              : `Đang tải file lên Google Drive: ${file.name}...`
           );
 
           const att = await uploadAttachmentToGoogleDriveWebhook(file, {
@@ -679,7 +681,7 @@ export function AttachmentSection({
                     <div className="flex flex-wrap items-center gap-1.5">
                       {isDrive ? (
                         <span className="text-[10px] px-1.5 py-0.5 bg-emerald-100 text-emerald-800 font-semibold rounded shrink-0 border border-emerald-200">
-                          ✓ Google Drive
+                          Drive
                         </span>
                       ) : (
                         <span className="text-[10px] px-1.5 py-0.5 bg-amber-100 text-amber-800 font-semibold rounded shrink-0 border border-amber-200">
@@ -705,9 +707,10 @@ export function AttachmentSection({
                   type="button"
                   onClick={() => onRemoveAttachment(att.id)}
                   aria-label={`Gỡ file ${att.name}`}
-                  className="p-1 text-slate-400 hover:text-red-600 cursor-pointer shrink-0"
+                  title="Gỡ file đính kèm"
+                  className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0 transition-colors"
                 >
-                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               </li>
             );

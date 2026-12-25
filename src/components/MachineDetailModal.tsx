@@ -5,6 +5,8 @@ import {
   Check,
   ClipboardList,
   ExternalLink,
+  FileSpreadsheet,
+  FileText,
   Image as ImageIcon,
   Layers,
   Loader2,
@@ -18,12 +20,20 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { isImageFile } from '../utils/imageCompressor';
+import {
+  isCadFile,
+  isExcelFile,
+  isImageFile,
+  isPdfFile,
+  isWordFile,
+} from '../utils/imageCompressor';
 import {
   extractGoogleDriveFileId,
   getGoogleDriveDirectImageUrl,
   getGoogleDriveLh3ImageUrl,
+  isDriveAttachment,
 } from '../services/googleDriveWebhook';
+import { ImageLightboxModal } from './ImageLightboxModal';
 import {
   AttachmentItem,
   AuditLogEntry,
@@ -139,6 +149,7 @@ export function MachineDetailModal({
   const [highlightBom, setHighlightBom] = useState(false);
   const [isSavingStages, setIsSavingStages] = useState(false);
   const [stagesSavedMessage, setStagesSavedMessage] = useState<string | null>(null);
+  const [machineLightboxIndex, setMachineLightboxIndex] = useState<number | null>(null);
   const [stageDraft, setStageDraft] = useState<Record<MachineStageKey, number>>({
     stage1: 0,
     stage2: 0,
@@ -154,6 +165,7 @@ export function MachineDetailModal({
   useEffect(() => {
     setBomPickerSource(null);
     setStagesSavedMessage(null);
+    setMachineLightboxIndex(null);
   }, [machine?.id]);
 
   useEffect(() => {
@@ -292,47 +304,6 @@ export function MachineDetailModal({
                 {machine.description}
               </p>
             )}
-            {machine.attachments && machine.attachments.length > 0 && (
-              <div className="pt-1.5 flex flex-wrap items-center gap-2">
-                {machine.attachments.map((att) => {
-                  const isImg = isImageFile(att.name, att.mimeType);
-                  const driveId =
-                    att.driveFileId ||
-                    extractGoogleDriveFileId(att.viewUrl) ||
-                    extractGoogleDriveFileId(att.externalUrl);
-                  const thumbSrc =
-                    att.directImageUrl ||
-                    att.dataUrl ||
-                    (driveId ? getGoogleDriveLh3ImageUrl(driveId) : '') ||
-                    att.viewUrl ||
-                    att.externalUrl ||
-                    '';
-                  return (
-                    <button
-                      key={att.id}
-                      type="button"
-                      onClick={() => onPreviewAttachment(att)}
-                      className="inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-blue-700 bg-blue-50/80 border border-blue-200 rounded-md hover:bg-blue-100 cursor-pointer"
-                      title={att.name}
-                    >
-                      {isImg && thumbSrc ? (
-                        <img
-                          src={thumbSrc}
-                          alt={att.name}
-                          referrerPolicy="no-referrer"
-                          className="w-5 h-5 rounded object-cover border border-blue-200 shrink-0"
-                        />
-                      ) : isImg ? (
-                        <ImageIcon className="w-3.5 h-3.5 shrink-0" />
-                      ) : (
-                        <Paperclip className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      <span className="max-w-[160px] truncate">{att.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -401,6 +372,191 @@ export function MachineDetailModal({
               <span>Cập nhật tiến độ 6 giai đoạn</span>
             </button>
           </section>
+
+          {/* Hình ảnh & File đính kèm của Máy / Dự án */}
+          {(() => {
+            const machineAtts = machine.attachments ?? [];
+            const machineImages = machineAtts.filter((a) =>
+              isImageFile(a.name, a.mimeType)
+            );
+            const machineDocs = machineAtts.filter(
+              (a) => !isImageFile(a.name, a.mimeType)
+            );
+            return (
+              <section
+                aria-label="Hình ảnh và file đính kèm dự án"
+                data-testid="machine-detail-attachments"
+                className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-2xs"
+              >
+                <div className="px-4 py-2.5 bg-slate-50/90 border-b border-slate-200 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Paperclip className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Hình ảnh &amp; File đính kèm ({machineAtts.length})
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onEditMachine(machine)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Thêm / Quản lý file</span>
+                  </button>
+                </div>
+
+                {machineAtts.length === 0 ? (
+                  <div className="px-4 py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>Chưa có hình ảnh hoặc tài liệu đính kèm cho dự án này.</span>
+                    <button
+                      type="button"
+                      onClick={() => onEditMachine(machine)}
+                      className="text-blue-700 font-semibold hover:underline cursor-pointer"
+                    >
+                      Tải ảnh / dán Ctrl+V ngay
+                    </button>
+                  </div>
+                ) : (
+                  <div className="p-4 space-y-3">
+                    {machineImages.length > 0 && (
+                      <div className="flex flex-wrap gap-2.5">
+                        {machineImages.map((att, imgIdx) => {
+                          const driveId =
+                            att.driveFileId ||
+                            extractGoogleDriveFileId(att.viewUrl) ||
+                            extractGoogleDriveFileId(att.externalUrl);
+                          const thumbSrc =
+                            att.directImageUrl ||
+                            att.dataUrl ||
+                            (driveId ? getGoogleDriveLh3ImageUrl(driveId) : '') ||
+                            att.viewUrl ||
+                            att.externalUrl ||
+                            '';
+                          const isDrive = isDriveAttachment(att);
+                          return (
+                            <button
+                              key={att.id}
+                              type="button"
+                              onClick={() => setMachineLightboxIndex(imgIdx)}
+                              title={`Phóng to: ${att.name}`}
+                              className="group relative w-20 h-20 sm:w-24 sm:h-24 rounded-lg overflow-hidden border border-slate-200 bg-slate-100 hover:ring-2 hover:ring-blue-500/60 transition-all cursor-pointer shrink-0"
+                            >
+                              {thumbSrc ? (
+                                <img
+                                  src={thumbSrc}
+                                  alt={att.name}
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) => {
+                                    const imgEl = e.currentTarget;
+                                    if (!driveId) return;
+                                    const altUrl = imgEl.src.includes('lh3.googleusercontent.com')
+                                      ? getGoogleDriveDirectImageUrl(driveId)
+                                      : getGoogleDriveLh3ImageUrl(driveId);
+                                    if (imgEl.src !== altUrl) {
+                                      imgEl.src = altUrl;
+                                    }
+                                  }}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center">
+                                  <ImageIcon className="w-6 h-6 text-slate-400" />
+                                </div>
+                              )}
+                              {isDrive && (
+                                <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-emerald-600/90 text-white text-[9px] font-bold shadow-xs">
+                                  Drive
+                                </span>
+                              )}
+                              <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-900/75 to-transparent px-1.5 py-1 text-[9px] font-medium text-white truncate text-left">
+                                {att.name}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {machineDocs.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {machineDocs.map((att) => {
+                          const isCad = isCadFile(att.name);
+                          const isPdf = isPdfFile(att.name, att.mimeType);
+                          const isXls = isExcelFile(att.name, att.mimeType);
+                          const isDoc = isWordFile(att.name);
+                          const isDrive = isDriveAttachment(att);
+                          const href = att.viewUrl || att.externalUrl;
+
+                          const iconNode = isCad ? (
+                            <Layers className="w-4 h-4 text-amber-600 shrink-0" />
+                          ) : isPdf ? (
+                            <FileText className="w-4 h-4 text-rose-600 shrink-0" />
+                          ) : isXls ? (
+                            <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+                          ) : isDoc ? (
+                            <FileText className="w-4 h-4 text-blue-600 shrink-0" />
+                          ) : (
+                            <Paperclip className="w-4 h-4 text-slate-500 shrink-0" />
+                          );
+
+                          if (href) {
+                            return (
+                              <a
+                                key={att.id}
+                                href={href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-blue-50/70 hover:border-blue-300 transition-colors text-xs min-w-0"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {iconNode}
+                                  <div className="min-w-0">
+                                    <div className="font-semibold text-blue-700 truncate">
+                                      {att.name}
+                                    </div>
+                                    <div className="flex items-center gap-1.5 mt-0.5">
+                                      <span className="font-mono text-[10px] text-slate-500">
+                                        {formatFileSize(att.size)}
+                                      </span>
+                                      {isDrive && (
+                                        <span className="px-1 py-0.2 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 text-[9px] font-semibold">
+                                          Drive
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                                <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              </a>
+                            );
+                          }
+
+                          return (
+                            <button
+                              key={att.id}
+                              type="button"
+                              onClick={() => onPreviewAttachment(att)}
+                              className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-slate-100 transition-colors text-xs text-left min-w-0 cursor-pointer"
+                            >
+                              {iconNode}
+                              <div className="min-w-0">
+                                <div className="font-semibold text-slate-800 truncate">
+                                  {att.name}
+                                </div>
+                                <span className="font-mono text-[10px] text-slate-500">
+                                  {formatFileSize(att.size)}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+            );
+          })()}
 
           {/* Interactive 6-Stage Machine Progress Panel */}
           <section
@@ -1145,6 +1301,15 @@ export function MachineDetailModal({
           }
         />
       )}
+
+      <ImageLightboxModal
+        isOpen={machineLightboxIndex !== null}
+        images={(machine.attachments ?? []).filter((a) =>
+          isImageFile(a.name, a.mimeType)
+        )}
+        initialIndex={machineLightboxIndex ?? 0}
+        onClose={() => setMachineLightboxIndex(null)}
+      />
     </div>
   );
 }

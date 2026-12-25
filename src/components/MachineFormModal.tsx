@@ -49,6 +49,13 @@ export function MachineFormModal({
   const [isDrivePickerOpen, setIsDrivePickerOpen] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  const trimmedCodeForFolder = code.trim().toUpperCase();
+  const trimmedNameForFolder = name.trim();
+  const driveSubFolderName =
+    trimmedCodeForFolder && trimmedNameForFolder
+      ? `${trimmedCodeForFolder} - ${trimmedNameForFolder}`
+      : trimmedNameForFolder || trimmedCodeForFolder || 'Danh mục Máy - Dự án';
+
   const {
     customFileName,
     setCustomFileName,
@@ -64,7 +71,7 @@ export function MachineFormModal({
   } = useDriveAttachmentUpload({
     isOpen,
     isDrivePickerOpen,
-    subFolderName: name.trim() || code.trim() || 'Danh mục Máy - Dự án',
+    subFolderName: driveSubFolderName,
     onChangeAttachments: setAttachments,
   });
 
@@ -294,6 +301,7 @@ export function MachineFormModal({
 
           <AttachmentSection
             idPrefix="machine"
+            label="Hình ảnh & File đính kèm"
             attachments={attachments}
             customFileName={customFileName}
             onChangeCustomFileName={setCustomFileName}
@@ -320,9 +328,19 @@ export function MachineFormModal({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-semibold text-white bg-[#2563EB] rounded-lg hover:bg-blue-700 cursor-pointer"
+              disabled={isUploadingFiles}
+              title={
+                isUploadingFiles
+                  ? 'Vui lòng chờ tải file lên Google Drive hoàn tất'
+                  : undefined
+              }
+              className="px-4 py-2 text-sm font-semibold text-white bg-[#2563EB] rounded-lg hover:bg-blue-700 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              {editingMachine ? 'Lưu thay đổi' : 'Lưu máy / dự án'}
+              {isUploadingFiles
+                ? 'Đang tải lên Drive...'
+                : editingMachine
+                ? 'Lưu thay đổi'
+                : 'Lưu máy / dự án'}
             </button>
           </div>
         </form>
