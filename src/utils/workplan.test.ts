@@ -8,12 +8,17 @@ import {
   addTeamMember,
   clampProgress,
   computeSummaryStats,
+  diffIsoDays,
   filterTasks,
   formatDateVi,
   formatFileSize,
+  getTaskCompletionTimeliness,
+  getTaskOverdueDays,
+  isTaskCompletedLate,
   isTaskOverdue,
   loadMembersFromStorage,
   loadTasksFromStorage,
+  resolveCompletedAtForStatus,
   resolveProgressForStatus,
   saveToStorage,
 } from './workplan';
@@ -237,4 +242,104 @@ test('loadMembersFromStorage prevents duplicate mem-1 keys on legacy data and du
   assert.equal(ids.filter((id) => id === 'mem-1').length, 1);
   assert.ok(loaded.some((m) => m.name.includes('Bùi Văn Thoại')));
   assert.ok(loaded.some((m) => m.id === 'mem-1' && m.name === 'Nguyễn Minh Tuấn'));
+});
+
+test('overdue filter, completedAt resolution, and late-completion timeliness work accurately', () => {
+  assert.equal(diffIsoDays('2026-12-20', '2026-12-24'), 4);
+  assert.equal(diffIsoDays('2026-12-24', '2026-12-20'), -4);
+
+  const sampleTasks = [
+    {
+      ...DEFAULT_WORK_TASKS[0],
+      id: 't-active-overdue',
+      targetDate: '2026-12-20',
+      status: 'Đang thực hiện' as const,
+      progress: 50,
+      completedAt: undefined,
+    },
+    {
+      ...DEFAULT_WORK_TASKS[1],
+      id: 't-completed-late',
+      targetDate: '2026-12-18',
+      status: 'Hoàn thành' as const,
+      progress: 100,
+      completedAt: '2026-12-21',
+    },
+    {
+      ...DEFAULT_WORK_TASKS[2],
+      id: 't-completed-ontime',
+      targetDate: '2026-12-22',
+      status: 'Hoàn thành' as const,
+      progress: 100,
+      completedAt: '2026-12-21',
+    },
+  ];
+
+  // Filter overdue strictly (active incomplete overdue only)
+  const overdueOnly = filterTasks(
+    sampleTasks,
+    { status: 'overdue', assigneeId: 'all', machineId: 'all', search: '' },
+    DEFAULT_TEAM_MEMBERS,
+    [],
+    '2026-12-24'
+  );
+  assert.deepEqual(
+    overdueOnly.map((t) => t.id),
+    ['t-active-overdue']
+  );
+
+  // Filter overdue including completed-late history
+  const overdueWithLate = filterTasks(
+    sampleTasks,
+    {
+      status: 'overdue',
+      assigneeId: 'all',
+      machineId: 'all',
+      search: '',
+      includeCompletedLate: true,
+    },
+    DEFAULT_TEAM_MEMBERS,
+    [],
+    '2026-12-24'
+  );
+  assert.deepEqual(
+    overdueWithLate.map((t) => t.id),
+    ['t-active-overdue', 't-completed-late']
+  );
+
+  // Timeliness checks
+  assert.deepEqual(
+    getTaskCompletionTimeliness(sampleTasks[0], '2026-12-24'),
+    { kind: 'overdue_active', overdueDays: 4 }
+  );
+  assert.deepEqual(
+    getTaskCompletionTimeliness(sampleTasks[1], '2026-12-24'),
+    { kind: 'completed_late', lateDays: 3, completedAt: '2026-12-21' }
+  );
+  assert.deepEqual(
+    getTaskCompletionTimeliness(sampleTasks[2], '2026-12-24'),
+    { kind: 'completed_on_time', completedAt: '2026-12-21' }
+  );
+  assert.equal(isTaskCompletedLate(sampleTasks[1]), true);
+  assert.equal(isTaskCompletedLate(sampleTasks[2]), false);
+  assert.equal(getTaskOverdueDays(sampleTasks[1], '2026-12-24'), 3);
+
+  // Summary stats counts active overdue and completedLate separately
+  const summary = computeSummaryStats(sampleTasks, '2026-12-24');
+  assert.equal(summary.overdue, 1);
+  assert.equal(summary.completedLate, 1);
+
+  // Transitioning to Hoàn thành records today, editing keeps existing, reopening clears
+  assert.equal(
+    resolveCompletedAtForStatus('Đang thực hiện', undefined, 'Hoàn thành', '2026-12-24'),
+    '2026-12-24'
+  );
+  assert.equal(
+    resolveCompletedAtForStatus('Hoàn thành', '2026-12-21', 'Hoàn thành', '2026-12-24'),
+    '2026-12-21'
+  );
+  assert.equal(
+    resolveCompletedAtForStatus('Hoàn thành', '2026-12-21', 'Đang thực hiện', '2026-12-24'),
+    undefined
+  );
 });

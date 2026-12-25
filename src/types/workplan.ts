@@ -105,6 +105,7 @@ export interface WorkTask {
   mainContent: string;
   detailContent: string;
   targetDate: string; // YYYY-MM-DD
+  completedAt?: string; // YYYY-MM-DD actual completion date
   assigneeId: string; // Primary assignee ID
   assigneeIds?: string[]; // Multiple assigned member IDs
   status: TaskStatus;
@@ -119,12 +120,15 @@ export type TimeRangePreset =
   | 'this_year'
   | 'all';
 
+export type TaskFilterStatus = 'all' | 'overdue' | TaskStatus;
+
 export interface TaskFilter {
-  status: 'all' | TaskStatus;
+  status: TaskFilterStatus;
   assigneeId: string; // 'all' or member id
   machineId: string; // 'all' or machine id
   search: string;
   timeRange?: TimeRangePreset;
+  includeCompletedLate?: boolean;
 }
 
 export interface SummaryStats {
@@ -133,6 +137,7 @@ export interface SummaryStats {
   completed: number;
   paused: number;
   overdue: number;
+  completedLate?: number;
   averageProgress: number;
 }
 

@@ -16,7 +16,9 @@ import type { TaskPrefillDraft } from '../types/personalNote';
 import { findMachineForRecord } from '../utils/machines';
 import {
   clampProgress,
+  diffIsoDays,
   getTodayIsoDate,
+  resolveCompletedAtForStatus,
   resolveProgressForStatus,
 } from '../utils/workplan';
 import { DrivePickerModal } from './DrivePickerModal';
@@ -78,6 +80,7 @@ export function TaskFormModal({
   const [assigneeId, setAssigneeId] = useState('');
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   const [status, setStatus] = useState<TaskStatus>('Đang thực hiện');
+  const [completedAt, setCompletedAt] = useState<string>('');
   const [progress, setProgress] = useState<number>(0);
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
   const [notes, setNotes] = useState('');
@@ -134,6 +137,7 @@ export function TaskFormModal({
       setAssigneeId(initialAssignees[0] ?? editingTask.assigneeId ?? '');
       setAssigneeIds(initialAssignees);
       setStatus(editingTask.status);
+      setCompletedAt(editingTask.completedAt ?? '');
       setProgress(clampProgress(editingTask.progress));
       setAttachments(editingTask.attachments);
       setNotes(editingTask.notes);
@@ -167,6 +171,7 @@ export function TaskFormModal({
       setAssigneeId(initialMemberId);
       setAssigneeIds(initialAssignees);
       setStatus('Đang thực hiện');
+      setCompletedAt('');
       setProgress(0);
       setAttachments([]);
       setNotes(prefillDraft?.notes ?? '');
@@ -206,6 +211,17 @@ export function TaskFormModal({
         ? [assigneeId]
         : [];
 
+    const nextCompletedAt =
+      status === 'Hoàn thành'
+        ? completedAt ||
+          resolveCompletedAtForStatus(
+            editingTask?.status,
+            editingTask?.completedAt,
+            status,
+            getTodayIsoDate()
+          )
+        : undefined;
+
     onSave(
       {
         createdAt,
@@ -213,6 +229,7 @@ export function TaskFormModal({
         mainContent: mainContent.trim(),
         detailContent: detailContent.trim(),
         targetDate,
+        ...(nextCompletedAt ? { completedAt: nextCompletedAt } : {}),
         assigneeId: effectiveAssignees[0] ?? '',
         assigneeIds: effectiveAssignees,
         status,
@@ -452,6 +469,14 @@ export function TaskFormModal({
                         role="radio"
                         aria-checked={selected}
                         onClick={() => {
+                          setCompletedAt((prevCompleted) =>
+                            resolveCompletedAtForStatus(
+                              status,
+                              prevCompleted || undefined,
+                              option,
+                              getTodayIsoDate()
+                            ) ?? ''
+                          );
                           setStatus(option);
                           setProgress((prev) =>
                             resolveProgressForStatus(prev, option)
@@ -473,6 +498,37 @@ export function TaskFormModal({
                     );
                   })}
                 </div>
+
+                {status === 'Hoàn thành' && (
+                  <div className="mt-2.5 p-2.5 rounded-lg border border-slate-200 bg-slate-50/80 space-y-1.5">
+                    <label
+                      htmlFor="task-completed-at"
+                      className="block text-[11px] font-semibold text-slate-700"
+                    >
+                      Ngày hoàn thành thực tế
+                    </label>
+                    <input
+                      id="task-completed-at"
+                      type="date"
+                      value={completedAt || getTodayIsoDate()}
+                      onChange={(e) => setCompletedAt(e.target.value)}
+                      className="w-full h-8 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                    />
+                    {targetDate && completedAt && (() => {
+                      const delta = diffIsoDays(targetDate, completedAt);
+                      if (delta === null) return null;
+                      return delta > 0 ? (
+                        <p className="text-[11px] font-medium text-rose-700">
+                          Hoàn thành trễ {delta} ngày so với kế hoạch.
+                        </p>
+                      ) : (
+                        <p className="text-[11px] font-medium text-emerald-700">
+                          Hoàn thành đúng hạn.
+                        </p>
+                      );
+                    })()}
+                  </div>
+                )}
               </div>
             </div>
           </div>

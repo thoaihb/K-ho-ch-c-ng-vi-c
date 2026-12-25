@@ -184,7 +184,10 @@ function sanitizeMachineAttachments(input: unknown): AttachmentItem[] {
     const id =
       typeof item.id === 'string' && item.id.trim()
         ? item.id
-        : `mac-att-${Date.now()}-${list.length}`;
+        : typeof crypto !== 'undefined' &&
+          typeof crypto.randomUUID === 'function'
+        ? `mac-att-${crypto.randomUUID()}`
+        : `mac-att-${Date.now()}-${Math.random().toString(36).slice(2, 10)}-${list.length}`;
     const externalUrl =
       typeof item.externalUrl === 'string'
         ? sanitizeSafeHttpUrl(item.externalUrl)

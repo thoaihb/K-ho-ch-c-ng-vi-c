@@ -42,6 +42,9 @@ interface HeaderProps {
   onQuickCreateIncident?: () => void;
   onQuickCreateOvertime?: () => void;
   onOpenQuickNote?: () => void;
+  isRefreshingWorkspace?: boolean;
+  isRefreshCooldown?: boolean;
+  onRefreshWorkspace?: () => void;
 }
 
 const SECTION_TITLES: Record<AppSection, string> = {
@@ -102,6 +105,9 @@ export function Header({
   onQuickCreateIncident,
   onQuickCreateOvertime,
   onOpenQuickNote,
+  isRefreshingWorkspace = false,
+  isRefreshCooldown = false,
+  onRefreshWorkspace,
 }: HeaderProps) {
   const [now, setNow] = useState<Date>(() => new Date());
   const [isQuickMenuOpen, setIsQuickMenuOpen] = useState(false);
@@ -241,6 +247,32 @@ export function Header({
             />
             <span>{liveClockLabel}</span>
           </div>
+
+          {/* Tải lại dữ liệu từ Supabase */}
+          {onRefreshWorkspace && (
+            <button
+              type="button"
+              data-testid="topbar-refresh-button"
+              onClick={() => {
+                if (isRefreshingWorkspace || isRefreshCooldown) return;
+                setIsQuickMenuOpen(false);
+                setIsProfileMenuOpen(false);
+                onRefreshWorkspace();
+              }}
+              disabled={isRefreshingWorkspace || isRefreshCooldown}
+              aria-label="Tải lại dữ liệu mới nhất từ Supabase"
+              aria-busy={isRefreshingWorkspace}
+              title="Tải lại dữ liệu mới nhất từ Supabase"
+              className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:text-blue-700 dark:hover:text-blue-400 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-blue-50/70 dark:hover:bg-blue-950/40 transition-colors shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-700"
+            >
+              <RefreshCw
+                className={`w-4 h-4 shrink-0 ${
+                  isRefreshingWorkspace ? 'animate-spin text-blue-600 dark:text-blue-400' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+          )}
 
           {/* Ghi chú nhanh */}
           {onOpenQuickNote && (

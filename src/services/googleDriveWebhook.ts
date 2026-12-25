@@ -5,7 +5,7 @@ import {
   fileToBase64,
   isImageFile,
 } from '../utils/imageCompressor';
-import { getTodayIsoDate } from '../utils/workplan';
+import { createAttachmentId, getTodayIsoDate } from '../utils/workplan';
 
 export const DRIVE_WEBHOOK_STORAGE_KEY = 'automation_google_drive_webhook_url_v1';
 export const DEFAULT_GOOGLE_DRIVE_WEBHOOK_URL =
@@ -277,7 +277,7 @@ export async function uploadFileToGoogleDriveWebhook(
     (driveFileId ? getGoogleDriveDirectImageUrl(driveFileId) : undefined);
 
   return {
-    id: `drv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    id: createAttachmentId('drv'),
     name:
       typeof parsed.fileName === 'string' && parsed.fileName
         ? parsed.fileName

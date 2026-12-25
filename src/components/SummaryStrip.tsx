@@ -3,9 +3,15 @@ import { SummaryStats } from '../types/workplan';
 
 interface SummaryStripProps {
   stats: SummaryStats;
+  isOverdueFilterActive?: boolean;
+  onFilterOverdue?: () => void;
 }
 
-export function SummaryStrip({ stats }: SummaryStripProps) {
+export function SummaryStrip({
+  stats,
+  isOverdueFilterActive = false,
+  onFilterOverdue,
+}: SummaryStripProps) {
   const inProgressPct =
     stats.total > 0 ? Math.round((stats.inProgress / stats.total) * 100) : 0;
   const completedPct =
@@ -30,9 +36,25 @@ export function SummaryStrip({ stats }: SummaryStripProps) {
             </p>
             <div className="mt-1.5 sm:hidden">
               {stats.overdue > 0 ? (
-                <span className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-mono tabular-nums whitespace-nowrap">
-                  {stats.overdue} quá hạn
-                </span>
+                onFilterOverdue ? (
+                  <button
+                    type="button"
+                    onClick={onFilterOverdue}
+                    aria-pressed={isOverdueFilterActive}
+                    title="Bấm để lọc nhanh công việc quá hạn"
+                    className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full font-mono tabular-nums whitespace-nowrap cursor-pointer transition-colors border ${
+                      isOverdueFilterActive
+                        ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                        : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 hover:bg-rose-100 hover:border-rose-300'
+                    }`}
+                  >
+                    {stats.overdue} quá hạn
+                  </button>
+                ) : (
+                  <span className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-mono tabular-nums whitespace-nowrap">
+                    {stats.overdue} quá hạn
+                  </span>
+                )
               ) : (
                 <span className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
                   Đúng hạn
@@ -43,9 +65,26 @@ export function SummaryStrip({ stats }: SummaryStripProps) {
           <div className="flex items-center gap-2 shrink-0">
             <div className="hidden sm:block">
               {stats.overdue > 0 ? (
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-mono tabular-nums whitespace-nowrap">
-                  {stats.overdue} quá hạn
-                </span>
+                onFilterOverdue ? (
+                  <button
+                    type="button"
+                    data-testid="kpi-overdue-badge"
+                    onClick={onFilterOverdue}
+                    aria-pressed={isOverdueFilterActive}
+                    title="Bấm để lọc nhanh công việc quá hạn"
+                    className={`text-[11px] font-semibold px-2 py-0.5 rounded-full font-mono tabular-nums whitespace-nowrap cursor-pointer transition-colors border focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-rose-600 ${
+                      isOverdueFilterActive
+                        ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                        : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 hover:bg-rose-100 hover:border-rose-300'
+                    }`}
+                  >
+                    {stats.overdue} quá hạn
+                  </button>
+                ) : (
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-mono tabular-nums whitespace-nowrap">
+                    {stats.overdue} quá hạn
+                  </span>
+                )
               ) : (
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
                   Đúng hạn

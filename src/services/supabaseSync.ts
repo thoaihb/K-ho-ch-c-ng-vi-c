@@ -50,7 +50,12 @@ import {
   parseQuantityAndUnit,
   sanitizeSafeHttpUrl,
 } from '../utils/materialExcel';
-import { clampProgress, deduplicateMembersById, getTodayIsoDate } from '../utils/workplan';
+import {
+  clampProgress,
+  createAttachmentId,
+  deduplicateMembersById,
+  getTodayIsoDate,
+} from '../utils/workplan';
 import {
   DEFAULT_MEMBER_PIN,
   TEAM_MEMBERS_PIN_SQL,
@@ -230,6 +235,7 @@ export interface WorkTaskRow {
   main_content: string;
   detail_content: string;
   target_date: string;
+  completed_at?: string | null;
   assignee_id: string | null;
   status: string;
   progress: number;
@@ -428,8 +434,12 @@ export function mapAttachmentToRow(
 ): AttachmentRow {
   const today = getTodayIsoDate();
   const safeExtUrl = sanitizeSafeExternalUrl(att.externalUrl || att.viewUrl);
+  const id =
+    typeof att.id === 'string' && att.id.trim()
+      ? att.id.trim()
+      : createAttachmentId('att');
   return {
-    id: att.id,
+    id,
     task_id: parent.taskId ?? null,
     incident_id: parent.incidentId ?? null,
     name: att.name.trim() || 'file',
@@ -441,6 +451,90 @@ export function mapAttachmentToRow(
   };
 }
 
+export function prepareAttachmentRowsForUpsert(
+  attachments: AttachmentItem[],
+  parent: { taskId?: string; incidentId?: string }
+): AttachmentRow[] {
+  const seenIds = new Set<string>();
+  return attachments.map((att) => {
+    const row = mapAttachmentToRow(att, parent);
+    let uniqueId = row.id;
+    while (!uniqueId || seenIds.has(uniqueId)) {
+      uniqueId = createAttachmentId('att');
+    }
+    seenIds.add(uniqueId);
+    return uniqueId === row.id ? row : { ...row, id: uniqueId };
+  });
+}
+
+const TASK_META_REGEX = /\n?<!--TASK_META:([\s\S]*?)-->\s*$/;
+
+export function stripTaskMetaMarker(rawNotes: string): string {
+  return (rawNotes || '').replace(TASK_META_REGEX, '').trimEnd();
+}
+
+export function encodeTaskNotesWithMeta(
+  notes: string,
+  meta: { completedAt?: string }
+): string {
+  const cleanNotes = stripTaskMetaMarker(notes);
+  const payload: Record<string, unknown> = {};
+  if (
+    meta.completedAt &&
+    typeof meta.completedAt === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(meta.completedAt.trim())
+  ) {
+    payload.completedAt = meta.completedAt.trim();
+  }
+  if (Object.keys(payload).length === 0) {
+    return cleanNotes;
+  }
+  const marker = `<!--TASK_META:${JSON.stringify(payload)}-->`;
+  return cleanNotes ? `${cleanNotes}\n${marker}` : marker;
+}
+
+export function parseTaskNotesAndMeta(
+  rawNotes: string | null | undefined,
+  rawCompletedAtCol?: unknown
+): {
+  notes: string;
+  completedAt?: string;
+} {
+  const text = typeof rawNotes === 'string' ? rawNotes : '';
+  const match = TASK_META_REGEX.exec(text);
+  const cleanNotes = match ? text.slice(0, match.index).trimEnd() : text;
+  let markerCompletedAt: string | undefined;
+
+  if (match?.[1]) {
+    try {
+      const parsed = JSON.parse(match[1]) as Record<string, unknown>;
+      if (
+        typeof parsed.completedAt === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(parsed.completedAt.trim())
+      ) {
+        markerCompletedAt = parsed.completedAt.trim();
+      }
+    } catch {
+      // Ignore malformed marker metadata
+    }
+  }
+
+  let colCompletedAt: string | undefined;
+  if (typeof rawCompletedAtCol === 'string' && rawCompletedAtCol.trim()) {
+    const normalized = toIsoDateOnly(rawCompletedAtCol.trim(), '');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
+      colCompletedAt = normalized;
+    }
+  }
+
+  return {
+    notes: cleanNotes,
+    ...(colCompletedAt || markerCompletedAt
+      ? { completedAt: colCompletedAt || markerCompletedAt }
+      : {}),
+  };
+}
+
 export function mapTaskFromRow(
   row: WorkTaskRow,
   attachments: AttachmentItem[]
@@ -449,6 +543,10 @@ export function mapTaskFromRow(
   const status = TASK_STATUSES.includes(row.status as TaskStatus)
     ? (row.status as TaskStatus)
     : 'Đang thực hiện';
+  const { notes, completedAt } = parseTaskNotesAndMeta(
+    row.notes,
+    row.completed_at
+  );
   return {
     id: row.id,
     createdAt: toIsoDateOnly(row.created_date, today),
@@ -456,11 +554,12 @@ export function mapTaskFromRow(
     mainContent: row.main_content,
     detailContent: row.detail_content ?? '',
     targetDate: toIsoDateOnly(row.target_date, today),
+    ...(completedAt ? { completedAt } : {}),
     assigneeId: row.assignee_id ?? '',
     status,
     progress: clampProgress(Number(row.progress) || 0),
     attachments,
-    notes: row.notes ?? '',
+    notes,
   };
 }
 
@@ -480,6 +579,10 @@ export function mapTaskToRow(
     (!validMemberIds || validMemberIds.has(task.assigneeId))
       ? task.assigneeId
       : null;
+  const encodedNotes = encodeTaskNotesWithMeta(task.notes ?? '', {
+    completedAt:
+      task.status === 'Hoàn thành' ? task.completedAt : undefined,
+  });
 
   return {
     id: task.id,
@@ -491,7 +594,7 @@ export function mapTaskToRow(
     assignee_id: assigneeId,
     status: task.status,
     progress: clampProgress(task.progress),
-    notes: task.notes ?? '',
+    notes: encodedNotes,
   };
 }
 
@@ -2479,13 +2582,12 @@ export async function syncUpsertTask(task: WorkTask): Promise<WorkTask> {
 
   let savedAttachments = task.attachments;
   if (task.attachments.length > 0) {
+    const attachmentRows = prepareAttachmentRowsForUpsert(task.attachments, {
+      taskId: task.id,
+    });
     const { data: insAttData, error: insAttError } = await client
       .from('attachments')
-      .insert(
-        task.attachments.map((att) =>
-          mapAttachmentToRow(att, { taskId: task.id })
-        )
-      )
+      .upsert(attachmentRows, { onConflict: 'id' })
       .select(ATTACHMENT_SELECT_COLUMNS);
     if (insAttError) {
       throw new Error(
@@ -3145,13 +3247,12 @@ export async function syncUpsertIncident(
 
   let savedAttachments = entry.attachments;
   if (entry.attachments.length > 0) {
+    const attachmentRows = prepareAttachmentRowsForUpsert(entry.attachments, {
+      incidentId: entry.id,
+    });
     const { data: insAttData, error: insAttError } = await client
       .from('attachments')
-      .insert(
-        entry.attachments.map((att) =>
-          mapAttachmentToRow(att, { incidentId: entry.id })
-        )
-      )
+      .upsert(attachmentRows, { onConflict: 'id' })
       .select(ATTACHMENT_SELECT_COLUMNS);
     if (insAttError) {
       throw new Error(

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
-import { AlertTriangle, CheckCircle2, RefreshCw, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, RefreshCw, X } from 'lucide-react';
 import { AttachmentPreviewModal } from './components/AttachmentPreviewModal';
 import { AuditLogView } from './components/AuditLogView';
 import {
@@ -232,10 +232,12 @@ import {
   computeSummaryStats,
   createTaskId,
   deduplicateMembersById,
+  diffIsoDays,
   filterTasks,
   getTodayIsoDate,
   loadMembersFromStorage,
   loadTasksFromStorage,
+  resolveCompletedAtForStatus,
   resolveProgressForStatus,
   saveToStorage,
 } from './utils/workplan';
@@ -260,6 +262,7 @@ const INITIAL_FILTER: TaskFilter = {
   machineId: 'all',
   search: '',
   timeRange: DEFAULT_TIME_RANGE,
+  includeCompletedLate: false,
 };
 
 export default function App() {
@@ -461,6 +464,25 @@ export default function App() {
     message: string;
     isError?: boolean;
   } | null>(null);
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
+  const [isRefreshCooldown, setIsRefreshCooldown] = useState(false);
+  const [refreshToast, setRefreshToast] = useState<{
+    message: string;
+    isError?: boolean;
+  } | null>(null);
+  const refreshCooldownTimerRef = useRef<number | null>(null);
+  const refreshToastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (refreshCooldownTimerRef.current !== null) {
+        window.clearTimeout(refreshCooldownTimerRef.current);
+      }
+      if (refreshToastTimerRef.current !== null) {
+        window.clearTimeout(refreshToastTimerRef.current);
+      }
+    };
+  }, []);
 
   const [driveUser, setDriveUser] = useState<User | null>(null);
   const [driveAccessToken, setDriveAccessToken] = useState<string | null>(null);
@@ -1023,17 +1045,22 @@ export default function App() {
     setCurrentUser(null);
   };
 
-  const refreshWorkspace = async (isBackground = false) => {
+  const refreshWorkspace = async (
+    isBackground = false
+  ): Promise<{ ok: boolean; error?: string }> => {
     if (!isSupabaseConfigured()) {
       setIsSupabaseConnected(false);
       setIsSupabaseLoading(false);
       setIsSupabaseSyncing(false);
-      return;
+      return { ok: false, error: 'Chưa cấu hình kết nối Supabase.' };
     }
 
     if (workspaceInFlightRef.current) {
-      return workspaceInFlightRef.current;
+      await workspaceInFlightRef.current;
+      return { ok: true };
     }
+
+    let result: { ok: boolean; error?: string } = { ok: true };
 
     const job = (async () => {
       if (!isBackground) {
@@ -1045,6 +1072,10 @@ export default function App() {
         const res = await fetchWorkspaceFromSupabase({ year: currentYear });
         if (!res) {
           setIsSupabaseConnected(false);
+          result = {
+            ok: false,
+            error: 'Không thể kết nối tới Supabase để tải dữ liệu.',
+          };
           return;
         }
 
@@ -1097,10 +1128,12 @@ export default function App() {
 
         // Đồng bộ bảng audit_logs (90 ngày gần nhất, tối đa 200 dòng)
         await refreshAuditLogs(resolvedMembers);
+        result = { ok: true };
       } catch (err) {
         setIsSupabaseConnected(false);
         const errMsg = formatSupabaseError(err, 'Lỗi kết nối dữ liệu Supabase');
         setSupabaseError(errMsg);
+        result = { ok: false, error: errMsg };
       } finally {
         setIsSupabaseLoading(false);
         setIsSupabaseSyncing(false);
@@ -1109,7 +1142,49 @@ export default function App() {
     })();
 
     workspaceInFlightRef.current = job;
-    return job;
+    await job;
+    return result;
+  };
+
+  const handleManualRefreshWorkspace = async () => {
+    if (isManualRefreshing || isRefreshCooldown) return;
+    setIsManualRefreshing(true);
+    setIsRefreshCooldown(true);
+    if (refreshCooldownTimerRef.current !== null) {
+      window.clearTimeout(refreshCooldownTimerRef.current);
+    }
+    refreshCooldownTimerRef.current = window.setTimeout(() => {
+      setIsRefreshCooldown(false);
+      refreshCooldownTimerRef.current = null;
+    }, 2000);
+
+    try {
+      const res = await refreshWorkspace(false);
+      if (refreshToastTimerRef.current !== null) {
+        window.clearTimeout(refreshToastTimerRef.current);
+      }
+      if (res.ok) {
+        setRefreshToast({
+          message: 'Đã cập nhật dữ liệu mới nhất',
+          isError: false,
+        });
+        refreshToastTimerRef.current = window.setTimeout(() => {
+          setRefreshToast(null);
+          refreshToastTimerRef.current = null;
+        }, 3000);
+      } else {
+        setRefreshToast({
+          message: res.error || 'Không thể tải lại dữ liệu từ Supabase.',
+          isError: true,
+        });
+        refreshToastTimerRef.current = window.setTimeout(() => {
+          setRefreshToast(null);
+          refreshToastTimerRef.current = null;
+        }, 5000);
+      }
+    } finally {
+      setIsManualRefreshing(false);
+    }
   };
 
   useEffect(() => {
@@ -2023,10 +2098,17 @@ export default function App() {
       });
       return;
     }
-    const updated = {
+    const nextCompletedAt = resolveCompletedAtForStatus(
+      target.status,
+      target.completedAt,
+      status,
+      getTodayIsoDate()
+    );
+    const updated: WorkTask = {
       ...target,
       status,
       progress: resolveProgressForStatus(target.progress, status),
+      completedAt: nextCompletedAt,
     };
     try {
       const savedTask = await syncUpsertTask(updated);
@@ -2035,12 +2117,20 @@ export default function App() {
       const machine = machines.find(
         (m) => m.id === target.machineId || m.name === target.mainContent
       );
+      let completionNote = '';
+      if (status === 'Hoàn thành' && nextCompletedAt && target.targetDate) {
+        const lateDays = diffIsoDays(target.targetDate, nextCompletedAt);
+        completionNote =
+          lateDays !== null && lateDays > 0
+            ? ` (Hoàn thành trễ ${lateDays} ngày, ngày xong: ${nextCompletedAt})`
+            : ` (Hoàn thành đúng hạn, ngày xong: ${nextCompletedAt})`;
+      }
       logAudit(
         'status_change',
         'task',
         target.id,
         target.mainContent,
-        `Công việc "${target.mainContent}": Đổi trạng thái từ "${target.status}" -> "${status}"`,
+        `Công việc "${target.mainContent}": Đổi trạng thái từ "${target.status}" -> "${status}"${completionNote}`,
         machine?.code,
         machine?.name
       );
@@ -2427,6 +2517,22 @@ export default function App() {
 
   const handleResetFilter = () => {
     setFilter(INITIAL_FILTER);
+  };
+
+  const handleFilterOverdueTasks = () => {
+    setFilter((prev) => ({
+      ...prev,
+      status: 'overdue',
+      assigneeId: 'all',
+      machineId: 'all',
+      search: '',
+      timeRange: 'all',
+      includeCompletedLate: false,
+    }));
+    const toolbarEl = document.getElementById('workplan-filter-toolbar');
+    if (toolbarEl) {
+      toolbarEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   };
 
   const handleAddOvertime = async (
@@ -4176,7 +4282,38 @@ export default function App() {
           }}
           onQuickCreateOvertime={() => setActiveSection('overtime')}
           onOpenQuickNote={() => setIsQuickNoteOpen(true)}
+          isRefreshingWorkspace={isManualRefreshing || isSupabaseSyncing}
+          isRefreshCooldown={isRefreshCooldown}
+          onRefreshWorkspace={() => void handleManualRefreshWorkspace()}
         />
+
+        {refreshToast && (
+          <div
+            role={refreshToast.isError ? 'alert' : 'status'}
+            aria-live="polite"
+            data-testid="refresh-corner-toast"
+            className={`fixed bottom-20 md:bottom-6 right-4 z-50 max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-medium shadow-lg border flex items-center gap-2.5 transition-all ${
+              refreshToast.isError
+                ? 'bg-rose-50 border-rose-300 text-rose-800 dark:bg-rose-950/95 dark:border-rose-800 dark:text-rose-200'
+                : 'bg-emerald-50 border-emerald-300 text-emerald-900 dark:bg-emerald-950/95 dark:border-emerald-800 dark:text-emerald-200'
+            }`}
+          >
+            {refreshToast.isError ? (
+              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+            )}
+            <span className="flex-1 min-w-0">{refreshToast.message}</span>
+            <button
+              type="button"
+              onClick={() => setRefreshToast(null)}
+              aria-label="Đóng thông báo cập nhật"
+              className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
 
         <main className="flex-1 w-full max-w-[1600px] mx-auto px-3 sm:px-6 py-4 md:py-6 pb-24 md:pb-6 space-y-4 md:space-y-5">
           {pushToast && (
@@ -4316,7 +4453,11 @@ export default function App() {
 
           {activeSection === 'workplan' && (
             <>
-              <SummaryStrip stats={stats} />
+              <SummaryStrip
+                stats={stats}
+                isOverdueFilterActive={filter.status === 'overdue'}
+                onFilterOverdue={handleFilterOverdueTasks}
+              />
 
               <FilterToolbar
                 filter={filter}
@@ -4324,6 +4465,8 @@ export default function App() {
                 machines={machines}
                 totalCount={tasks.length}
                 filteredCount={filteredTasks.length}
+                overdueCount={stats.overdue}
+                completedLateCount={stats.completedLate ?? 0}
                 isSupabaseConnected={isSupabaseConnected}
                 isLoadingOlderYears={isLoadingOlderTasks}
                 hasLoadedAllYears={hasLoadedAllTaskYears}
@@ -4593,7 +4736,9 @@ export default function App() {
                 setIsSupabaseConnected(true);
                 void refreshWorkspace(false);
               }}
-              onRefreshWorkspace={() => refreshWorkspace(false)}
+              onRefreshWorkspace={async () => {
+                await refreshWorkspace(false);
+              }}
               onPushWorkspace={handlePushSupabase}
               onRestoreBackup={handleRestoreBackup}
               onUpdateMembers={handleUpdateMembers}

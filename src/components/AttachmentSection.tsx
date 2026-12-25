@@ -24,7 +24,11 @@ import {
   Upload,
 } from 'lucide-react';
 import { AttachmentItem, DriveAuthProps } from '../types/workplan';
-import { formatFileSize, getTodayIsoDate } from '../utils/workplan';
+import {
+  createAttachmentId,
+  formatFileSize,
+  getTodayIsoDate,
+} from '../utils/workplan';
 import {
   isCadFile,
   isExcelFile,
@@ -328,7 +332,7 @@ export function useDriveAttachmentUpload({
     onChangeRef.current((prev) => [
       ...prev,
       {
-        id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: createAttachmentId('att'),
         name: displayName,
         size: 0,
         mimeType: isUrl ? 'text/uri-list' : 'application/octet-stream',

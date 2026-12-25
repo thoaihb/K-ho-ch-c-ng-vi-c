@@ -44,8 +44,10 @@ import {
   mapMemberToRow,
   mapOvertimeFromRow,
   mapOvertimeToRow,
+  mapTaskFromRow,
   mapTaskToRow,
   mergeRecordsById,
+  prepareAttachmentRowsForUpsert,
   prepareNormalizedSupabaseRows,
   removeRecordById,
   sanitizeSafeDataUrl,
@@ -1328,4 +1330,80 @@ test('buildDailyReportsFromEntries preserves blank endTime and enforces Full tim
   assert.equal(bRow.isFullTime, false);
   assert.equal(bRow.endTime, '');
   assert.equal(bRow.hours, 0);
+});
+
+test('prepareAttachmentRowsForUpsert ensures every attachment row has a unique non-empty id', () => {
+  const rows = prepareAttachmentRowsForUpsert(
+    [
+      {
+        id: 'att-dup',
+        name: 'file-1.pdf',
+        size: 100,
+        mimeType: 'application/pdf',
+        externalUrl: 'https://drive.google.com/file/d/1/view',
+        addedAt: '2026-12-24',
+      },
+      {
+        id: 'att-dup',
+        name: 'file-2.pdf',
+        size: 200,
+        mimeType: 'application/pdf',
+        externalUrl: 'https://drive.google.com/file/d/2/view',
+        addedAt: '2026-12-24',
+      },
+      {
+        id: '   ',
+        name: 'file-3.png',
+        size: 300,
+        mimeType: 'image/png',
+        externalUrl: 'https://drive.google.com/file/d/3/view',
+        addedAt: '2026-12-24',
+      },
+    ],
+    { taskId: 'task-1' }
+  );
+
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].id, 'att-dup');
+  assert.ok(rows[1].id.length > 0);
+  assert.notEqual(rows[1].id, 'att-dup');
+  assert.ok(rows[2].id.length > 0);
+  assert.equal(new Set(rows.map((r) => r.id)).size, 3);
+  assert.ok(rows.every((r) => r.task_id === 'task-1' && r.incident_id === null));
+});
+
+test('mapTaskToRow and mapTaskFromRow persist completedAt cleanly via TASK_META without polluting notes', () => {
+  const completedTask = {
+    ...DEFAULT_WORK_TASKS[0],
+    id: 'task-late-meta',
+    targetDate: '2026-12-18',
+    completedAt: '2026-12-21',
+    status: 'Hoàn thành' as const,
+    progress: 100,
+    notes: 'Đã test xong tại xưởng',
+  };
+
+  const row = mapTaskToRow(completedTask);
+  assert.ok(row.notes.includes('<!--TASK_META:'));
+  assert.ok(row.notes.includes('2026-12-21'));
+
+  const restored = mapTaskFromRow(row, []);
+  assert.equal(restored.completedAt, '2026-12-21');
+  assert.equal(restored.notes, 'Đã test xong tại xưởng');
+
+  // Explicit DB column completed_at takes precedence when available
+  const fromCol = mapTaskFromRow(
+    { ...row, completed_at: '2026-12-22' },
+    []
+  );
+  assert.equal(fromCol.completedAt, '2026-12-22');
+
+  // Reopening task strips completedAt metadata from row.notes
+  const reopenedRow = mapTaskToRow({
+    ...restored,
+    status: 'Đang thực hiện',
+    completedAt: undefined,
+  });
+  assert.equal(reopenedRow.notes, 'Đã test xong tại xưởng');
+  assert.equal(reopenedRow.notes.includes('TASK_META'), false);
 });

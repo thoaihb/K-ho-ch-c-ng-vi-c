@@ -1,9 +1,9 @@
-import { RotateCcw, Search } from 'lucide-react';
+import { AlertCircle, RotateCcw, Search } from 'lucide-react';
 import {
   MachineProject,
   TASK_STATUSES,
   TaskFilter,
-  TaskStatus,
+  TaskFilterStatus,
   TeamMember,
 } from '../types/workplan';
 import { DEFAULT_TIME_RANGE } from '../utils/listPagination';
@@ -15,6 +15,8 @@ interface FilterToolbarProps {
   machines: MachineProject[];
   totalCount: number;
   filteredCount: number;
+  overdueCount?: number;
+  completedLateCount?: number;
   isSupabaseConnected?: boolean;
   isLoadingOlderYears?: boolean;
   hasLoadedAllYears?: boolean;
@@ -23,9 +25,10 @@ interface FilterToolbarProps {
   onResetFilter: () => void;
 }
 
-const STATUS_OPTIONS: Array<{ value: 'all' | TaskStatus; label: string }> = [
+const STATUS_OPTIONS: Array<{ value: TaskFilterStatus; label: string }> = [
   { value: 'all', label: 'Tất cả' },
   ...TASK_STATUSES.map((status) => ({ value: status, label: status })),
+  { value: 'overdue', label: 'Quá hạn' },
 ];
 
 export function FilterToolbar({
@@ -34,6 +37,8 @@ export function FilterToolbar({
   machines,
   totalCount,
   filteredCount,
+  overdueCount = 0,
+  completedLateCount = 0,
   isSupabaseConnected = false,
   isLoadingOlderYears = false,
   hasLoadedAllYears = false,
@@ -46,6 +51,7 @@ export function FilterToolbar({
   const activeTimeRange = filter.timeRange ?? DEFAULT_TIME_RANGE;
   const hasActiveFilter =
     filter.status !== 'all' ||
+    Boolean(filter.includeCompletedLate) ||
     filter.assigneeId !== 'all' ||
     filter.machineId !== 'all' ||
     activeTimeRange !== DEFAULT_TIME_RANGE ||
@@ -53,33 +59,69 @@ export function FilterToolbar({
 
   return (
     <section
+      id="workplan-filter-toolbar"
       aria-label="Bộ lọc công việc"
-      className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4 space-y-3"
+      className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4 space-y-3 scroll-mt-4"
     >
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <div
             role="group"
             aria-label="Lọc theo trạng thái"
-            className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-full sm:w-auto"
+            className="grid grid-cols-2 sm:inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg w-full sm:w-auto"
           >
             {STATUS_OPTIONS.map((option) => {
               const active = filter.status === option.value;
+              const isOverdue = option.value === 'overdue';
+              const buttonClass = isOverdue
+                ? active
+                  ? 'bg-rose-600 text-white shadow-xs font-semibold'
+                  : overdueCount > 0
+                  ? 'text-rose-700 hover:bg-rose-50 hover:text-rose-800 font-medium'
+                  : 'text-slate-600 hover:text-slate-900 font-medium'
+                : active
+                ? 'bg-white text-slate-900 shadow-xs font-medium'
+                : 'text-slate-600 hover:text-slate-900 font-medium';
               return (
                 <button
                   key={option.value}
                   type="button"
+                  data-testid={
+                    isOverdue ? 'filter-status-overdue' : undefined
+                  }
                   aria-pressed={active}
                   onClick={() =>
-                    onChangeFilter({ ...filter, status: option.value })
+                    onChangeFilter({
+                      ...filter,
+                      status: option.value,
+                      ...(option.value !== 'overdue'
+                        ? { includeCompletedLate: false }
+                        : {}),
+                    })
                   }
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer text-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-700 ${
-                    active
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer text-center focus-visible:outline-2 focus-visible:outline-offset-1 ${
+                    isOverdue
+                      ? 'focus-visible:outline-rose-600'
+                      : 'focus-visible:outline-blue-700'
+                  } ${buttonClass}`}
                 >
-                  {option.label}
+                  {isOverdue && (
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{option.label}</span>
+                  {isOverdue && (
+                    <span
+                      className={`inline-flex items-center justify-center px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums font-bold ${
+                        active
+                          ? 'bg-white/25 text-white'
+                          : overdueCount > 0
+                          ? 'bg-rose-100 text-rose-700'
+                          : 'bg-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {overdueCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -170,21 +212,44 @@ export function FilterToolbar({
       </div>
 
       <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-        <TimeRangeFilterControl
-          id="workplan-time-range"
-          ariaLabel="Lọc kế hoạch công việc theo thời gian"
-          value={activeTimeRange}
-          onChange={(timeRange) => {
-            onChangeFilter({ ...filter, timeRange });
-            if (isSupabaseConnected && onLoadYearData && !hasLoadedAllYears) {
-              if (timeRange === 'all') {
-                onLoadYearData('all');
-              } else if (timeRange === 'last_3_months' && isEarlyYear) {
-                onLoadYearData(currentYear - 1);
+        <div className="flex flex-wrap items-center gap-3">
+          <TimeRangeFilterControl
+            id="workplan-time-range"
+            ariaLabel="Lọc kế hoạch công việc theo thời gian"
+            value={activeTimeRange}
+            onChange={(timeRange) => {
+              onChangeFilter({ ...filter, timeRange });
+              if (isSupabaseConnected && onLoadYearData && !hasLoadedAllYears) {
+                if (timeRange === 'all') {
+                  onLoadYearData('all');
+                } else if (timeRange === 'last_3_months' && isEarlyYear) {
+                  onLoadYearData(currentYear - 1);
+                }
               }
-            }
-          }}
-        />
+            }}
+          />
+
+          {filter.status === 'overdue' && (
+            <label className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50/70 text-xs font-medium text-amber-800 cursor-pointer select-none hover:bg-amber-50 transition-colors">
+              <input
+                type="checkbox"
+                data-testid="filter-include-completed-late"
+                checked={Boolean(filter.includeCompletedLate)}
+                onChange={(e) =>
+                  onChangeFilter({
+                    ...filter,
+                    includeCompletedLate: e.target.checked,
+                  })
+                }
+                className="w-3.5 h-3.5 rounded border-amber-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+              />
+              <span>
+                Bao gồm việc đã hoàn thành trễ hạn
+                {completedLateCount > 0 ? ` (${completedLateCount})` : ''}
+              </span>
+            </label>
+          )}
+        </div>
 
         {isSupabaseConnected && onLoadYearData && !hasLoadedAllYears && (
           <div className="flex items-center gap-2 text-xs text-slate-500">

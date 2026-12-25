@@ -273,6 +273,22 @@ export function formatDateVi(isoDate: string): string {
   return `${day}/${month}/${year}`;
 }
 
+export function diffIsoDays(fromIso: string, toIso: string): number | null {
+  if (
+    !fromIso ||
+    !toIso ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(fromIso) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(toIso)
+  ) {
+    return null;
+  }
+  const [fy, fm, fd] = fromIso.split('-').map(Number);
+  const [ty, tm, td] = toIso.split('-').map(Number);
+  const fromUtc = Date.UTC(fy, fm - 1, fd);
+  const toUtc = Date.UTC(ty, tm - 1, td);
+  return Math.round((toUtc - fromUtc) / 86_400_000);
+}
+
 export function isTaskOverdue(
   task: Pick<WorkTask, 'targetDate' | 'status'>,
   todayIso: string = getTodayIsoDate()
@@ -281,6 +297,107 @@ export function isTaskOverdue(
     return false;
   }
   return task.targetDate < todayIso;
+}
+
+export function isTaskCompletedLate(
+  task: Pick<WorkTask, 'targetDate' | 'status' | 'completedAt'>
+): boolean {
+  if (
+    task.status !== 'Hoàn thành' ||
+    !task.targetDate ||
+    !task.completedAt ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(task.targetDate) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(task.completedAt)
+  ) {
+    return false;
+  }
+  return task.completedAt > task.targetDate;
+}
+
+export function getTaskOverdueDays(
+  task: Pick<WorkTask, 'targetDate' | 'status' | 'completedAt'>,
+  todayIso: string = getTodayIsoDate()
+): number {
+  if (!task.targetDate || !/^\d{4}-\d{2}-\d{2}$/.test(task.targetDate)) {
+    return 0;
+  }
+  if (task.status === 'Hoàn thành') {
+    if (!task.completedAt || task.completedAt <= task.targetDate) return 0;
+    return Math.max(0, diffIsoDays(task.targetDate, task.completedAt) ?? 0);
+  }
+  if (task.targetDate >= todayIso) return 0;
+  return Math.max(0, diffIsoDays(task.targetDate, todayIso) ?? 0);
+}
+
+export type TaskCompletionTimeliness =
+  | { kind: 'overdue_active'; overdueDays: number }
+  | { kind: 'completed_late'; lateDays: number; completedAt: string }
+  | { kind: 'completed_on_time'; completedAt: string }
+  | { kind: 'normal' };
+
+export function getTaskCompletionTimeliness(
+  task: Pick<WorkTask, 'targetDate' | 'status' | 'completedAt'>,
+  todayIso: string = getTodayIsoDate()
+): TaskCompletionTimeliness {
+  if (task.status === 'Hoàn thành') {
+    if (
+      task.completedAt &&
+      /^\d{4}-\d{2}-\d{2}$/.test(task.completedAt) &&
+      task.targetDate &&
+      /^\d{4}-\d{2}-\d{2}$/.test(task.targetDate)
+    ) {
+      if (task.completedAt > task.targetDate) {
+        return {
+          kind: 'completed_late',
+          lateDays: Math.max(
+            1,
+            diffIsoDays(task.targetDate, task.completedAt) ?? 1
+          ),
+          completedAt: task.completedAt,
+        };
+      }
+      return {
+        kind: 'completed_on_time',
+        completedAt: task.completedAt,
+      };
+    }
+    return { kind: 'normal' };
+  }
+
+  if (isTaskOverdue(task, todayIso)) {
+    return {
+      kind: 'overdue_active',
+      overdueDays: getTaskOverdueDays(task, todayIso),
+    };
+  }
+
+  return { kind: 'normal' };
+}
+
+export function resolveCompletedAtForStatus(
+  previousStatus: TaskStatus | undefined,
+  previousCompletedAt: string | undefined,
+  nextStatus: TaskStatus,
+  todayIso: string = getTodayIsoDate()
+): string | undefined {
+  if (nextStatus !== 'Hoàn thành') {
+    return undefined;
+  }
+  if (
+    previousStatus === 'Hoàn thành' &&
+    previousCompletedAt &&
+    /^\d{4}-\d{2}-\d{2}$/.test(previousCompletedAt)
+  ) {
+    return previousCompletedAt;
+  }
+  if (
+    previousCompletedAt &&
+    /^\d{4}-\d{2}-\d{2}$/.test(previousCompletedAt) &&
+    previousStatus === undefined
+  ) {
+    return previousCompletedAt;
+  }
+  return todayIso;
 }
 
 export function formatFileSize(bytes: number): string {
@@ -300,7 +417,8 @@ export function filterTasks(
   tasks: WorkTask[],
   filter: TaskFilter,
   members: TeamMember[] = [],
-  machines: MachineProject[] = []
+  machines: MachineProject[] = [],
+  todayIso: string = getTodayIsoDate()
 ): WorkTask[] {
   const normalizedQuery = filter.search.trim().toLowerCase();
   const memberNameMap = new Map(members.map((m) => [m.id, m.name.toLowerCase()]));
@@ -313,7 +431,14 @@ export function filterTasks(
     ) {
       return false;
     }
-    if (filter.status !== 'all' && task.status !== filter.status) {
+    if (filter.status === 'overdue') {
+      const activeOverdue = isTaskOverdue(task, todayIso);
+      const completedLate =
+        Boolean(filter.includeCompletedLate) && isTaskCompletedLate(task);
+      if (!activeOverdue && !completedLate) {
+        return false;
+      }
+    } else if (filter.status !== 'all' && task.status !== filter.status) {
       return false;
     }
     if (filter.assigneeId !== 'all') {
@@ -390,6 +515,7 @@ export function computeSummaryStats(
   let completed = 0;
   let paused = 0;
   let overdue = 0;
+  let completedLate = 0;
   let sumProgress = 0;
 
   for (const task of tasks) {
@@ -399,6 +525,9 @@ export function computeSummaryStats(
 
     if (isTaskOverdue(task, todayIso)) {
       overdue += 1;
+    }
+    if (isTaskCompletedLate(task)) {
+      completedLate += 1;
     }
 
     sumProgress += clampProgress(task.progress);
@@ -410,6 +539,7 @@ export function computeSummaryStats(
     completed,
     paused,
     overdue,
+    completedLate,
     averageProgress:
       tasks.length > 0 ? Math.round(sumProgress / tasks.length) : 0,
   };
@@ -672,6 +802,10 @@ function normalizeStoredTask(item: unknown): WorkTask | null {
     mainContent: candidate.mainContent,
     detailContent: candidate.detailContent,
     targetDate: candidate.targetDate,
+    ...(typeof candidate.completedAt === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(candidate.completedAt)
+      ? { completedAt: candidate.completedAt }
+      : {}),
     assigneeId,
     assigneeIds,
     status,
@@ -683,4 +817,14 @@ function normalizeStoredTask(item: unknown): WorkTask | null {
 
 export function createTaskId(): string {
   return `task-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function createAttachmentId(prefix = 'att'): string {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.randomUUID === 'function'
+  ) {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
