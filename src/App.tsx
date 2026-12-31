@@ -43,6 +43,7 @@ import { Sidebar } from './components/Sidebar';
 import { StockAdjustmentPayload } from './components/SparePartStockModal';
 import { SparePartsView } from './components/SparePartsView';
 import { SparePartMaterialSelection } from './components/SparePartMaterialPickerModal';
+import { ReportsHubView } from './components/report/ReportsHubView';
 import { SummaryExportView } from './components/SummaryExportView';
 import { SummaryStrip } from './components/SummaryStrip';
 import { SupabaseConfigModal } from './components/SupabaseConfigModal';
@@ -100,6 +101,8 @@ import {
   applyRealtimeChangeToAuditLogs,
   fetchAuditLogsPageFromSupabase,
   fetchIncidentsForPeriodFromSupabase,
+  fetchMachinesFromSupabase,
+  fetchMaterialsFromSupabase,
   fetchMembersFromSupabase,
   fetchOvertimeForPeriodFromSupabase,
   fetchWorkTasksForPeriodFromSupabase,
@@ -472,6 +475,9 @@ export default function App() {
   } | null>(null);
   const refreshCooldownTimerRef = useRef<number | null>(null);
   const refreshToastTimerRef = useRef<number | null>(null);
+  const hasCompletedInitialLoadRef = useRef(false);
+  const swrInFlightRef = useRef<Set<string>>(new Set());
+  const swrLastRunAtRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     return () => {
@@ -697,7 +703,7 @@ export default function App() {
       setIsAuditLoading(true);
       try {
         const page = await fetchAuditLogsPageFromSupabase(memberList, {
-          daysBack: 90,
+          includeAll: true,
           limit: 200,
         });
         if (page) {
@@ -1069,7 +1075,11 @@ export default function App() {
 
       try {
         const currentYear = new Date().getFullYear();
-        const res = await fetchWorkspaceFromSupabase({ year: currentYear });
+        const hadMembersBeforeFetch = membersRef.current.length > 0;
+        const [res] = await Promise.all([
+          fetchWorkspaceFromSupabase({ includeAllYears: true }),
+          refreshAuditLogs(membersRef.current),
+        ]);
         if (!res) {
           setIsSupabaseConnected(false);
           result = {
@@ -1112,7 +1122,7 @@ export default function App() {
           setMembers((prev) => (prev.length > 0 ? prev : DEFAULT_TEAM_MEMBERS));
         }
 
-        // SSOT: Nạp dữ liệu theo phạm vi năm hiện tại (+ công việc/sự cố chưa xong)
+        // SSOT: Nạp đầy đủ toàn bộ dữ liệu các bảng chính (không cắt theo năm/90 ngày)
         setMachines(res.data.machines);
         setTasks(res.data.tasks);
         setOvertimeEntries(res.data.overtimeEntries);
@@ -1120,14 +1130,18 @@ export default function App() {
         setIncidents(res.data.incidents);
 
         setLoadedTaskYears(new Set([currentYear]));
-        setHasLoadedAllTaskYears(false);
+        setHasLoadedAllTaskYears(Boolean(res.includeAllYears));
         setLoadedIncidentYears(new Set([currentYear]));
-        setHasLoadedAllIncidentYears(false);
+        setHasLoadedAllIncidentYears(Boolean(res.includeAllYears));
         setLoadedOvertimeYears(new Set([currentYear]));
-        setHasLoadedAllOvertimeYears(false);
+        setHasLoadedAllOvertimeYears(Boolean(res.includeAllYears));
 
-        // Đồng bộ bảng audit_logs (90 ngày gần nhất, tối đa 200 dòng)
-        await refreshAuditLogs(resolvedMembers);
+        // Nếu lúc mở trang chưa có danh sách thành viên để map tên cho audit_logs thì đồng bộ lại ngầm
+        if (!hadMembersBeforeFetch && resolvedMembers.length > 0) {
+          void refreshAuditLogs(resolvedMembers);
+        }
+
+        hasCompletedInitialLoadRef.current = true;
         result = { ok: true };
       } catch (err) {
         setIsSupabaseConnected(false);
@@ -1348,6 +1362,103 @@ export default function App() {
       unsubscribeRealtime();
     };
   }, []);
+
+  // Stale-While-Revalidate: hiển thị ngay dữ liệu đang có trong bộ nhớ và âm thầm tải mới từ Supabase khi chuyển tab
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    if (!hasCompletedInitialLoadRef.current) return;
+    if (workspaceInFlightRef.current) return;
+
+    const section = activeSection;
+    if (
+      section !== 'machines' &&
+      section !== 'workplan' &&
+      section !== 'overtime' &&
+      section !== 'incidents' &&
+      section !== 'materials' &&
+      section !== 'spare-parts' &&
+      section !== 'loans' &&
+      section !== 'dashboard' &&
+      section !== 'reports' &&
+      section !== 'summary'
+    ) {
+      return;
+    }
+
+    const now = Date.now();
+    const lastRunAt = swrLastRunAtRef.current[section] ?? 0;
+    if (swrInFlightRef.current.has(section) || now - lastRunAt < 1200) {
+      return;
+    }
+
+    swrInFlightRef.current.add(section);
+    swrLastRunAtRef.current[section] = now;
+
+    const revalidate = async () => {
+      try {
+        if (section === 'machines') {
+          const [freshMachines, freshTasks, freshMaterials, freshIncidents] =
+            await Promise.all([
+              fetchMachinesFromSupabase(),
+              fetchWorkTasksForPeriodFromSupabase({}),
+              fetchMaterialsFromSupabase(),
+              fetchIncidentsForPeriodFromSupabase({}),
+            ]);
+          if (freshMachines) setMachines(freshMachines);
+          if (freshTasks) {
+            setTasks(freshTasks);
+            setHasLoadedAllTaskYears(true);
+          }
+          if (freshMaterials) setMaterials(freshMaterials);
+          if (freshIncidents) {
+            setIncidents(freshIncidents);
+            setHasLoadedAllIncidentYears(true);
+          }
+        } else if (section === 'workplan') {
+          const [freshTasks, freshMachines] = await Promise.all([
+            fetchWorkTasksForPeriodFromSupabase({}),
+            fetchMachinesFromSupabase(),
+          ]);
+          if (freshTasks) {
+            setTasks(freshTasks);
+            setHasLoadedAllTaskYears(true);
+          }
+          if (freshMachines) setMachines(freshMachines);
+        } else if (section === 'overtime') {
+          const freshOvertime = await fetchOvertimeForPeriodFromSupabase({});
+          if (freshOvertime) {
+            setOvertimeEntries(freshOvertime);
+            setHasLoadedAllOvertimeYears(true);
+          }
+        } else if (section === 'incidents') {
+          const freshIncidents = await fetchIncidentsForPeriodFromSupabase({});
+          if (freshIncidents) {
+            setIncidents(freshIncidents);
+            setHasLoadedAllIncidentYears(true);
+          }
+        } else if (
+          section === 'materials' ||
+          section === 'spare-parts' ||
+          section === 'loans'
+        ) {
+          const freshMaterials = await fetchMaterialsFromSupabase();
+          if (freshMaterials) setMaterials(freshMaterials);
+        } else if (
+          section === 'dashboard' ||
+          section === 'reports' ||
+          section === 'summary'
+        ) {
+          await refreshWorkspace(true);
+        }
+      } catch {
+        // Giữ nguyên dữ liệu hiện có nếu lỗi mạng thoáng qua khi đồng bộ nền
+      } finally {
+        swrInFlightRef.current.delete(section);
+      }
+    };
+
+    void revalidate();
+  }, [activeSection]);
 
   useEffect(() => {
     const unsubscribe = initAuth(
@@ -4692,6 +4803,20 @@ export default function App() {
               incidents={incidents}
               onRestoreBackup={handleRestoreBackup}
               openUploadTrigger={driveUploadTrigger}
+            />
+          )}
+
+          {activeSection === 'reports' && (
+            <ReportsHubView
+              tasks={tasks}
+              members={members}
+              machines={machines}
+              overtimeEntries={overtimeEntries}
+              materials={materials}
+              incidents={incidents}
+              currentUser={currentUser}
+              onEditTask={handleOpenEditModal}
+              onOpenMachineDetail={(machine) => setDetailMachineId(machine.id)}
             />
           )}
 

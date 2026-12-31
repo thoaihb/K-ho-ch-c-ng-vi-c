@@ -49,6 +49,7 @@ interface HeaderProps {
 
 const SECTION_TITLES: Record<AppSection, string> = {
   dashboard: 'Tổng quan (Dashboard)',
+  reports: 'Báo cáo & Tiến độ',
   machines: 'Danh mục Máy / Dự án',
   workplan: 'Kế hoạch công việc',
   overtime: 'Báo giờ tăng ca',
@@ -65,6 +66,7 @@ const SECTION_TITLES: Record<AppSection, string> = {
 
 const MOBILE_SHORT_TITLES: Record<AppSection, string> = {
   dashboard: 'Tổng quan',
+  reports: 'Báo cáo',
   machines: 'Máy / Dự án',
   workplan: 'Công việc',
   overtime: 'Tăng ca',

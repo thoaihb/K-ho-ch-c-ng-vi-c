@@ -270,4 +270,40 @@ html.dark main .bg-indigo-50:not(.preserve-light-surface) {
     border: 2px solid #0f172a !important;
     background: #ffffff !important;
   }
+
+  @page progress-landscape {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+
+  body.printing-progress-hub {
+    background: #ffffff !important;
+    page: progress-landscape;
+  }
+
+  body.printing-progress-hub aside,
+  body.printing-progress-hub header,
+  body.printing-progress-hub nav,
+  body.printing-progress-hub .no-print-chrome {
+    display: none !important;
+  }
+
+  body.printing-progress-hub main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+  }
+
+  body.printing-progress-hub #progress-hub-print-root {
+    width: 100% !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-progress-hub #progress-hub-print-root * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
 }

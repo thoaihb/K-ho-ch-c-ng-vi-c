@@ -1321,6 +1321,28 @@ export async function fetchMembersFromSupabase(): Promise<TeamMember[] | null> {
   );
 }
 
+export async function fetchMachinesFromSupabase(): Promise<MachineProject[] | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  const rows = await selectMachineRowsResilient(
+    client,
+    'Không thể tải danh mục máy từ Supabase'
+  );
+  return rows.map(mapMachineFromRow);
+}
+
+export async function fetchMaterialsFromSupabase(): Promise<MaterialItem[] | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  const rows = await selectMaterialRowsResilient(
+    client,
+    'Không thể tải danh sách vật tư từ Supabase'
+  );
+  return rows.map(mapMaterialFromRow);
+}
+
 export async function fetchWorkspaceFromSupabase(options?: {
   year?: number;
   includeAllYears?: boolean;
@@ -1329,7 +1351,7 @@ export async function fetchWorkspaceFromSupabase(options?: {
   if (!client) return null;
 
   const targetYear = options?.year ?? new Date().getFullYear();
-  const includeAllYears = Boolean(options?.includeAllYears);
+  const includeAllYears = options?.includeAllYears ?? true;
   const { startIso: yearStart } = getYearDateRange(targetYear);
 
   let tasksQuery = client

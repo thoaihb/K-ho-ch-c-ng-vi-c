@@ -143,6 +143,7 @@ export interface SummaryStats {
 
 export type AppSection =
   | 'dashboard'
+  | 'reports'
   | 'machines'
   | 'workplan'
   | 'overtime'

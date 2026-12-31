@@ -1,7 +1,7 @@
 import { TimeRangePreset } from '../types/workplan';
 import { getTodayIsoDate } from './workplan';
 
-export const DEFAULT_TIME_RANGE: TimeRangePreset = 'this_year';
+export const DEFAULT_TIME_RANGE: TimeRangePreset = 'all';
 
 export const TIME_RANGE_OPTIONS: ReadonlyArray<{
   value: TimeRangePreset;

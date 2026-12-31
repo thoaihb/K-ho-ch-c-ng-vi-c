@@ -11,6 +11,7 @@ import {
   Cloud,
   CloudOff,
   Cpu,
+  FileBarChart2,
   History,
   KeyRound,
   LayoutDashboard,
@@ -53,6 +54,7 @@ const NAV_ITEMS: Array<{
   allowAllAuthenticated?: boolean;
 }> = [
   { id: 'dashboard', label: 'Tổng quan (Dashboard)', icon: LayoutDashboard },
+  { id: 'reports', label: 'Báo cáo & Tiến độ', icon: FileBarChart2 },
   { id: 'machines', label: 'Danh mục Máy / Dự án', icon: Boxes },
   { id: 'workplan', label: 'Kế hoạch công việc', icon: ClipboardList },
   { id: 'overtime', label: 'Báo giờ tăng ca', icon: Clock },
@@ -118,6 +120,9 @@ export function Sidebar({
   const visibleNavItems = useMemo(() => {
     return NAV_ITEMS.filter((item) => {
       if (item.id === 'dashboard') return true;
+      if (item.id === 'reports') {
+        return hasPermission(currentUser, 'summary', 'view');
+      }
       if (item.allowAllAuthenticated && currentUser && !currentUser.isLocked) {
         return true;
       }
