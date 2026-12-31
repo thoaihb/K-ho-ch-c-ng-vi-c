@@ -1364,15 +1364,422 @@ export function formatProgressReportFilename(
 ): string {
   if (mode === 'daily') {
     const dayIso = toVietnamIsoDate(startOrDateIso) || startOrDateIso;
-    return `bao-cao-ngay-${dayIso}.${ext}`;
+    return `AUTO1-bao-cao-ngay-${dayIso}.${ext}`;
   }
   if (mode === 'weekly') {
     const wk = getWeekRangeForDate(startOrDateIso);
     const weekStr = String(wk.week).padStart(2, '0');
-    return `bao-cao-tuan-W${weekStr}-${wk.startIso}.${ext}`;
+    return `AUTO1-bao-cao-tuan-W${weekStr}-${wk.startIso}.${ext}`;
   }
   const monthIso = (toVietnamIsoDate(startOrDateIso) || startOrDateIso).slice(0, 7);
-  return `bao-cao-thang-${monthIso}.${ext}`;
+  return `AUTO1-bao-cao-thang-${monthIso}.${ext}`;
+}
+
+const DAILY_NAVY_FILL: ExcelJS.Fill = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FF1E3A8A' },
+};
+
+const DAILY_GREEN_BANNER_FILL: ExcelJS.Fill = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FFDCFCE7' },
+};
+
+const DAILY_GREEN_HEADER_FILL: ExcelJS.Fill = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FF166534' },
+};
+
+const DAILY_BLUE_BANNER_FILL: ExcelJS.Fill = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FFDBEAFE' },
+};
+
+const DAILY_ZEBRA_FILL: ExcelJS.Fill = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FFF8FAFC' },
+};
+
+const DAILY_FONT = 'Times New Roman';
+
+function estimateWrappedRowHeight(
+  cells: Array<{ text: string; width: number }>,
+  minHeight = 22
+): number {
+  let maxLines = 1;
+  for (const { text, width } of cells) {
+    if (!text) continue;
+    const charsPerLine = Math.max(8, Math.floor(width * 1.05));
+    const paragraphs = text.split('\n');
+    let lines = 0;
+    for (const p of paragraphs) {
+      lines += Math.max(1, Math.ceil(p.length / charsPerLine));
+    }
+    if (lines > maxLines) maxLines = lines;
+  }
+  return Math.max(minHeight, maxLines * 14.5 + 8);
+}
+
+function getDailyTaskColumns(includeAssignee: boolean) {
+  return [
+    { key: 'stt', width: 6, header: 'STT', align: 'center' as const },
+    { key: 'machine', width: includeAssignee ? 21 : 22, header: 'Máy / Dự án', align: 'left' as const },
+    { key: 'line', width: includeAssignee ? 13 : 14, header: 'LINE', align: 'center' as const },
+    { key: 'main', width: includeAssignee ? 32 : 38, header: 'Hạng mục chính', align: 'left' as const },
+    { key: 'detail', width: includeAssignee ? 32 : 36, header: 'Chi tiết công việc', align: 'left' as const },
+    ...(includeAssignee
+      ? [{ key: 'assignee', width: 19, header: 'Người đảm nhận', align: 'left' as const }]
+      : []),
+    { key: 'created', width: includeAssignee ? 12 : 13, header: 'Ngày tạo', align: 'center' as const },
+    { key: 'target', width: includeAssignee ? 12 : 13, header: 'Hạn HT', align: 'center' as const },
+    { key: 'completed', width: includeAssignee ? 12 : 13, header: 'Ngày xong', align: 'center' as const },
+    { key: 'progress', width: 10, header: 'Tiến độ', align: 'center' as const },
+    { key: 'status', width: includeAssignee ? 30 : 32, header: 'Trạng thái / Đánh giá hạn', align: 'left' as const },
+  ];
+}
+
+function styleRangeBorder(
+  ws: ExcelJS.Worksheet,
+  rowIdx: number,
+  startCol: number,
+  endCol: number,
+  border: Partial<ExcelJS.Borders> = THIN_BORDER
+) {
+  for (let c = startCol; c <= endCol; c += 1) {
+    ws.getCell(rowIdx, c).border = border;
+  }
+}
+
+export function buildDailySingleSheetWorkbook(params: {
+  daily: DailyReportData;
+  members: TeamMember[];
+  machines: MachineProject[];
+  filters: ReportSharedFilters;
+  refDate: string;
+  includeAssignee: boolean;
+}): ExcelJS.Workbook {
+  const { daily: d, members, machines, filters, refDate, includeAssignee } = params;
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'TỰ ĐỘNG HOÁ - AUTO 1';
+  workbook.created = new Date();
+
+  const colDefs = getDailyTaskColumns(includeAssignee);
+  const totalCols = colDefs.length;
+
+  const ws = workbook.addWorksheet('BaoCao_Ngay', {
+    views: [{ showGridLines: true }],
+    pageSetup: {
+      orientation: 'landscape',
+      paperSize: 9,
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      margins: {
+        left: 0.3,
+        right: 0.3,
+        top: 0.4,
+        bottom: 0.4,
+        header: 0.2,
+        footer: 0.2,
+      },
+    },
+  });
+  ws.columns = colDefs.map((c) => ({ key: c.key, width: c.width }));
+
+  let curRow = 1;
+
+  // --- PHẦN 1: TIÊU ĐỀ & TỔNG QUAN KPI ---
+  ws.mergeCells(curRow, 1, curRow, totalCols);
+  const titleCell = ws.getCell(curRow, 1);
+  titleCell.value = `BÁO CÁO CÔNG VIỆC NGÀY ${formatDisplayDate(d.dateIso)}`;
+  titleCell.font = { name: DAILY_FONT, size: 16, bold: true, color: { argb: 'FFFFFFFF' } };
+  titleCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  titleCell.fill = DAILY_NAVY_FILL;
+  styleRangeBorder(ws, curRow, 1, totalCols, {
+    top: { style: 'medium', color: { argb: 'FF1E3A8A' } },
+    left: { style: 'medium', color: { argb: 'FF1E3A8A' } },
+    right: { style: 'medium', color: { argb: 'FF1E3A8A' } },
+  });
+  ws.getRow(curRow).height = 34;
+  curRow += 1;
+
+  ws.mergeCells(curRow, 1, curRow, totalCols);
+  const subCell = ws.getCell(curRow, 1);
+  const groupLabel = filters.teamGroup === 'all' ? 'Tất cả' : filters.teamGroup;
+  const statusLabel = filters.status === 'all' ? 'Tất cả' : filters.status;
+  subCell.value = `Ngày xuất: ${formatDisplayDate(refDate)}   |   Nhóm: ${groupLabel}   |   Trạng thái: ${statusLabel}`;
+  subCell.font = { name: DAILY_FONT, size: 10.5, bold: true, color: { argb: 'FFFFFFFF' } };
+  subCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  subCell.fill = DAILY_NAVY_FILL;
+  styleRangeBorder(ws, curRow, 1, totalCols, {
+    left: { style: 'medium', color: { argb: 'FF1E3A8A' } },
+    right: { style: 'medium', color: { argb: 'FF1E3A8A' } },
+    bottom: { style: 'medium', color: { argb: 'FF1E3A8A' } },
+  });
+  ws.getRow(curRow).height = 24;
+  curRow += 1;
+
+  // Blank spacer before KPI summary strip
+  ws.getRow(curRow).height = 10;
+  curRow += 1;
+
+  const kpiCards: Array<{
+    startCol: number;
+    endCol: number;
+    label: string;
+    value: string;
+    note: string;
+    accentColor: string;
+    bgArgb: string;
+  }> = [
+    {
+      startCol: 1,
+      endCol: 2,
+      label: 'HOÀN THÀNH TRONG NGÀY',
+      value: `${d.kpi.completedToday} việc`,
+      note: 'Số mục Phần 1',
+      accentColor: 'FF15803D',
+      bgArgb: 'FFF0FDF4',
+    },
+    {
+      startCol: 3,
+      endCol: 5,
+      label: 'ĐANG THỰC HIỆN',
+      value: `${d.kpi.inProgress} việc`,
+      note: 'Số mục Phần 2',
+      accentColor: 'FF1E3A8A',
+      bgArgb: 'FFEFF6FF',
+    },
+    {
+      startCol: 6,
+      endCol: 8,
+      label: 'TRONG ĐÓ QUÁ HẠN',
+      value: `${d.kpi.overdueInProgress} việc`,
+      note: 'Việc đang làm bị trễ hạn',
+      accentColor: d.kpi.overdueInProgress > 0 ? 'FFB91C1C' : 'FF475569',
+      bgArgb: d.kpi.overdueInProgress > 0 ? 'FFFEF2F2' : 'FFF8FAFC',
+    },
+    {
+      startCol: 9,
+      endCol: totalCols,
+      label: 'SỰ CỐ / GIỜ TĂNG CA',
+      value: `${d.kpi.incidentsToday} sự cố / ${d.kpi.overtimeHoursToday}h`,
+      note: `${d.overtimeInDay.length} lượt chấm tăng ca`,
+      accentColor: 'FFB45309',
+      bgArgb: 'FFFFFBEB',
+    },
+  ];
+
+  const kpiLabelRow = curRow;
+  const kpiValRow = curRow + 1;
+  const kpiNoteRow = curRow + 2;
+
+  for (const card of kpiCards) {
+    const fill: ExcelJS.Fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: card.bgArgb },
+    };
+
+    ws.mergeCells(kpiLabelRow, card.startCol, kpiLabelRow, card.endCol);
+    const lblCell = ws.getCell(kpiLabelRow, card.startCol);
+    lblCell.value = card.label;
+    lblCell.font = { name: DAILY_FONT, size: 9.5, bold: true, color: { argb: card.accentColor } };
+    lblCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    lblCell.fill = fill;
+    styleRangeBorder(ws, kpiLabelRow, card.startCol, card.endCol, {
+      top: { style: 'medium', color: { argb: card.accentColor } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    });
+
+    ws.mergeCells(kpiValRow, card.startCol, kpiValRow, card.endCol);
+    const valCell = ws.getCell(kpiValRow, card.startCol);
+    valCell.value = card.value;
+    valCell.font = { name: DAILY_FONT, size: 15, bold: true, color: { argb: card.accentColor } };
+    valCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    valCell.fill = fill;
+    styleRangeBorder(ws, kpiValRow, card.startCol, card.endCol, {
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    });
+
+    ws.mergeCells(kpiNoteRow, card.startCol, kpiNoteRow, card.endCol);
+    const noteCell = ws.getCell(kpiNoteRow, card.startCol);
+    noteCell.value = card.note;
+    noteCell.font = { name: DAILY_FONT, size: 9.5, italic: true, color: { argb: 'FF475569' } };
+    noteCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    noteCell.fill = fill;
+    styleRangeBorder(ws, kpiNoteRow, card.startCol, card.endCol, {
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    });
+  }
+  ws.getRow(kpiLabelRow).height = 20;
+  ws.getRow(kpiValRow).height = 28;
+  ws.getRow(kpiNoteRow).height = 18;
+  curRow = kpiNoteRow + 1;
+
+  // Helper to append a task section (Completed / In Progress)
+  const appendTaskSection = (opts: {
+    bannerText: string;
+    bannerFill: ExcelJS.Fill;
+    bannerTextColor: string;
+    bannerBorderColor: string;
+    headerFill: ExcelJS.Fill;
+    tasks: WorkTask[];
+    emptyMessage: string;
+    isCompletedBlock: boolean;
+  }) => {
+    // 2 compact blank spacer rows between sections
+    ws.getRow(curRow).height = 10;
+    curRow += 1;
+    ws.getRow(curRow).height = 8;
+    curRow += 1;
+
+    // Sub-header section bar
+    ws.mergeCells(curRow, 1, curRow, totalCols);
+    const bannerCell = ws.getCell(curRow, 1);
+    bannerCell.value = opts.bannerText;
+    bannerCell.font = {
+      name: DAILY_FONT,
+      size: 12,
+      bold: true,
+      color: { argb: opts.bannerTextColor },
+    };
+    bannerCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1, wrapText: true };
+    bannerCell.fill = opts.bannerFill;
+    styleRangeBorder(ws, curRow, 1, totalCols, {
+      top: { style: 'medium', color: { argb: opts.bannerBorderColor } },
+      left: { style: 'medium', color: { argb: opts.bannerBorderColor } },
+      right: { style: 'medium', color: { argb: opts.bannerBorderColor } },
+      bottom: { style: 'thin', color: { argb: opts.bannerBorderColor } },
+    });
+    ws.getRow(curRow).height = 26;
+    curRow += 1;
+
+    // Column header row
+    const hdrRow = ws.getRow(curRow);
+    colDefs.forEach((c, idx) => {
+      const cell = hdrRow.getCell(idx + 1);
+      cell.value = c.header;
+      cell.fill = opts.headerFill;
+      cell.font = { name: DAILY_FONT, size: 10.5, bold: true, color: { argb: 'FFFFFFFF' } };
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      cell.border = THIN_BORDER;
+    });
+    hdrRow.height = 26;
+    curRow += 1;
+
+    if (opts.tasks.length === 0) {
+      ws.mergeCells(curRow, 1, curRow, totalCols);
+      const emptyCell = ws.getCell(curRow, 1);
+      emptyCell.value = opts.emptyMessage;
+      emptyCell.font = { name: DAILY_FONT, size: 10.5, italic: true, color: { argb: 'FF64748B' } };
+      emptyCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      emptyCell.fill = DAILY_ZEBRA_FILL;
+      styleRangeBorder(ws, curRow, 1, totalCols, THIN_BORDER);
+      ws.getRow(curRow).height = 26;
+      curRow += 1;
+      return;
+    }
+
+    opts.tasks.forEach((task, idx) => {
+      const mac = findMachineForRecord(machines, task.machineId, '');
+      const assignees = includeAssignee
+        ? getTaskAssignees(task, members).map((m) => m.name).join(', ')
+        : '';
+      const badge = opts.isCompletedBlock
+        ? formatDailyCompletedBadge(task, d.dateIso)
+        : formatTaskTimelinessBadgeText(task, d.dateIso);
+      const doneDate = toVietnamIsoDate(task.completedAt);
+      const valByKey: Record<string, string | number> = {
+        stt: idx + 1,
+        machine: mac ? `${mac.code} - ${mac.name}` : '-',
+        line: mac?.line || '-',
+        main: task.mainContent,
+        detail: task.detailContent || '',
+        assignee: assignees || '-',
+        created: task.createdAt ? formatDisplayDate(task.createdAt) : '-',
+        target: task.targetDate ? formatDisplayDate(task.targetDate) : '-',
+        completed: doneDate ? formatDisplayDate(doneDate) : '-',
+        progress: `${clampProgress(task.progress)}%`,
+        status: badge.label,
+      };
+      const row = ws.getRow(curRow);
+      const isZebra = idx % 2 === 1;
+      colDefs.forEach((colDef, colIdx) => {
+        const cell = row.getCell(colIdx + 1);
+        cell.value = valByKey[colDef.key];
+        const isStatusCol = colDef.key === 'status';
+        const isLineCol = colDef.key === 'line';
+        cell.font = {
+          name: DAILY_FONT,
+          size: 10,
+          bold: isLineCol || (isStatusCol && (badge.tone === 'rose' || badge.tone === 'emerald')),
+          color:
+            isStatusCol && badge.tone === 'rose'
+              ? { argb: 'FFB91C1C' }
+              : isStatusCol && badge.tone === 'amber'
+                ? { argb: 'FFB45309' }
+                : isStatusCol && badge.tone === 'emerald'
+                  ? { argb: 'FF15803D' }
+                  : { argb: 'FF0F172A' },
+        };
+        if (isZebra) cell.fill = DAILY_ZEBRA_FILL;
+        cell.alignment = {
+          horizontal: colDef.align,
+          vertical: 'middle',
+          wrapText: true,
+        };
+        cell.border = THIN_BORDER;
+      });
+      row.height = estimateWrappedRowHeight(
+        colDefs.map((c) => ({ text: String(valByKey[c.key] ?? ''), width: c.width })),
+        22
+      );
+      curRow += 1;
+    });
+  };
+
+  // --- PHẦN 2: CÔNG VIỆC ĐÃ HOÀN THÀNH TRONG NGÀY ---
+  appendTaskSection({
+    bannerText: `✅ 1. CÔNG VIỆC ĐÃ HOÀN THÀNH TRONG NGÀY (${d.completedTodayList.length} việc)`,
+    bannerFill: DAILY_GREEN_BANNER_FILL,
+    bannerTextColor: 'FF166534',
+    bannerBorderColor: 'FF16A34A',
+    headerFill: DAILY_GREEN_HEADER_FILL,
+    tasks: d.completedTodayList,
+    emptyMessage: `Chưa có công việc hoàn thành trong ngày ${formatDisplayDate(d.dateIso)}.`,
+    isCompletedBlock: true,
+  });
+
+  // --- PHẦN 3: CÔNG VIỆC ĐANG THỰC HIỆN (ưu tiên quá hạn lên đầu) ---
+  const sortedInProgress = [...d.inProgressList].sort((a, b) => {
+    const pa = getDailyInProgressPriority(a, d.dateIso);
+    const pb = getDailyInProgressPriority(b, d.dateIso);
+    if (pa.rank !== pb.rank) return pa.rank - pb.rank;
+    return (a.targetDate || '9999-12-31').localeCompare(b.targetDate || '9999-12-31');
+  });
+
+  appendTaskSection({
+    bannerText: `🔄 2. CÔNG VIỆC ĐANG THỰC HIỆN (${sortedInProgress.length} việc)`,
+    bannerFill: DAILY_BLUE_BANNER_FILL,
+    bannerTextColor: 'FF1E3A8A',
+    bannerBorderColor: 'FF2563EB',
+    headerFill: DAILY_NAVY_FILL,
+    tasks: sortedInProgress,
+    emptyMessage: `Không có công việc đang thực hiện tính đến ngày ${formatDisplayDate(d.dateIso)}.`,
+    isCompletedBlock: false,
+  });
+
+  return workbook;
 }
 
 export async function exportProgressReportExcel(params: {
@@ -1388,6 +1795,32 @@ export async function exportProgressReportExcel(params: {
 }): Promise<string> {
   const refDate = params.todayIso ?? getTodayIsoDate();
   const shouldIncludeAssignee = params.includeAssignee !== false;
+
+  if (params.mode === 'daily' && params.daily) {
+    const filename = formatProgressReportFilename('daily', params.daily.dateIso, 'xlsx');
+    const workbook = buildDailySingleSheetWorkbook({
+      daily: params.daily,
+      members: params.members,
+      machines: params.machines,
+      filters: params.filters,
+      refDate,
+      includeAssignee: shouldIncludeAssignee,
+    });
+    const buffer = await workbook.xlsx.writeBuffer();
+    const blob = new Blob([buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    return filename;
+  }
+
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'TỰ ĐỘNG HOÁ - AUTO 1';
   workbook.created = new Date();
@@ -1405,17 +1838,7 @@ export async function exportProgressReportExcel(params: {
   let headerTitle = 'BÁO CÁO & TIẾN ĐỘ — AUTO 1';
   const kpiRows: Array<[string, string | number, string]> = [];
 
-  if (params.mode === 'daily' && params.daily) {
-    const d = params.daily;
-    filename = formatProgressReportFilename('daily', d.dateIso, 'xlsx');
-    headerTitle = `BÁO CÁO CÔNG VIỆC NGÀY ${formatDisplayDate(d.dateIso)}`;
-    kpiRows.push(
-      ['Hoàn thành trong ngày', d.kpi.completedToday, 'Số mục Khối 1'],
-      ['Đang thực hiện', d.kpi.inProgress, 'Số mục Khối 2'],
-      ['Trong đó quá hạn', d.kpi.overdueInProgress, 'Việc đang làm bị trễ hạn'],
-      ['Sự cố / Giờ tăng ca', `${d.kpi.incidentsToday} sự cố / ${d.kpi.overtimeHoursToday}h`, `${d.overtimeInDay.length} lượt chấm tăng ca`]
-    );
-  } else if ((params.mode === 'weekly' || params.mode === 'monthly') && params.period) {
+  if ((params.mode === 'weekly' || params.mode === 'monthly') && params.period) {
     const p = params.period;
     filename = formatProgressReportFilename(params.mode, p.startIso, 'xlsx');
     headerTitle = `BÁO CÁO ${params.mode === 'weekly' ? 'TUẦN' : 'THÁNG'} — ${p.label}`;
@@ -1469,28 +1892,7 @@ export async function exportProgressReportExcel(params: {
     row.height = 22;
   }
 
-  if (params.mode === 'daily' && params.daily) {
-    appendTasksWorksheet(
-      workbook,
-      'Hoàn thành trong ngày',
-      `1. CÔNG VIỆC HOÀN THÀNH TRONG NGÀY ${formatDisplayDate(params.daily.dateIso)}`,
-      params.daily.completedTodayList,
-      params.members,
-      params.machines,
-      params.daily.dateIso,
-      shouldIncludeAssignee
-    );
-    appendTasksWorksheet(
-      workbook,
-      'Đang thực hiện',
-      `2. CÔNG VIỆC ĐANG THỰC HIỆN (TÍNH ĐẾN ${formatDisplayDate(params.daily.dateIso)})`,
-      params.daily.inProgressList,
-      params.members,
-      params.machines,
-      params.daily.dateIso,
-      shouldIncludeAssignee
-    );
-  } else if ((params.mode === 'weekly' || params.mode === 'monthly') && params.period) {
+  if ((params.mode === 'weekly' || params.mode === 'monthly') && params.period) {
     appendTasksWorksheet(
       workbook,
       'Chi tiết trong kỳ',

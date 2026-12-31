@@ -344,3 +344,90 @@ test('buildProjectProgressData respects group filter and computes 6-stage matrix
   assert.equal(jigOnly[0].stats.activeOverdue, 1);
   assert.equal(jigOnly[0].stats.completedOnTime, 1);
 });
+
+test('buildDailySingleSheetWorkbook produces one BaoCao_Ngay sheet with only KPI, Completed, and In Progress sections', async () => {
+  const { buildDailySingleSheetWorkbook } = await import('./progressReports');
+  const daily = buildDailyReportData({
+    dateIso: '2026-12-30',
+    tasks: TASKS,
+    machines: MACHINES,
+    incidents: INCIDENTS,
+    overtimeEntries: [
+      {
+        id: 'ot-1',
+        date: '2026-12-30',
+        memberId: 'm2',
+        hours: 2,
+        dayType: 'Ngày thường',
+        content: 'Hiệu chỉnh ray vít',
+        notes: '{"v":2,"raw":"hidden"}',
+        createdAt: '2026-12-30',
+      },
+    ],
+    filters: DEFAULT_REPORT_FILTERS,
+  });
+
+  const wbNoAssignee = buildDailySingleSheetWorkbook({
+    daily,
+    members: MEMBERS,
+    machines: MACHINES,
+    filters: DEFAULT_REPORT_FILTERS,
+    refDate: '2026-12-30',
+    includeAssignee: false,
+  });
+  assert.equal(wbNoAssignee.worksheets.length, 1);
+  const ws = wbNoAssignee.worksheets[0];
+  assert.equal(ws.name, 'BaoCao_Ngay');
+  assert.equal(ws.columnCount, 10);
+  assert.equal(ws.getCell(1, 1).value, 'BÁO CÁO CÔNG VIỆC NGÀY 30/12/2026');
+  assert.equal(ws.getCell(1, 1).fill?.type, 'pattern');
+  if (ws.getCell(1, 1).fill?.type === 'pattern') {
+    assert.equal(ws.getCell(1, 1).fill.fgColor?.argb, 'FF1E3A8A');
+  }
+
+  const allTextNoAssignee: string[] = [];
+  ws.eachRow((row) => {
+    row.eachCell((cell) => {
+      if (cell.value != null) allTextNoAssignee.push(String(cell.value));
+    });
+  });
+  const joinedNo = allTextNoAssignee.join('\n');
+  assert.equal(joinedNo.includes('HOÀN THÀNH TRONG NGÀY'), true);
+  assert.equal(joinedNo.includes('ĐANG THỰC HIỆN'), true);
+  assert.equal(joinedNo.includes('✅ 1. CÔNG VIỆC ĐÃ HOÀN THÀNH TRONG NGÀY (2 việc)'), true);
+  assert.equal(joinedNo.includes('🔄 2. CÔNG VIỆC ĐANG THỰC HIỆN (2 việc)'), true);
+  // Section 3 (Incidents & Overtime table) must never appear
+  assert.equal(joinedNo.includes('3. SỰ CỐ & GIỜ TĂNG CA TRONG NGÀY'), false);
+  assert.equal(joinedNo.includes('Kẹt phôi vít M3'), false);
+  assert.equal(joinedNo.includes('Hiệu chỉnh ray vít'), false);
+  assert.equal(joinedNo.includes('{"v":2'), false);
+  assert.equal(joinedNo.includes('Người đảm nhận'), false);
+  assert.equal(joinedNo.includes('Nguyễn Văn An'), false);
+  assert.equal(joinedNo.includes('Bùi Văn Thoại'), false);
+
+  const wbWithAssignee = buildDailySingleSheetWorkbook({
+    daily,
+    members: MEMBERS,
+    machines: MACHINES,
+    filters: DEFAULT_REPORT_FILTERS,
+    refDate: '2026-12-30',
+    includeAssignee: true,
+  });
+  assert.equal(wbWithAssignee.worksheets.length, 1);
+  const wsWith = wbWithAssignee.worksheets[0];
+  assert.equal(wsWith.columnCount, 11);
+  const allTextWith: string[] = [];
+  wsWith.eachRow((row) => {
+    row.eachCell((cell) => {
+      if (cell.value != null) allTextWith.push(String(cell.value));
+    });
+  });
+  const joinedWith = allTextWith.join('\n');
+  assert.equal(joinedWith.includes('Người đảm nhận'), true);
+  assert.equal(joinedWith.includes('Nguyễn Văn An'), true);
+  assert.equal(joinedWith.includes('Bùi Văn Thoại'), true);
+  assert.equal(joinedWith.includes('3. SỰ CỐ & GIỜ TĂNG CA TRONG NGÀY'), false);
+  assert.equal(joinedWith.includes('Kẹt phôi vít M3'), false);
+  assert.equal(joinedWith.includes('{"v":2'), false);
+});
+
