@@ -57,6 +57,7 @@ import {
 import {
   PeriodChartImages,
   captureReportElementAsPng,
+  exportDailyReportPptx,
   exportPeriodReportExcelWithCharts,
   exportPeriodReportPptxWithCharts,
   waitForChartsPaint,
@@ -206,6 +207,7 @@ export function ReportsHubView({
   // Export & clipboard state
   const [zaloCopied, setZaloCopied] = useState(false);
   const [clipboardFallbackText, setClipboardFallbackText] = useState<string | null>(null);
+  const [dailyIncludeAssignee, setDailyIncludeAssignee] = useState(false);
   const [includeAssignee, setIncludeAssignee] = useState(true);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isExportingPptx, setIsExportingPptx] = useState(false);
@@ -328,6 +330,17 @@ export function ReportsHubView({
   }, [activeTab, selectedDate, weekRange.label, monthRange.label, todayIso]);
 
   // Export Handlers
+  const activeIncludeAssignee =
+    activeTab === 'daily' ? dailyIncludeAssignee : includeAssignee;
+
+  const handleSetActiveIncludeAssignee = (checked: boolean) => {
+    if (activeTab === 'daily') {
+      setDailyIncludeAssignee(checked);
+    } else {
+      setIncludeAssignee(checked);
+    }
+  };
+
   const handleCopyZalo = async () => {
     const text = buildZaloSummaryText({
       mode: activeTab,
@@ -338,6 +351,7 @@ export function ReportsHubView({
       machines,
       filters,
       todayIso,
+      includeAssignee: activeIncludeAssignee,
     });
     try {
       if (navigator.clipboard?.writeText) {
@@ -401,6 +415,7 @@ export function ReportsHubView({
         machines,
         filters,
         todayIso,
+        includeAssignee: activeIncludeAssignee,
       });
       showToast(`Đã xuất file Excel: ${filename}`);
     } catch (err) {
@@ -421,11 +436,26 @@ export function ReportsHubView({
   };
 
   const handleExportPeriodPptx = async () => {
-    if (isExportingPptx || (activeTab !== 'weekly' && activeTab !== 'monthly')) {
+    if (
+      isExportingPptx ||
+      (activeTab !== 'daily' && activeTab !== 'weekly' && activeTab !== 'monthly')
+    ) {
       return;
     }
     setIsExportingPptx(true);
     try {
+      if (activeTab === 'daily') {
+        const filename = await exportDailyReportPptx({
+          daily: dailyData,
+          machines,
+          members,
+          filters,
+          includeAssignee: dailyIncludeAssignee,
+          todayIso,
+        });
+        showToast(`Đã xuất PowerPoint báo cáo ngày: ${filename}`);
+        return;
+      }
       const charts = await capturePeriodCharts(includeAssignee);
       const filename = await exportPeriodReportPptxWithCharts({
         period: activePeriodData,
@@ -634,7 +664,12 @@ export function ReportsHubView({
                   role="tab"
                   aria-selected={isActive}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => {
+                    if (tab.id === 'daily') {
+                      setDailyIncludeAssignee(false);
+                    }
+                    setActiveTab(tab.id);
+                  }}
                   className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                     isActive
                       ? 'bg-[#143A66] text-white shadow-sm'
@@ -651,19 +686,23 @@ export function ReportsHubView({
 
           {/* Export Action Buttons */}
           <div className="flex flex-wrap items-center gap-2">
-            {(activeTab === 'weekly' || activeTab === 'monthly') && (
+            {(activeTab === 'daily' || activeTab === 'weekly' || activeTab === 'monthly') && (
               <label
                 className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold border cursor-pointer select-none transition-colors whitespace-nowrap ${
-                  includeAssignee
+                  activeIncludeAssignee
                     ? 'bg-blue-50 text-blue-800 border-blue-200'
                     : 'bg-slate-50 text-slate-600 border-slate-300 hover:bg-slate-100'
                 }`}
-                title="Bật để xuất kèm cột Người đảm nhận và biểu đồ khối lượng theo thành viên"
+                title={
+                  activeTab === 'daily'
+                    ? 'Bật để hiển thị cột Người đảm nhận trên bảng, Copy Zalo, Excel và PowerPoint'
+                    : 'Bật để xuất kèm cột Người đảm nhận và biểu đồ khối lượng theo thành viên'
+                }
               >
                 <input
                   type="checkbox"
-                  checked={includeAssignee}
-                  onChange={(e) => setIncludeAssignee(e.target.checked)}
+                  checked={activeIncludeAssignee}
+                  onChange={(e) => handleSetActiveIncludeAssignee(e.target.checked)}
                   className="w-3.5 h-3.5 rounded accent-[#1E3A8A] cursor-pointer"
                 />
                 <span>Kèm người đảm nhận</span>
@@ -707,7 +746,7 @@ export function ReportsHubView({
               </span>
             </button>
 
-            {(activeTab === 'weekly' || activeTab === 'monthly') && (
+            {(activeTab === 'daily' || activeTab === 'weekly' || activeTab === 'monthly') && (
               <button
                 type="button"
                 onClick={() => void handleExportPeriodPptx()}
@@ -721,7 +760,9 @@ export function ReportsHubView({
                 )}
                 <span>
                   {isExportingPptx
-                    ? 'Đang tạo biểu đồ & xuất file...'
+                    ? activeTab === 'daily'
+                      ? 'Đang xuất PowerPoint...'
+                      : 'Đang tạo biểu đồ & xuất file...'
                     : 'Xuất PowerPoint (.pptx)'}
                 </span>
               </button>
@@ -1068,7 +1109,9 @@ export function ReportsHubView({
                         <th className="px-3 py-2.5">Máy / Dự án</th>
                         <th className="px-3 py-2.5 whitespace-nowrap">LINE</th>
                         <th className="px-3 py-2.5 min-w-[220px]">Nội dung công việc</th>
-                        <th className="px-3 py-2.5 whitespace-nowrap">Người đảm nhận</th>
+                        {dailyIncludeAssignee && (
+                          <th className="px-3 py-2.5 whitespace-nowrap">Người đảm nhận</th>
+                        )}
                         <th className="px-3 py-2.5 whitespace-nowrap">Trạng thái hoàn thành</th>
                       </tr>
                     </thead>
@@ -1129,18 +1172,20 @@ export function ReportsHubView({
                                 )}
                               </button>
                             </td>
-                            <td className="px-3 py-2.5 text-xs text-slate-700 whitespace-nowrap">
-                              {assignees.length > 0 ? (
-                                <div className="flex items-center gap-1.5">
-                                  <MemberAvatar member={assignees[0]} size="xs" />
-                                  <span className="truncate max-w-[150px]">
-                                    {assignees.map((m) => m.name).join(', ')}
-                                  </span>
-                                </div>
-                              ) : (
-                                <span className="text-slate-400">—</span>
-                              )}
-                            </td>
+                            {dailyIncludeAssignee && (
+                              <td className="px-3 py-2.5 text-xs text-slate-700 whitespace-nowrap">
+                                {assignees.length > 0 ? (
+                                  <div className="flex items-center gap-1.5">
+                                    <MemberAvatar member={assignees[0]} size="xs" />
+                                    <span className="truncate max-w-[150px]">
+                                      {assignees.map((m) => m.name).join(', ')}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </td>
+                            )}
                             <td className="px-3 py-2.5 whitespace-nowrap">
                               <span
                                 className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-full border ${getTimelinessClasses(
@@ -1192,7 +1237,9 @@ export function ReportsHubView({
                         <th className="px-3 py-2.5">Máy / Dự án</th>
                         <th className="px-3 py-2.5 whitespace-nowrap">LINE</th>
                         <th className="px-3 py-2.5 min-w-[210px]">Nội dung công việc</th>
-                        <th className="px-3 py-2.5 whitespace-nowrap">Người đảm nhận</th>
+                        {dailyIncludeAssignee && (
+                          <th className="px-3 py-2.5 whitespace-nowrap">Người đảm nhận</th>
+                        )}
                         <th className="px-3 py-2.5 whitespace-nowrap">Hạn hoàn thành</th>
                         <th className="px-3 py-2.5 min-w-[160px]">Tiến độ (%)</th>
                         <th className="px-3 py-2.5 whitespace-nowrap text-right no-print-chrome">
@@ -1270,18 +1317,20 @@ export function ReportsHubView({
                                 )}
                               </button>
                             </td>
-                            <td className="px-3 py-2.5 text-xs text-slate-700 whitespace-nowrap">
-                              {assignees.length > 0 ? (
-                                <div className="flex items-center gap-1.5">
-                                  <MemberAvatar member={assignees[0]} size="xs" />
-                                  <span className="truncate max-w-[140px]">
-                                    {assignees.map((m) => m.name).join(', ')}
-                                  </span>
-                                </div>
-                              ) : (
-                                <span className="text-slate-400">—</span>
-                              )}
-                            </td>
+                            {dailyIncludeAssignee && (
+                              <td className="px-3 py-2.5 text-xs text-slate-700 whitespace-nowrap">
+                                {assignees.length > 0 ? (
+                                  <div className="flex items-center gap-1.5">
+                                    <MemberAvatar member={assignees[0]} size="xs" />
+                                    <span className="truncate max-w-[140px]">
+                                      {assignees.map((m) => m.name).join(', ')}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </td>
+                            )}
                             <td className="px-3 py-2.5 whitespace-nowrap">
                               <div className="space-y-1">
                                 <span className="text-xs text-slate-700 font-medium tabular-nums block">

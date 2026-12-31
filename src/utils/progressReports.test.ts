@@ -261,6 +261,20 @@ test('buildDailyReportData aggregates Completed Today (VN tz), prioritized In Pr
   assert.equal(zalo.includes('[Đúng hạn]'), true);
   assert.equal(zalo.includes('Quá hạn 3 ngày'), true);
   assert.equal(zalo.includes('⚠️ Sự cố / Tăng ca:'), true);
+  assert.equal(zalo.includes('(Văn Thoại)'), true);
+
+  const zaloNoAssignee = buildZaloSummaryText({
+    mode: 'daily',
+    daily,
+    members: MEMBERS,
+    machines: MACHINES,
+    filters: DEFAULT_REPORT_FILTERS,
+    todayIso: '2026-12-30',
+    includeAssignee: false,
+  });
+  assert.equal(zaloNoAssignee.includes('(Văn Thoại)'), false);
+  assert.equal(zaloNoAssignee.includes('(Văn An)'), false);
+  assert.equal(zaloNoAssignee.includes('[Đúng hạn]'), true);
 });
 
 test('buildPeriodReportData computes weekly trend, donut slices, late completion rate, and workload', () => {

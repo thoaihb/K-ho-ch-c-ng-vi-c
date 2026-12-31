@@ -1057,8 +1057,10 @@ export function buildZaloSummaryText(params: {
   machines: MachineProject[];
   filters: ReportSharedFilters;
   todayIso?: string;
+  includeAssignee?: boolean;
 }): string {
   const refDate = params.todayIso ?? getTodayIsoDate();
+  const shouldIncludeAssignee = params.includeAssignee !== false;
   const filterNote =
     params.filters.teamGroup !== 'all' ? ` | Nhóm: ${params.filters.teamGroup}` : '';
 
@@ -1082,9 +1084,11 @@ export function buildZaloSummaryText(params: {
       for (const t of d.completedTodayList) {
         const mac = findMachineForRecord(params.machines, t.machineId, '');
         const machineLabel = mac ? `${mac.code}${mac.name ? `/${mac.name}` : ''}` : 'Chung';
-        const assignees = getTaskAssignees(t, params.members)
-          .map((m) => getShortMemberName(m.name))
-          .join(', ');
+        const assignees = shouldIncludeAssignee
+          ? getTaskAssignees(t, params.members)
+              .map((m) => getShortMemberName(m.name))
+              .join(', ')
+          : '';
         const badge = formatDailyCompletedBadge(t, d.dateIso);
         lines.push(
           `• ${machineLabel} - ${t.mainContent}${assignees ? ` (${assignees})` : ''} [${badge.zaloLabel}]`
@@ -1099,9 +1103,11 @@ export function buildZaloSummaryText(params: {
       for (const t of d.inProgressList) {
         const mac = findMachineForRecord(params.machines, t.machineId, '');
         const machineLabel = mac ? `${mac.code}${mac.name ? `/${mac.name}` : ''}` : 'Chung';
-        const assignees = getTaskAssignees(t, params.members)
-          .map((m) => getShortMemberName(m.name))
-          .join(', ');
+        const assignees = shouldIncludeAssignee
+          ? getTaskAssignees(t, params.members)
+              .map((m) => getShortMemberName(m.name))
+              .join(', ')
+          : '';
         const priority = getDailyInProgressPriority(t, d.dateIso);
         const dueShort = formatShortDayMonth(t.targetDate);
         const metaParts: string[] = [];
@@ -1269,86 +1275,80 @@ function appendTasksWorksheet(
   tasks: WorkTask[],
   members: TeamMember[],
   machines: MachineProject[],
-  refDateIso: string
+  refDateIso: string,
+  includeAssignee = true
 ) {
   const ws = workbook.addWorksheet(sheetName.slice(0, 31), {
     pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
-  ws.columns = [
-    { key: 'stt', width: 6 },
-    { key: 'machine', width: 22 },
-    { key: 'line', width: 14 },
-    { key: 'main', width: 34 },
-    { key: 'detail', width: 34 },
-    { key: 'assignee', width: 20 },
-    { key: 'created', width: 13 },
-    { key: 'target', width: 13 },
-    { key: 'completed', width: 13 },
-    { key: 'progress', width: 10 },
-    { key: 'status', width: 34 },
+  const colDefs: Array<{ key: string; width: number; header: string; align: 'center' | 'left' }> = [
+    { key: 'stt', width: 6, header: 'STT', align: 'center' },
+    { key: 'machine', width: 22, header: 'Máy / Dự án', align: 'left' },
+    { key: 'line', width: 14, header: 'LINE', align: 'center' },
+    { key: 'main', width: includeAssignee ? 34 : 40, header: 'Hạng mục chính', align: 'left' },
+    { key: 'detail', width: includeAssignee ? 34 : 38, header: 'Chi tiết công việc', align: 'left' },
+    ...(includeAssignee
+      ? [{ key: 'assignee', width: 20, header: 'Người đảm nhận', align: 'left' as const }]
+      : []),
+    { key: 'created', width: 13, header: 'Ngày tạo', align: 'center' },
+    { key: 'target', width: 13, header: 'Hạn HT', align: 'center' },
+    { key: 'completed', width: 13, header: 'Ngày xong', align: 'center' },
+    { key: 'progress', width: 10, header: 'Tiến độ', align: 'center' },
+    { key: 'status', width: 34, header: 'Trạng thái / Đánh giá hạn', align: 'left' },
   ];
+  ws.columns = colDefs.map((c) => ({ key: c.key, width: c.width }));
 
-  ws.mergeCells('A1:K1');
-  const titleCell = ws.getCell('A1');
+  ws.mergeCells(1, 1, 1, colDefs.length);
+  const titleCell = ws.getCell(1, 1);
   titleCell.value = title;
   titleCell.font = { name: 'Times New Roman', size: 14, bold: true, color: { argb: 'FF0F172A' } };
   titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getRow(1).height = 28;
 
-  const hdr = ws.addRow([
-    'STT',
-    'Máy / Dự án',
-    'LINE',
-    'Hạng mục chính',
-    'Chi tiết công việc',
-    'Người đảm nhận',
-    'Ngày tạo',
-    'Hạn HT',
-    'Ngày xong',
-    'Tiến độ',
-    'Trạng thái / Đánh giá hạn',
-  ]);
+  const hdr = ws.addRow(colDefs.map((c) => c.header));
   styleHeaderRow(hdr);
 
   tasks.forEach((task, idx) => {
     const mac = findMachineForRecord(machines, task.machineId, '');
-    const assignees = getTaskAssignees(task, members).map((m) => m.name).join(', ');
+    const assignees = includeAssignee
+      ? getTaskAssignees(task, members).map((m) => m.name).join(', ')
+      : '';
     const badge =
       task.status === 'Hoàn thành'
         ? formatDailyCompletedBadge(task, refDateIso)
         : formatTaskTimelinessBadgeText(task, refDateIso);
     const doneDate = toVietnamIsoDate(task.completedAt);
-    const row = ws.addRow([
-      idx + 1,
-      mac ? `${mac.code} - ${mac.name}` : '-',
-      mac?.line || '-',
-      task.mainContent,
-      task.detailContent || '',
-      assignees || '-',
-      task.createdAt ? formatDisplayDate(task.createdAt) : '-',
-      task.targetDate ? formatDisplayDate(task.targetDate) : '-',
-      doneDate ? formatDisplayDate(doneDate) : '-',
-      `${clampProgress(task.progress)}%`,
-      badge.label,
-    ]);
+    const valByKey: Record<string, string | number> = {
+      stt: idx + 1,
+      machine: mac ? `${mac.code} - ${mac.name}` : '-',
+      line: mac?.line || '-',
+      main: task.mainContent,
+      detail: task.detailContent || '',
+      assignee: assignees || '-',
+      created: task.createdAt ? formatDisplayDate(task.createdAt) : '-',
+      target: task.targetDate ? formatDisplayDate(task.targetDate) : '-',
+      completed: doneDate ? formatDisplayDate(doneDate) : '-',
+      progress: `${clampProgress(task.progress)}%`,
+      status: badge.label,
+    };
+    const row = ws.addRow(colDefs.map((c) => valByKey[c.key]));
     row.eachCell((cell, colNumber) => {
+      const colDef = colDefs[colNumber - 1];
+      const isStatusCol = colDef?.key === 'status';
       cell.font = {
         name: 'Times New Roman',
         size: 10,
         color:
-          colNumber === 11 && badge.tone === 'rose'
+          isStatusCol && badge.tone === 'rose'
             ? { argb: 'FFB91C1C' }
-            : colNumber === 11 && badge.tone === 'amber'
+            : isStatusCol && badge.tone === 'amber'
               ? { argb: 'FFB45309' }
-              : colNumber === 11 && badge.tone === 'emerald'
+              : isStatusCol && badge.tone === 'emerald'
                 ? { argb: 'FF15803D' }
                 : { argb: 'FF0F172A' },
       };
       cell.alignment = {
-        horizontal:
-          colNumber === 1 || colNumber === 3 || (colNumber >= 7 && colNumber <= 10)
-            ? 'center'
-            : 'left',
+        horizontal: colDef?.align ?? 'left',
         vertical: 'middle',
         wrapText: true,
       };
@@ -1384,8 +1384,10 @@ export async function exportProgressReportExcel(params: {
   machines: MachineProject[];
   filters: ReportSharedFilters;
   todayIso?: string;
+  includeAssignee?: boolean;
 }): Promise<string> {
   const refDate = params.todayIso ?? getTodayIsoDate();
+  const shouldIncludeAssignee = params.includeAssignee !== false;
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'TỰ ĐỘNG HOÁ - AUTO 1';
   workbook.created = new Date();
@@ -1475,7 +1477,8 @@ export async function exportProgressReportExcel(params: {
       params.daily.completedTodayList,
       params.members,
       params.machines,
-      params.daily.dateIso
+      params.daily.dateIso,
+      shouldIncludeAssignee
     );
     appendTasksWorksheet(
       workbook,
@@ -1484,7 +1487,8 @@ export async function exportProgressReportExcel(params: {
       params.daily.inProgressList,
       params.members,
       params.machines,
-      params.daily.dateIso
+      params.daily.dateIso,
+      shouldIncludeAssignee
     );
   } else if ((params.mode === 'weekly' || params.mode === 'monthly') && params.period) {
     appendTasksWorksheet(
@@ -1494,7 +1498,8 @@ export async function exportProgressReportExcel(params: {
       params.period.tasksInPeriod,
       params.members,
       params.machines,
-      refDate
+      refDate,
+      shouldIncludeAssignee
     );
     appendTasksWorksheet(
       workbook,
@@ -1503,7 +1508,8 @@ export async function exportProgressReportExcel(params: {
       params.period.carryOverTasks,
       params.members,
       params.machines,
-      refDate
+      refDate,
+      shouldIncludeAssignee
     );
   } else {
     const ws = workbook.addWorksheet('Ma trận 6 giai đoạn', {

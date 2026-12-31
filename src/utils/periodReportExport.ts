@@ -10,10 +10,13 @@ import {
 import { formatDisplayDate } from './dateFormat';
 import { findMachineForRecord } from './machines';
 import {
+  DailyReportData,
   PeriodReportData,
   ReportSharedFilters,
+  formatDailyCompletedBadge,
   formatProgressReportFilename,
   formatTaskTimelinessBadgeText,
+  getDailyInProgressPriority,
   getShortMemberName,
 } from './progressReports';
 import { getTaskAssignees } from './rbac';
@@ -1008,6 +1011,424 @@ export async function exportPeriodReportPptxWithCharts(params: {
   }
 
   const filename = formatProgressReportFilename(period.mode, period.startIso, 'pptx');
+  await pres.writeFile({ fileName: filename });
+  return filename;
+}
+
+// =============================================================================
+// Daily PowerPoint Exporter (.pptx, 16:9) with optional Người đảm nhận column
+// =============================================================================
+
+export async function exportDailyReportPptx(params: {
+  daily: DailyReportData;
+  machines: MachineProject[];
+  members: TeamMember[];
+  filters: ReportSharedFilters;
+  includeAssignee: boolean;
+  todayIso: string;
+}): Promise<string> {
+  const { daily, filters, includeAssignee, todayIso } = params;
+  const pres = new PptxGenJS();
+  pres.layout = 'LAYOUT_16x9'; // 10 x 5.625 in
+  pres.author = 'TỰ ĐỘNG HOÁ - AUTO 1';
+  pres.title = `Báo cáo Ngày ${formatDisplayDate(daily.dateIso)}`;
+
+  const columns = buildPeriodDetailColumns(includeAssignee);
+
+  const mapDailyRows = (
+    tasks: WorkTask[],
+    isCompletedBlock: boolean
+  ): PeriodDetailRowData[] =>
+    tasks.map((task, idx) => {
+      const mac = findMachineForRecord(params.machines, task.machineId, '');
+      const assignees = includeAssignee
+        ? getTaskAssignees(task, params.members)
+            .map((m) => getShortMemberName(m.name))
+            .join(', ')
+        : '';
+      const contentText = task.detailContent
+        ? `${task.mainContent}\n${task.detailContent}`
+        : task.mainContent;
+      let statusLabel = '';
+      let statusTone: PeriodDetailRowData['statusTone'] = 'blue';
+      if (isCompletedBlock) {
+        const badge = formatDailyCompletedBadge(task, daily.dateIso);
+        statusLabel = badge.label;
+        statusTone = badge.tone;
+      } else {
+        const pr = getDailyInProgressPriority(task, daily.dateIso);
+        if (pr.kind === 'overdue') {
+          statusLabel = `Quá hạn ${pr.daysDelta} ngày`;
+          statusTone = 'rose';
+        } else if (pr.kind === 'due_today') {
+          statusLabel = 'Hạn hôm nay';
+          statusTone = 'amber';
+        } else if (pr.kind === 'due_soon') {
+          statusLabel = `Còn ${pr.daysDelta} ngày`;
+          statusTone = 'blue';
+        } else {
+          statusLabel = 'Đang triển khai';
+          statusTone = 'blue';
+        }
+      }
+      return {
+        stt: idx + 1,
+        sectionTag: 'in_period',
+        machineText: mac ? `${mac.code} - ${mac.name}` : '—',
+        lineText: mac?.line || '—',
+        contentText,
+        assigneeText: assignees || '—',
+        targetDateText: task.targetDate ? formatDisplayDate(task.targetDate) : '—',
+        statusLabel,
+        statusTone,
+        progressText: `${clampProgress(task.progress)}%`,
+        notesText: (task.notes || '').trim(),
+      };
+    });
+
+  const completedPages = paginateRows(
+    mapDailyRows(daily.completedTodayList, true),
+    10
+  );
+  const inProgressPages = paginateRows(
+    mapDailyRows(daily.inProgressList, false),
+    10
+  );
+  const totalSlides =
+    1 + Math.max(1, completedPages.length) + Math.max(1, inProgressPages.length);
+
+  let slideNo = 0;
+  const addChrome = (slide: PptxGenJS.Slide, titleText: string) => {
+    slideNo += 1;
+    slide.background = { color: CANVAS_HEX };
+    slide.addShape(pres.ShapeType.rect, {
+      x: 0,
+      y: 0,
+      w: 10,
+      h: 0.68,
+      fill: { color: NAVY_HEX },
+      line: { color: NAVY_HEX, width: 0 },
+    });
+    slide.addText(titleText, {
+      x: 0.35,
+      y: 0.08,
+      w: 8.2,
+      h: 0.32,
+      fontFace: FONT_PPTX,
+      fontSize: 15.5,
+      bold: true,
+      color: 'FFFFFF',
+      valign: 'middle',
+    });
+    slide.addText(buildFilterSubtitle(todayIso, filters, includeAssignee), {
+      x: 0.35,
+      y: 0.4,
+      w: 8.6,
+      h: 0.22,
+      fontFace: FONT_PPTX,
+      fontSize: 8.5,
+      color: 'DBEAFE',
+      valign: 'middle',
+    });
+    slide.addText(`${slideNo} / ${totalSlides}`, {
+      x: 8.9,
+      y: 0.16,
+      w: 0.78,
+      h: 0.32,
+      fontFace: FONT_PPTX,
+      fontSize: 10,
+      bold: true,
+      color: 'DBEAFE',
+      align: 'right',
+      valign: 'middle',
+    });
+    slide.addText(
+      `TỰ ĐỘNG HOÁ · AUTO 1 MANAGEMENT  —  Ngày ${formatDisplayDate(daily.dateIso)}`,
+      {
+        x: 0.35,
+        y: 5.36,
+        w: 6.5,
+        h: 0.2,
+        fontFace: FONT_PPTX,
+        fontSize: 7.5,
+        color: '64748B',
+      }
+    );
+    slide.addText(`Trang ${slideNo}/${totalSlides}`, {
+      x: 8.3,
+      y: 5.36,
+      w: 1.35,
+      h: 0.2,
+      fontFace: FONT_PPTX,
+      fontSize: 7.5,
+      color: '64748B',
+      align: 'right',
+    });
+  };
+
+  // Slide 1: Daily KPI Overview + Incidents/Overtime Summary
+  const slide1 = pres.addSlide();
+  addChrome(slide1, `BÁO CÁO CÔNG VIỆC NGÀY ${formatDisplayDate(daily.dateIso)}`);
+
+  const kpis = [
+    {
+      title: 'HOÀN THÀNH TRONG NGÀY',
+      value: `${daily.kpi.completedToday}`,
+      sub: 'Khối 1 · Đã tích xong',
+      accent: '16A34A',
+      valColor: '15803D',
+    },
+    {
+      title: 'ĐANG THỰC HIỆN',
+      value: `${daily.kpi.inProgress}`,
+      sub: 'Khối 2 · Chưa hoàn thành',
+      accent: '2563EB',
+      valColor: SLATE_DARK_HEX,
+    },
+    {
+      title: 'TRONG ĐÓ QUÁ HẠN',
+      value: `${daily.kpi.overdueInProgress}`,
+      sub: 'Việc đang làm bị trễ hạn',
+      accent: 'DC2626',
+      valColor: 'B91C1C',
+    },
+    {
+      title: 'SỰ CỐ / GIỜ TĂNG CA',
+      value: `${daily.kpi.incidentsToday} / ${daily.kpi.overtimeHoursToday}h`,
+      sub: `${daily.overtimeInDay.length} lượt chấm tăng ca`,
+      accent: 'D97706',
+      valColor: 'B45309',
+    },
+  ];
+  const cardW = 2.21;
+  const cardGap = 0.15;
+  kpis.forEach((card, i) => {
+    const x = 0.35 + i * (cardW + cardGap);
+    const y = 0.95;
+    slide1.addShape(pres.ShapeType.roundRect, {
+      x,
+      y,
+      w: cardW,
+      h: 1.08,
+      rectRadius: 0.06,
+      fill: { color: 'FFFFFF' },
+      line: { color: BORDER_HEX, width: 0.75 },
+    });
+    slide1.addShape(pres.ShapeType.rect, {
+      x,
+      y,
+      w: cardW,
+      h: 0.07,
+      fill: { color: card.accent },
+      line: { color: card.accent, width: 0 },
+    });
+    slide1.addText(card.title, {
+      x: x + 0.14,
+      y: y + 0.16,
+      w: cardW - 0.28,
+      h: 0.2,
+      fontFace: FONT_PPTX,
+      fontSize: 7.5,
+      bold: true,
+      color: SLATE_MUTED_HEX,
+    });
+    slide1.addText(card.value, {
+      x: x + 0.14,
+      y: y + 0.38,
+      w: cardW - 0.28,
+      h: 0.4,
+      fontFace: FONT_PPTX,
+      fontSize: 22,
+      bold: true,
+      color: card.valColor,
+    });
+    slide1.addText(card.sub, {
+      x: x + 0.14,
+      y: y + 0.8,
+      w: cardW - 0.28,
+      h: 0.18,
+      fontFace: FONT_PPTX,
+      fontSize: 7.5,
+      color: '64748B',
+    });
+  });
+
+  // Incidents & Overtime quick boxes on Slide 1
+  const addSummaryBox = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    heading: string,
+    accentHex: string,
+    lines: string[],
+    emptyText: string
+  ) => {
+    slide1.addShape(pres.ShapeType.roundRect, {
+      x,
+      y,
+      w,
+      h,
+      rectRadius: 0.06,
+      fill: { color: 'FFFFFF' },
+      line: { color: BORDER_HEX, width: 0.75 },
+    });
+    slide1.addText(heading, {
+      x: x + 0.16,
+      y: y + 0.12,
+      w: w - 0.32,
+      h: 0.26,
+      fontFace: FONT_PPTX,
+      fontSize: 10.5,
+      bold: true,
+      color: accentHex,
+    });
+    slide1.addShape(pres.ShapeType.line, {
+      x: x + 0.16,
+      y: y + 0.4,
+      w: w - 0.32,
+      h: 0,
+      line: { color: 'E2E8F0', width: 0.75 },
+    });
+    slide1.addText(
+      lines.length > 0 ? lines.join('\n') : emptyText,
+      {
+        x: x + 0.16,
+        y: y + 0.5,
+        w: w - 0.32,
+        h: h - 0.62,
+        fontFace: FONT_PPTX,
+        fontSize: 9.5,
+        color: lines.length > 0 ? SLATE_DARK_HEX : '94A3B8',
+        valign: 'top',
+        lineSpacingMultiple: 1.35,
+      }
+    );
+  };
+
+  addSummaryBox(
+    0.35,
+    2.28,
+    4.55,
+    2.8,
+    `SỰ CỐ PHÁT SINH TRONG NGÀY (${daily.incidentsInDay.length})`,
+    'B91C1C',
+    daily.incidentsInDay
+      .slice(0, 7)
+      .map((i) => `• ${truncateText(i.description, 56)} (${i.status})`),
+    'Không ghi nhận sự cố phát sinh trong ngày.'
+  );
+  addSummaryBox(
+    5.1,
+    2.28,
+    4.55,
+    2.8,
+    `TỔNG HỢP TĂNG CA (${daily.kpi.overtimeHoursToday}h · ${daily.overtimeInDay.length} lượt)`,
+    'B45309',
+    daily.overtimeInDay.slice(0, 7).map((ot) => {
+      const memName = includeAssignee
+        ? `${params.members.find((m) => m.id === ot.memberId)?.name || 'Thành viên'}: `
+        : '';
+      return `• ${memName}${ot.hours}h — ${truncateText(ot.content || 'Tăng ca theo phân công', 44)}`;
+    }),
+    'Không ghi nhận giờ tăng ca trong ngày.'
+  );
+
+  const renderDetailSlides = (
+    pages: PeriodDetailRowData[][],
+    blockTitle: string,
+    emptyText: string,
+    headerColor: string
+  ) => {
+    if (pages.length === 0) {
+      const sl = pres.addSlide();
+      addChrome(sl, blockTitle);
+      sl.addText(emptyText, {
+        x: 0.5,
+        y: 2.3,
+        w: 9,
+        h: 0.6,
+        fontFace: FONT_PPTX,
+        fontSize: 13,
+        color: '64748B',
+        align: 'center',
+        valign: 'middle',
+      });
+      return;
+    }
+    pages.forEach((pageRows, idx) => {
+      const sl = pres.addSlide();
+      const suffix = pages.length > 1 ? ` (Phần ${idx + 1}/${pages.length})` : '';
+      addChrome(sl, `${blockTitle}${suffix}`);
+      const hdrRow: PptxGenJS.TableRow = columns.map((c) => ({
+        text: c.label,
+        options: {
+          fill: { color: headerColor },
+          color: 'FFFFFF',
+          bold: true,
+          fontFace: FONT_PPTX,
+          fontSize: 8.5,
+          align: 'center',
+          valign: 'middle',
+          border: { pt: 0.5, color: headerColor },
+        },
+      }));
+      const bodyRows: PptxGenJS.TableRow[] = pageRows.map((item, rIdx) => {
+        const bgHex = rIdx % 2 === 0 ? 'FFFFFF' : 'F8FAFC';
+        const valMap: Record<PeriodDetailColumnDef['key'], string> = {
+          stt: String(item.stt),
+          machine: truncateText(item.machineText, 30),
+          line: item.lineText,
+          content: truncateText(item.contentText, includeAssignee ? 76 : 96),
+          assignee: truncateText(item.assigneeText, 24),
+          targetDate: item.targetDateText,
+          status: truncateText(item.statusLabel, 30),
+          progress: item.progressText,
+          notes: truncateText(item.notesText, 34),
+        };
+        return columns.map((colDef) => {
+          const isStatus = colDef.key === 'status';
+          return {
+            text: valMap[colDef.key],
+            options: {
+              fill: { color: bgHex },
+              color: isStatus ? getStatusColorHex(item.statusTone) : SLATE_DARK_HEX,
+              bold: isStatus || colDef.key === 'line',
+              fontFace: FONT_PPTX,
+              fontSize: 8,
+              align: colDef.align,
+              valign: 'middle',
+              border: { pt: 0.5, color: BORDER_HEX },
+              margin: [2, 4, 2, 4],
+            },
+          };
+        });
+      });
+      sl.addTable([hdrRow, ...bodyRows], {
+        x: 0.35,
+        y: 0.88,
+        w: 9.3,
+        colW: columns.map((c) => c.pptxWidth),
+        rowH: 0.38,
+        autoPage: false,
+      });
+    });
+  };
+
+  renderDetailSlides(
+    completedPages,
+    `1. HOÀN THÀNH TRONG NGÀY ${formatDisplayDate(daily.dateIso)} (${daily.completedTodayList.length} việc)`,
+    `Chưa có đầu việc nào hoàn thành trong ngày ${formatDisplayDate(daily.dateIso)}.`,
+    '15803D'
+  );
+  renderDetailSlides(
+    inProgressPages,
+    `2. ĐANG THỰC HIỆN — TÍNH ĐẾN ${formatDisplayDate(daily.dateIso)} (${daily.inProgressList.length} việc)`,
+    `Không có đầu việc nào đang thực hiện tính đến ngày ${formatDisplayDate(daily.dateIso)}.`,
+    NAVY_HEX
+  );
+
+  const filename = formatProgressReportFilename('daily', daily.dateIso, 'pptx');
   await pres.writeFile({ fileName: filename });
   return filename;
 }
