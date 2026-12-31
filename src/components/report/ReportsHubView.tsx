@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -55,11 +55,12 @@ import {
   togglePinnedMachineId,
 } from '../../utils/machineSelector';
 import {
-  buildMonthlyReportData,
-  getMonthBoundaries,
-  loadMonthlyReportConfig,
-} from '../../utils/monthlyReport';
-import { exportAuto1MonthlyPptx } from '../../utils/monthlyReportPptx';
+  PeriodChartImages,
+  captureReportElementAsPng,
+  exportPeriodReportExcelWithCharts,
+  exportPeriodReportPptxWithCharts,
+  waitForChartsPaint,
+} from '../../utils/periodReportExport';
 import { getIncidentSeverity } from '../../utils/operations';
 import {
   DEFAULT_REPORT_FILTERS,
@@ -205,9 +206,16 @@ export function ReportsHubView({
   // Export & clipboard state
   const [zaloCopied, setZaloCopied] = useState(false);
   const [clipboardFallbackText, setClipboardFallbackText] = useState<string | null>(null);
+  const [includeAssignee, setIncludeAssignee] = useState(true);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isExportingPptx, setIsExportingPptx] = useState(false);
   const [toast, setToast] = useState<{ message: string; isError?: boolean } | null>(null);
+
+  // Refs for crisp Weekly/Monthly chart captures into Excel & PowerPoint
+  const kpiRowRef = useRef<HTMLElement | null>(null);
+  const plannedChartRef = useRef<HTMLDivElement | null>(null);
+  const donutChartRef = useRef<HTMLDivElement | null>(null);
+  const memberChartRef = useRef<HTMLDivElement | null>(null);
 
   const showToast = (message: string, isError = false) => {
     setToast({ message, isError });
@@ -345,10 +353,45 @@ export function ReportsHubView({
     }
   };
 
+  const capturePeriodCharts = async (
+    shouldIncludeMemberChart: boolean
+  ): Promise<PeriodChartImages> => {
+    await waitForChartsPaint(140);
+    const [kpiRow, plannedVsCompleted, statusDonut, memberWorkload] =
+      await Promise.all([
+        captureReportElementAsPng(kpiRowRef.current),
+        captureReportElementAsPng(plannedChartRef.current),
+        captureReportElementAsPng(donutChartRef.current),
+        shouldIncludeMemberChart
+          ? captureReportElementAsPng(memberChartRef.current)
+          : Promise.resolve(undefined),
+      ]);
+    return {
+      kpiRow,
+      plannedVsCompleted,
+      statusDonut,
+      memberWorkload,
+    };
+  };
+
   const handleExportExcel = async () => {
     if (isExportingExcel) return;
     setIsExportingExcel(true);
     try {
+      if (activeTab === 'weekly' || activeTab === 'monthly') {
+        const charts = await capturePeriodCharts(includeAssignee);
+        const filename = await exportPeriodReportExcelWithCharts({
+          period: activePeriodData,
+          machines,
+          members,
+          filters,
+          includeAssignee,
+          charts,
+          todayIso,
+        });
+        showToast(`Đã xuất file Excel kèm biểu đồ: ${filename}`);
+        return;
+      }
       const filename = await exportProgressReportExcel({
         mode: activeTab,
         daily: dailyData,
@@ -377,31 +420,23 @@ export function ReportsHubView({
     }, 90);
   };
 
-  const handleExportMonthlyPptx = async () => {
-    if (isExportingPptx) return;
+  const handleExportPeriodPptx = async () => {
+    if (isExportingPptx || (activeTab !== 'weekly' && activeTab !== 'monthly')) {
+      return;
+    }
     setIsExportingPptx(true);
     try {
-      const config = loadMonthlyReportConfig();
-      const bounds = getMonthBoundaries(selectedMonthIso);
-      const report = buildMonthlyReportData({
-        tasks,
-        members,
+      const charts = await capturePeriodCharts(includeAssignee);
+      const filename = await exportPeriodReportPptxWithCharts({
+        period: activePeriodData,
         machines,
-        overtimeEntries,
-        materials,
-        incidents,
-        monthIso: bounds.monthIso,
-        periodStart: bounds.startIso,
-        periodEnd: bounds.endIso,
-        preparedDate: todayIso,
-        config: {
-          ...config,
-          reporterName: config.reporterName || currentUser?.name || 'Bùi Văn Thoại',
-        },
+        members,
+        filters,
+        includeAssignee,
+        charts,
         todayIso,
       });
-      await exportAuto1MonthlyPptx(report);
-      showToast(`Đã xuất PowerPoint Báo cáo ${monthRange.label}!`);
+      showToast(`Đã xuất PowerPoint kèm biểu đồ: ${filename}`);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'Không thể xuất file PowerPoint (.pptx).',
@@ -616,6 +651,25 @@ export function ReportsHubView({
 
           {/* Export Action Buttons */}
           <div className="flex flex-wrap items-center gap-2">
+            {(activeTab === 'weekly' || activeTab === 'monthly') && (
+              <label
+                className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold border cursor-pointer select-none transition-colors whitespace-nowrap ${
+                  includeAssignee
+                    ? 'bg-blue-50 text-blue-800 border-blue-200'
+                    : 'bg-slate-50 text-slate-600 border-slate-300 hover:bg-slate-100'
+                }`}
+                title="Bật để xuất kèm cột Người đảm nhận và biểu đồ khối lượng theo thành viên"
+              >
+                <input
+                  type="checkbox"
+                  checked={includeAssignee}
+                  onChange={(e) => setIncludeAssignee(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded accent-[#1E3A8A] cursor-pointer"
+                />
+                <span>Kèm người đảm nhận</span>
+              </label>
+            )}
+
             <button
               type="button"
               onClick={() => void handleCopyZalo()}
@@ -644,8 +698,34 @@ export function ReportsHubView({
               ) : (
                 <FileSpreadsheet className="w-3.5 h-3.5" />
               )}
-              <span>Xuất Excel</span>
+              <span>
+                {isExportingExcel
+                  ? activeTab === 'weekly' || activeTab === 'monthly'
+                    ? 'Đang tạo biểu đồ & xuất file...'
+                    : 'Đang xuất Excel...'
+                  : 'Xuất Excel'}
+              </span>
             </button>
+
+            {(activeTab === 'weekly' || activeTab === 'monthly') && (
+              <button
+                type="button"
+                onClick={() => void handleExportPeriodPptx()}
+                disabled={isExportingPptx}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[#1E3A8A] hover:bg-blue-900 text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              >
+                {isExportingPptx ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Presentation className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {isExportingPptx
+                    ? 'Đang tạo biểu đồ & xuất file...'
+                    : 'Xuất PowerPoint (.pptx)'}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -655,22 +735,6 @@ export function ReportsHubView({
               <Printer className="w-3.5 h-3.5" />
               <span>In / PDF (A4 ngang)</span>
             </button>
-
-            {activeTab === 'monthly' && (
-              <button
-                type="button"
-                onClick={() => void handleExportMonthlyPptx()}
-                disabled={isExportingPptx}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[#1E3A8A] hover:bg-blue-900 text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
-              >
-                {isExportingPptx ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Presentation className="w-3.5 h-3.5" />
-                )}
-                <span>Xuất PowerPoint (.pptx)</span>
-              </button>
-            )}
           </div>
         </div>
 
@@ -1424,7 +1488,11 @@ export function ReportsHubView({
       {(activeTab === 'weekly' || activeTab === 'monthly') && (
         <div className="space-y-5">
           {/* 4 KPI Cards */}
-          <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <section
+            ref={kpiRowRef}
+            id="report-period-kpi-row"
+            className="grid grid-cols-2 lg:grid-cols-4 gap-3.5"
+          >
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
               <p className="text-xs font-semibold text-slate-600">
                 Tổng hạng mục phát sinh
@@ -1483,7 +1551,11 @@ export function ReportsHubView({
           {/* 3 Recharts Charts */}
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* BarChart: Kế hoạch vs Hoàn thành */}
-            <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+            <div
+              ref={plannedChartRef}
+              id="report-chart-planned-vs-completed"
+              className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 shadow-2xs"
+            >
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
                   Kế hoạch vs Hoàn thành ({activeTab === 'weekly' ? 'Theo ngày' : 'Theo tuần'})
@@ -1521,12 +1593,14 @@ export function ReportsHubView({
                       name="Kế hoạch"
                       fill="#2563EB"
                       radius={[4, 4, 0, 0]}
+                      isAnimationActive={false}
                     />
                     <Bar
                       dataKey="completed"
                       name="Hoàn thành"
                       fill="#16A34A"
                       radius={[4, 4, 0, 0]}
+                      isAnimationActive={false}
                     />
                   </BarChart>
                 </ResponsiveContainer>
@@ -1534,7 +1608,11 @@ export function ReportsHubView({
             </div>
 
             {/* Donut PieChart: Tỷ trọng trạng thái */}
-            <div className="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-4 shadow-2xs flex flex-col">
+            <div
+              ref={donutChartRef}
+              id="report-chart-status-donut"
+              className="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-4 shadow-2xs flex flex-col"
+            >
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 mb-3">
                 Tỷ trọng trạng thái
               </h3>
@@ -1556,6 +1634,7 @@ export function ReportsHubView({
                           innerRadius={44}
                           outerRadius={72}
                           paddingAngle={2}
+                          isAnimationActive={false}
                         >
                           {activePeriodData.statusDonut
                             .filter((s) => s.value > 0)
@@ -1594,7 +1673,11 @@ export function ReportsHubView({
             </div>
 
             {/* Horizontal BarChart: Khối lượng việc theo thành viên */}
-            <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+            <div
+              ref={memberChartRef}
+              id="report-chart-member-workload"
+              className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 shadow-2xs"
+            >
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 mb-3">
                 Khối lượng việc theo thành viên
               </h3>
@@ -1635,18 +1718,21 @@ export function ReportsHubView({
                         name="Hoàn thành"
                         stackId="a"
                         fill="#16A34A"
+                        isAnimationActive={false}
                       />
                       <Bar
                         dataKey="inProgress"
                         name="Đang làm"
                         stackId="a"
                         fill="#2563EB"
+                        isAnimationActive={false}
                       />
                       <Bar
                         dataKey="overdue"
                         name="Quá hạn"
                         stackId="a"
                         fill="#DC2626"
+                        isAnimationActive={false}
                       />
                       <Bar
                         dataKey="paused"
@@ -1654,6 +1740,7 @@ export function ReportsHubView({
                         stackId="a"
                         fill="#EA580C"
                         radius={[0, 4, 4, 0]}
+                        isAnimationActive={false}
                       />
                     </BarChart>
                   </ResponsiveContainer>
