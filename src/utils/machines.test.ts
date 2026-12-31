@@ -560,4 +560,80 @@ test('normalizeMachineStatus maps legacy Tạm dừng and Paused statuses to Hu�
   assert.equal(legacyPaused.status, 'Huỷ bỏ');
 });
 
+test('production LINE metadata round-trips safely and supports counts, AND filtering, and canonical sorting', async () => {
+  const {
+    computeMachineLineCounts,
+    normalizeProductionLine,
+    sortMachinesByStartDate,
+  } = await import('./machines');
+  const { matchesMachineSearchQuery } = await import('./machineSelector');
 
+  assert.equal(normalizeProductionLine('s-line'), 'S-LINE');
+  assert.equal(normalizeProductionLine('2in1'), '2IN1-LINE');
+  assert.equal(normalizeProductionLine('fan motor'), 'FAN MOTOR');
+  assert.equal(normalizeProductionLine('fan-motor'), 'FAN MOTOR');
+  assert.equal(normalizeProductionLine('unknown'), undefined);
+
+  const encoded = encodeMachineDescriptionWithAttachments(
+    'Máy dán tem tự động',
+    [],
+    { stage1: 100 },
+    'C-LINE'
+  );
+  assert.equal(encoded.includes('[MAC_LINE]C-LINE[/MAC_LINE]'), true);
+  const decoded = parseMachineDescriptionAndAttachments(encoded);
+  assert.equal(decoded.description, 'Máy dán tem tự động');
+  assert.equal(decoded.line, 'C-LINE');
+  assert.deepEqual(decoded.stageProgress, { stage1: 100 });
+
+  const encodedFan = encodeMachineDescriptionWithAttachments(
+    'Máy lắp ráp quạt',
+    [],
+    undefined,
+    'FAN MOTOR'
+  );
+  assert.equal(encodedFan.includes('[MAC_LINE]FAN MOTOR[/MAC_LINE]'), true);
+  assert.equal(parseMachineDescriptionAndAttachments(encodedFan).line, 'FAN MOTOR');
+
+  const sample: MachineProject[] = [
+    { id: '1', code: 'E1', name: 'E-1', description: '', line: 'E-LINE', startDate: '2026-12-01', status: 'Đang triển khai', updatedAt: '2026-12-01' },
+    { id: '2', code: 'S-old', name: 'S Old', description: '', line: 'S-LINE', startDate: '2026-01-10', status: 'Đã bàn giao', updatedAt: '2026-01-10' },
+    { id: '3', code: 'N1', name: 'No Line', description: '', startDate: '2026-11-01', status: 'Đang triển khai', updatedAt: '2026-11-01' },
+    { id: '4', code: 'S-new', name: 'S New', description: '', line: 'S-LINE', startDate: '2026-10-05', status: 'Đang triển khai', updatedAt: '2026-10-05' },
+    { id: '5', code: 'U1', name: 'U-1', description: '', line: 'U-LINE', startDate: '2026-06-01', status: 'Chạy thử FAT/SAT', updatedAt: '2026-06-01' },
+    { id: '6', code: '2IN1', name: '2in1-1', description: '', line: '2IN1-LINE', startDate: '2026-08-01', status: 'Đang triển khai', updatedAt: '2026-08-01' },
+    { id: '7', code: 'FM1', name: 'Assembly Rig', description: '', line: 'FAN MOTOR', startDate: '2026-09-15', status: 'Đang triển khai', updatedAt: '2026-09-15' },
+  ];
+
+  const counts = computeMachineLineCounts(sample);
+  assert.equal(counts.all, 7);
+  assert.equal(counts['S-LINE'], 2);
+  assert.equal(counts['U-LINE'], 1);
+  assert.equal(counts['C-LINE'], 0);
+  assert.equal(counts['2IN1-LINE'], 1);
+  assert.equal(counts['E-LINE'], 1);
+  assert.equal(counts['FAN MOTOR'], 1);
+  assert.equal(counts.unassigned, 1);
+
+  const asc = sortMachinesByStartDate(sample, 'line_asc').map((m) => m.id);
+  assert.deepEqual(asc, ['4', '2', '5', '6', '1', '7', '3']);
+
+  const desc = sortMachinesByStartDate(sample, 'line_desc').map((m) => m.id);
+  assert.deepEqual(desc, ['3', '7', '1', '6', '5', '4', '2']);
+
+  // AND logic: S-LINE + Đang triển khai
+  const filtered = filterMachines(sample, {
+    status: 'Đang triển khai',
+    line: 'S-LINE',
+    search: '',
+  });
+  assert.deepEqual(
+    filtered.map((m) => m.id),
+    ['4']
+  );
+
+  // SmartProjectSelector search matches LINE name
+  assert.equal(matchesMachineSearchQuery(sample[6], 'fan'), true);
+  assert.equal(matchesMachineSearchQuery(sample[6], 'fan motor'), true);
+  assert.equal(matchesMachineSearchQuery(sample[0], 'fan'), false);
+});

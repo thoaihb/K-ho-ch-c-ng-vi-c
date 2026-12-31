@@ -4,6 +4,7 @@ import {
   MACHINE_STATUSES,
   MachineDateSortOrder,
   MachineFilter,
+  MachineLineFilter,
   MachineProject,
   MachineStageKey,
   MachineStageProgressMap,
@@ -11,6 +12,8 @@ import {
   MachineSummaryStats,
   MachineTimeRangePreset,
   MaterialItem,
+  PRODUCTION_LINES,
+  ProductionLine,
   WorkTask,
 } from '../types/workplan';
 import { parseCalendarDateParts } from './dateFormat';
@@ -147,6 +150,7 @@ export function extractMachinesFromTasks(
 
 const MACHINE_ATTACHMENTS_TAG_REGEX = /\n?\[MAC_ATT\]([\s\S]*?)\[\/MAC_ATT\]/;
 const MACHINE_STAGES_TAG_REGEX = /\n?\[MAC_STAGES\]([\s\S]*?)\[\/MAC_STAGES\]/;
+const MACHINE_LINE_TAG_REGEX = /\n?\[MAC_LINE\]([\s\S]*?)\[\/MAC_LINE\]/;
 const VALID_MACHINE_STAGE_KEYS: readonly MachineStageKey[] = [
   'stage1',
   'stage2',
@@ -155,6 +159,80 @@ const VALID_MACHINE_STAGE_KEYS: readonly MachineStageKey[] = [
   'stage5',
   'stage6',
 ] as const;
+
+export const PRODUCTION_LINE_BADGE_CLASSES: Record<ProductionLine, string> = {
+  'S-LINE': 'bg-blue-50 text-blue-700 border-blue-200',
+  'U-LINE': 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  'C-LINE': 'bg-purple-50 text-purple-700 border-purple-200',
+  '2IN1-LINE': 'bg-amber-50 text-amber-700 border-amber-200',
+  'E-LINE': 'bg-rose-50 text-rose-700 border-rose-200',
+  'FAN MOTOR': 'bg-cyan-50 text-cyan-700 border-cyan-200',
+};
+
+export const UNASSIGNED_LINE_BADGE_CLASS =
+  'bg-slate-50 text-slate-500 border-slate-200';
+
+export function getProductionLineBadgeClass(line?: ProductionLine): string {
+  return line ? PRODUCTION_LINE_BADGE_CLASSES[line] : UNASSIGNED_LINE_BADGE_CLASS;
+}
+
+export function normalizeProductionLine(
+  input: unknown
+): ProductionLine | undefined {
+  if (typeof input !== 'string') return undefined;
+  const cleaned = input.trim().toUpperCase().replace(/\s+/g, '');
+  if (!cleaned) return undefined;
+  if (cleaned === 'S-LINE' || cleaned === 'SLINE') return 'S-LINE';
+  if (cleaned === 'U-LINE' || cleaned === 'ULINE') return 'U-LINE';
+  if (cleaned === 'C-LINE' || cleaned === 'CLINE') return 'C-LINE';
+  if (
+    cleaned === '2IN1-LINE' ||
+    cleaned === '2IN1LINE' ||
+    cleaned === '2IN1'
+  ) {
+    return '2IN1-LINE';
+  }
+  if (cleaned === 'E-LINE' || cleaned === 'ELINE') return 'E-LINE';
+  if (
+    cleaned === 'FANMOTOR' ||
+    cleaned === 'FAN-MOTOR' ||
+    cleaned === 'FAN_MOTOR' ||
+    cleaned === 'FANMOTOR-LINE' ||
+    cleaned === 'FANMOTORLINE'
+  ) {
+    return 'FAN MOTOR';
+  }
+  return undefined;
+}
+
+export function getProductionLineRank(line?: ProductionLine): number {
+  if (!line) return PRODUCTION_LINES.length;
+  const idx = PRODUCTION_LINES.indexOf(line);
+  return idx >= 0 ? idx : PRODUCTION_LINES.length;
+}
+
+export function computeMachineLineCounts(
+  machines: readonly MachineProject[]
+): Record<MachineLineFilter, number> {
+  const counts: Record<MachineLineFilter, number> = {
+    all: machines.length,
+    'S-LINE': 0,
+    'U-LINE': 0,
+    'C-LINE': 0,
+    '2IN1-LINE': 0,
+    'E-LINE': 0,
+    'FAN MOTOR': 0,
+    unassigned: 0,
+  };
+  for (const m of machines) {
+    if (m.line && PRODUCTION_LINES.includes(m.line)) {
+      counts[m.line] += 1;
+    } else {
+      counts.unassigned += 1;
+    }
+  }
+  return counts;
+}
 
 export function sanitizeMachineStageProgress(
   input: unknown
@@ -236,11 +314,19 @@ export function parseMachineDescriptionAndAttachments(
   description: string;
   attachments: AttachmentItem[];
   stageProgress?: MachineStageProgressMap;
+  line?: ProductionLine;
 } {
   const raw = typeof rawDescription === 'string' ? rawDescription : '';
   let working = raw;
   let attachments: AttachmentItem[] = [];
   let stageProgress: MachineStageProgressMap | undefined;
+  let line: ProductionLine | undefined;
+
+  const lineMatch = working.match(MACHINE_LINE_TAG_REGEX);
+  if (lineMatch) {
+    working = working.replace(MACHINE_LINE_TAG_REGEX, '');
+    line = normalizeProductionLine(lineMatch[1]);
+  }
 
   const stagesMatch = working.match(MACHINE_STAGES_TAG_REGEX);
   if (stagesMatch) {
@@ -266,18 +352,21 @@ export function parseMachineDescriptionAndAttachments(
     description: working.trimEnd(),
     attachments,
     ...(stageProgress ? { stageProgress } : {}),
+    ...(line ? { line } : {}),
   };
 }
 
 export function encodeMachineDescriptionWithAttachments(
   description: string,
   attachments?: AttachmentItem[],
-  stageProgress?: MachineStageProgressMap
+  stageProgress?: MachineStageProgressMap,
+  line?: ProductionLine
 ): string {
   const parsed = parseMachineDescriptionAndAttachments(description);
   const cleanDesc = parsed.description;
   const validAttachments = sanitizeMachineAttachments(attachments);
   const validStages = sanitizeMachineStageProgress(stageProgress);
+  const validLine = normalizeProductionLine(line);
 
   const parts: string[] = [];
   if (cleanDesc) parts.push(cleanDesc);
@@ -300,6 +389,10 @@ export function encodeMachineDescriptionWithAttachments(
 
   if (validStages) {
     parts.push(`[MAC_STAGES]${JSON.stringify(validStages)}[/MAC_STAGES]`);
+  }
+
+  if (validLine) {
+    parts.push(`[MAC_LINE]${validLine}[/MAC_LINE]`);
   }
 
   return parts.join('\n');
@@ -335,6 +428,8 @@ export function normalizeStoredMachine(item: unknown): MachineProject | null {
       : parsedDesc.attachments;
   const explicitStages = sanitizeMachineStageProgress(c.stageProgress);
   const stageProgress = explicitStages ?? parsedDesc.stageProgress;
+  const explicitLine = normalizeProductionLine(c.line);
+  const line = explicitLine ?? parsedDesc.line;
 
   return {
     id: c.id,
@@ -344,6 +439,7 @@ export function normalizeStoredMachine(item: unknown): MachineProject | null {
         : 'MAY-00',
     name: c.name.trim(),
     description: parsedDesc.description,
+    ...(line ? { line } : {}),
     startDate:
       typeof c.startDate === 'string' && c.startDate
         ? c.startDate
@@ -442,8 +538,10 @@ export const MACHINE_DATE_SORT_OPTIONS: ReadonlyArray<{
   value: MachineDateSortOrder;
   label: string;
 }> = [
-  { value: 'newest', label: 'Mới nhất trước (Giảm dần)' },
-  { value: 'oldest', label: 'Cũ nhất trước (Tăng dần)' },
+  { value: 'newest', label: 'Ngày bắt đầu: Mới nhất trước' },
+  { value: 'oldest', label: 'Ngày bắt đầu: Cũ nhất trước' },
+  { value: 'line_asc', label: 'Nhóm / Sắp xếp theo LINE (S → U → C → 2IN1 → E → FAN MOTOR)' },
+  { value: 'line_desc', label: 'Sắp xếp theo LINE (Đảo ngược)' },
   { value: 'default', label: 'Theo thứ tự nhập / Mặc định' },
 ] as const;
 
@@ -545,8 +643,28 @@ export function sortMachinesByStartDate(
       machine,
       index,
       parsed: parseMachineStartDate(machine.startDate),
+      lineRank: getProductionLineRank(machine.line),
     }))
     .sort((a, b) => {
+      if (sortOrder === 'line_asc' || sortOrder === 'line_desc') {
+        if (a.lineRank !== b.lineRank) {
+          return sortOrder === 'line_asc'
+            ? a.lineRank - b.lineRank
+            : b.lineRank - a.lineRank;
+        }
+        // Within each LINE group, keep newest startDate on top
+        if (a.parsed === null && b.parsed !== null) return 1;
+        if (a.parsed !== null && b.parsed === null) return -1;
+        if (
+          a.parsed !== null &&
+          b.parsed !== null &&
+          a.parsed.timestamp !== b.parsed.timestamp
+        ) {
+          return b.parsed.timestamp - a.parsed.timestamp;
+        }
+        return a.index - b.index;
+      }
+
       if (a.parsed === null && b.parsed === null) {
         return a.index - b.index;
       }
@@ -569,9 +687,17 @@ export function filterMachines(
 ): MachineProject[] {
   const query = filter.search.trim().toLowerCase();
   const timeRange = filter.timeRange ?? DEFAULT_MACHINE_TIME_RANGE;
+  const lineFilter = filter.line ?? 'all';
   const filtered = machines.filter((machine) => {
     if (filter.status !== 'all' && machine.status !== filter.status) {
       return false;
+    }
+    if (lineFilter !== 'all') {
+      if (lineFilter === 'unassigned') {
+        if (machine.line) return false;
+      } else if (machine.line !== lineFilter) {
+        return false;
+      }
     }
     if (!matchesMachineTimeRange(machine.startDate, timeRange, referenceDate)) {
       return false;
@@ -581,6 +707,7 @@ export function filterMachines(
         machine.code,
         machine.name,
         machine.description,
+        machine.line ?? '',
         machine.status,
       ]
         .join(' ')

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Search, Star, X } from 'lucide-react';
 import { MachineProject } from '../../types/workplan';
 import { matchesMachineSearchQuery } from '../../utils/machineSelector';
+import { getProductionLineBadgeClass } from '../../utils/machines';
 
 interface SmartProjectSelectorProps {
   machines: MachineProject[];
@@ -107,6 +108,15 @@ export function SmartProjectSelector({
           {machine.code}
         </span>
         <span className="truncate flex-1">{machine.name}</span>
+        {machine.line && (
+          <span
+            className={`text-[10px] px-1.5 py-0.5 rounded-full border font-semibold whitespace-nowrap shrink-0 ${getProductionLineBadgeClass(
+              machine.line
+            )}`}
+          >
+            {machine.line}
+          </span>
+        )}
         {machine.status === 'Huỷ bỏ' && (
           <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 shrink-0">
             Huỷ bỏ
@@ -174,7 +184,7 @@ export function SmartProjectSelector({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Tìm theo mã máy hoặc tên dự án..."
+                placeholder="Tìm theo mã máy, tên dự án hoặc LINE..."
                 className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30"
               />
               {query && (

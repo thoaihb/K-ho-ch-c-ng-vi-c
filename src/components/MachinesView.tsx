@@ -12,6 +12,7 @@ import {
   Cog,
   Eye,
   Gauge,
+  Layers,
   Pencil,
   Plus,
   QrCode,
@@ -25,9 +26,12 @@ import {
   MACHINE_STATUSES,
   MachineDateSortOrder,
   MachineFilter,
+  MachineLineFilter,
   MachineProject,
   MachineStatus,
   MaterialItem,
+  PRODUCTION_LINES,
+  ProductionLine,
   TeamMember,
   WorkTask,
 } from '../types/workplan';
@@ -35,10 +39,12 @@ import {
   DEFAULT_MACHINE_SORT_ORDER,
   DEFAULT_MACHINE_TIME_RANGE,
   MACHINE_DATE_SORT_OPTIONS,
+  computeMachineLineCounts,
   computeMachineProfile,
   computeMachineStats,
   filterMachines,
   getMachineTimeRangeOptions,
+  getProductionLineBadgeClass,
 } from '../utils/machines';
 import { formatDisplayDate } from '../utils/dateFormat';
 import { hasPermission } from '../utils/rbac';
@@ -99,27 +105,32 @@ export function MachinesView({
 
   const [filter, setFilter] = useState<MachineFilter>({
     status: 'all',
+    line: 'all',
     search: '',
     timeRange: DEFAULT_MACHINE_TIME_RANGE,
     sortOrder: DEFAULT_MACHINE_SORT_ORDER,
   });
+  const [groupByLine, setGroupByLine] = useState(false);
   const [deletingMachine, setDeletingMachine] = useState<MachineProject | null>(
     null
   );
 
   const activeTimeRange = filter.timeRange ?? DEFAULT_MACHINE_TIME_RANGE;
   const activeSortOrder = filter.sortOrder ?? DEFAULT_MACHINE_SORT_ORDER;
+  const activeLineFilter: MachineLineFilter = filter.line ?? 'all';
   const timeRangeOptions = useMemo(() => getMachineTimeRangeOptions(), []);
 
   const stats = useMemo(() => computeMachineStats(machines), [machines]);
+  const lineCounts = useMemo(() => computeMachineLineCounts(machines), [machines]);
   const filteredMachines = useMemo(
     () =>
       filterMachines(machines, {
         ...filter,
+        line: activeLineFilter,
         timeRange: activeTimeRange,
         sortOrder: activeSortOrder,
       }),
-    [machines, filter, activeTimeRange, activeSortOrder]
+    [machines, filter, activeLineFilter, activeTimeRange, activeSortOrder]
   );
 
   const profileMap = useMemo(() => {
@@ -133,14 +144,45 @@ export function MachinesView({
     return map;
   }, [machines, tasks, materials, incidents]);
 
+  const groupedMachines = useMemo(() => {
+    if (!groupByLine) return [];
+    const order: Array<ProductionLine | 'unassigned'> =
+      activeSortOrder === 'line_desc'
+        ? ['unassigned', ...[...PRODUCTION_LINES].reverse()]
+        : [...PRODUCTION_LINES, 'unassigned'];
+    const map = new Map<ProductionLine | 'unassigned', MachineProject[]>();
+    for (const key of order) map.set(key, []);
+    for (const m of filteredMachines) {
+      const key = m.line && PRODUCTION_LINES.includes(m.line) ? m.line : 'unassigned';
+      map.get(key)!.push(m);
+    }
+    return order
+      .map((key) => {
+        const items = map.get(key) ?? [];
+        const avgProgress =
+          items.length > 0
+            ? Math.round(
+                items.reduce(
+                  (sum, m) => sum + (profileMap.get(m.id)?.averageProgress ?? 0),
+                  0
+                ) / items.length
+              )
+            : 0;
+        return { key, items, avgProgress };
+      })
+      .filter((g) => g.items.length > 0);
+  }, [groupByLine, filteredMachines, activeSortOrder, profileMap]);
+
   const hasActiveFilter =
     filter.status !== 'all' ||
+    activeLineFilter !== 'all' ||
     filter.search.trim().length > 0 ||
     activeTimeRange !== DEFAULT_MACHINE_TIME_RANGE;
 
   const handleResetFilters = () => {
     setFilter((prev) => ({
       status: 'all',
+      line: 'all',
       search: '',
       timeRange: DEFAULT_MACHINE_TIME_RANGE,
       sortOrder: prev.sortOrder ?? DEFAULT_MACHINE_SORT_ORDER,
@@ -152,6 +194,15 @@ export function MachinesView({
       const current = prev.sortOrder ?? DEFAULT_MACHINE_SORT_ORDER;
       const next: MachineDateSortOrder =
         current === 'newest' ? 'oldest' : 'newest';
+      return { ...prev, sortOrder: next };
+    });
+  };
+
+  const handleToggleLineSort = () => {
+    setFilter((prev) => {
+      const current = prev.sortOrder ?? DEFAULT_MACHINE_SORT_ORDER;
+      const next: MachineDateSortOrder =
+        current === 'line_asc' ? 'line_desc' : 'line_asc';
       return { ...prev, sortOrder: next };
     });
   };
@@ -331,7 +382,34 @@ export function MachinesView({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 self-start xl:self-auto">
+          <div className="flex flex-wrap items-center gap-2 self-start xl:self-auto">
+            <button
+              type="button"
+              aria-pressed={groupByLine}
+              onClick={() => {
+                setGroupByLine((prev) => {
+                  const next = !prev;
+                  if (
+                    next &&
+                    activeSortOrder !== 'line_asc' &&
+                    activeSortOrder !== 'line_desc'
+                  ) {
+                    setFilter((f) => ({ ...f, sortOrder: 'line_asc' }));
+                  }
+                  return next;
+                });
+              }}
+              className={`inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                groupByLine
+                  ? 'bg-[#143A66] text-white border-[#143A66] shadow-2xs'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+              }`}
+              title="Bật/tắt gom nhóm các dự án theo từng LINE sản xuất"
+            >
+              <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Gom nhóm theo LINE</span>
+            </button>
+
             <label
               htmlFor="machines-date-sort"
               className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 whitespace-nowrap"
@@ -341,7 +419,7 @@ export function MachinesView({
             </label>
             <select
               id="machines-date-sort"
-              aria-label="Sắp xếp danh mục máy theo ngày bắt đầu"
+              aria-label="Sắp xếp danh mục máy"
               value={activeSortOrder}
               onChange={(e) =>
                 setFilter((prev) => ({
@@ -358,6 +436,87 @@ export function MachinesView({
               ))}
             </select>
           </div>
+        </div>
+
+        {/* Quick Production LINE Filter Pills */}
+        <div
+          role="group"
+          aria-label="Lọc nhanh theo LINE sản xuất"
+          className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-1.5"
+        >
+          <span className="text-xs font-semibold text-slate-600 mr-1 whitespace-nowrap">
+            LINE:
+          </span>
+          <button
+            type="button"
+            aria-pressed={activeLineFilter === 'all'}
+            onClick={() => setFilter((prev) => ({ ...prev, line: 'all' }))}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-full border transition-all cursor-pointer whitespace-nowrap ${
+              activeLineFilter === 'all'
+                ? 'bg-slate-900 text-white border-slate-900 font-semibold shadow-2xs'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 font-medium'
+            }`}
+          >
+            <span>Tất cả LINE</span>
+            <span
+              className={`font-mono text-[11px] ${
+                activeLineFilter === 'all' ? 'text-slate-200' : 'text-slate-400'
+              }`}
+            >
+              ({lineCounts.all})
+            </span>
+          </button>
+
+          {PRODUCTION_LINES.map((ln) => {
+            const active = activeLineFilter === ln;
+            const badgeClass = getProductionLineBadgeClass(ln);
+            return (
+              <button
+                key={ln}
+                type="button"
+                aria-pressed={active}
+                onClick={() =>
+                  setFilter((prev) => ({
+                    ...prev,
+                    line: prev.line === ln ? 'all' : ln,
+                  }))
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-full border transition-all cursor-pointer whitespace-nowrap ${
+                  active
+                    ? `${badgeClass} font-bold ring-2 ring-offset-1 ring-current/25 shadow-2xs`
+                    : `${badgeClass} opacity-80 hover:opacity-100 font-medium`
+                }`}
+              >
+                <span>{ln}</span>
+                <span className="font-mono text-[11px] opacity-80">
+                  ({lineCounts[ln]})
+                </span>
+              </button>
+            );
+          })}
+
+          {lineCounts.unassigned > 0 && (
+            <button
+              type="button"
+              aria-pressed={activeLineFilter === 'unassigned'}
+              onClick={() =>
+                setFilter((prev) => ({
+                  ...prev,
+                  line: prev.line === 'unassigned' ? 'all' : 'unassigned',
+                }))
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-full border transition-all cursor-pointer whitespace-nowrap ${
+                activeLineFilter === 'unassigned'
+                  ? 'bg-slate-200 text-slate-900 border-slate-400 font-bold'
+                  : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100 font-medium'
+              }`}
+            >
+              <span>Chưa phân loại</span>
+              <span className="font-mono text-[11px] opacity-80">
+                ({lineCounts.unassigned})
+              </span>
+            </button>
+          )}
         </div>
       </section>
 
@@ -408,6 +567,34 @@ export function MachinesView({
                   <th scope="col" className="py-3 px-2.5 w-24 whitespace-nowrap">
                     Mã máy
                   </th>
+                  <th scope="col" className="py-3 px-2.5 w-28 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={handleToggleLineSort}
+                      title={
+                        activeSortOrder === 'line_asc'
+                          ? 'Đang sắp xếp theo LINE (S → U → C → 2IN1 → E → FAN MOTOR) — Nhấn để đảo chiều'
+                          : activeSortOrder === 'line_desc'
+                            ? 'Đang sắp xếp theo LINE (đảo ngược) — Nhấn để đổi về S → U → C → 2IN1 → E → FAN MOTOR'
+                            : 'Nhấn để sắp xếp & nhóm theo LINE sản xuất'
+                      }
+                      aria-label="Sắp xếp theo LINE sản xuất"
+                      className={`inline-flex items-center gap-1 uppercase tracking-wider font-semibold cursor-pointer rounded px-1 -mx-1 py-0.5 transition-colors ${
+                        activeSortOrder === 'line_asc' || activeSortOrder === 'line_desc'
+                          ? 'text-[#2563EB] hover:bg-blue-50'
+                          : 'text-slate-700 hover:text-slate-900 hover:bg-slate-200/60'
+                      }`}
+                    >
+                      <span>LINE</span>
+                      {activeSortOrder === 'line_asc' ? (
+                        <ArrowDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      ) : activeSortOrder === 'line_desc' ? (
+                        <ArrowUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                      )}
+                    </button>
+                  </th>
                   <th scope="col" className="py-3 px-3 min-w-[195px] max-w-[260px]">
                     Tên máy / Dự án (Nhấn để xem hồ sơ)
                   </th>
@@ -427,7 +614,7 @@ export function MachinesView({
                       }
                       aria-label="Sắp xếp theo Ngày bắt đầu"
                       className={`inline-flex items-center gap-1 uppercase tracking-wider font-semibold cursor-pointer rounded px-1 -mx-1 py-0.5 transition-colors ${
-                        activeSortOrder !== 'default'
+                        activeSortOrder === 'newest' || activeSortOrder === 'oldest'
                           ? 'text-[#2563EB] hover:bg-blue-50'
                           : 'text-slate-700 hover:text-slate-900 hover:bg-slate-200/60'
                       }`}
@@ -457,41 +644,60 @@ export function MachinesView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80">
-                {filteredMachines.map((machine, idx) => {
-                  const profile = profileMap.get(machine.id);
-                  const avgProgress = profile?.averageProgress ?? 0;
-                  return (
-                    <tr
-                      key={machine.id}
-                      onDoubleClick={(e) => {
-                        if (canUpdate && shouldHandleRowDoubleClick(e.target)) {
-                          onEditMachine(machine);
+                {(() => {
+                  let runningIdx = 0;
+                  const renderRow = (machine: MachineProject) => {
+                    runningIdx += 1;
+                    const rowNumber = runningIdx;
+                    const profile = profileMap.get(machine.id);
+                    const avgProgress = profile?.averageProgress ?? 0;
+                    return (
+                      <tr
+                        key={machine.id}
+                        onDoubleClick={(e) => {
+                          if (canUpdate && shouldHandleRowDoubleClick(e.target)) {
+                            onEditMachine(machine);
+                          }
+                        }}
+                        title={
+                          canUpdate
+                            ? 'Nhấn đúp vào dòng để chỉnh sửa nhanh'
+                            : undefined
                         }
-                      }}
-                      title={
-                        canUpdate
-                          ? 'Nhấn đúp vào dòng để chỉnh sửa nhanh'
-                          : undefined
-                      }
-                      className="group align-top hover:bg-blue-50/40 transition-colors"
-                    >
-                      <td className="py-3 px-2.5 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
-                        {idx + 1}
-                      </td>
-                      <td className="py-3 px-2.5 whitespace-nowrap">
-                        <span className="inline-block px-2 py-1 text-xs font-mono font-semibold text-slate-800 bg-slate-100/90 border border-slate-200/80 rounded-md">
-                          {machine.code}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 max-w-[260px] whitespace-normal break-words">
-                        <button
-                          type="button"
-                          onClick={() => onOpenMachineDetail(machine)}
-                          className="text-left font-semibold text-[#2563EB] hover:text-blue-800 hover:underline leading-snug cursor-pointer whitespace-normal break-words"
-                        >
-                          {machine.name}
-                        </button>
-                      </td>
+                        className="group align-top hover:bg-blue-50/40 transition-colors"
+                      >
+                        <td className="py-3 px-2.5 text-center font-mono tabular-nums text-xs font-semibold text-slate-500">
+                          {rowNumber}
+                        </td>
+                        <td className="py-3 px-2.5 whitespace-nowrap">
+                          <span className="inline-block px-2 py-1 text-xs font-mono font-semibold text-slate-800 bg-slate-100/90 border border-slate-200/80 rounded-md">
+                            {machine.code}
+                          </span>
+                        </td>
+                        <td className="py-3 px-2.5 whitespace-nowrap">
+                          {machine.line ? (
+                            <span
+                              className={`inline-block px-2 py-1 text-[11px] font-bold border rounded-full ${getProductionLineBadgeClass(
+                                machine.line
+                              )}`}
+                            >
+                              {machine.line}
+                            </span>
+                          ) : (
+                            <span className="inline-block px-2 py-1 text-[11px] font-medium border rounded-full bg-slate-50 text-slate-400 border-slate-200">
+                              Chưa phân loại
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 max-w-[260px] whitespace-normal break-words">
+                          <button
+                            type="button"
+                            onClick={() => onOpenMachineDetail(machine)}
+                            className="text-left font-semibold text-[#2563EB] hover:text-blue-800 hover:underline leading-snug cursor-pointer whitespace-normal break-words"
+                          >
+                            {machine.name}
+                          </button>
+                        </td>
                       <td className="py-3 px-3 text-xs text-slate-600 leading-relaxed whitespace-pre-line break-words max-w-[260px]">
                         {machine.description || '—'}
                       </td>
@@ -603,155 +809,243 @@ export function MachinesView({
                         </div>
                       </td>
                     </tr>
-                  );
-                })}
+                    );
+                  };
+
+                  if (!groupByLine) {
+                    return filteredMachines.map((m) => renderRow(m));
+                  }
+
+                  return groupedMachines.flatMap((group) => [
+                    <tr
+                      key={`line-hdr-${group.key}`}
+                      className="bg-slate-50/95 border-y border-slate-200"
+                    >
+                      <td colSpan={9} className="px-3 py-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`inline-flex items-center px-2.5 py-0.5 text-xs font-bold border rounded-full ${
+                                group.key === 'unassigned'
+                                  ? 'bg-slate-100 text-slate-600 border-slate-300'
+                                  : getProductionLineBadgeClass(group.key)
+                              }`}
+                            >
+                              {group.key === 'unassigned' ? 'Chưa phân loại' : group.key}
+                            </span>
+                            <span className="text-xs font-semibold text-slate-700">
+                              {group.items.length} máy / dự án
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-slate-600">
+                            <span>Tiến độ TB:</span>
+                            <div className="w-24 h-2 bg-slate-200 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-r from-blue-600 to-indigo-600 rounded-full"
+                                style={{ width: `${group.avgProgress}%` }}
+                              />
+                            </div>
+                            <span className="font-mono font-bold text-slate-900">
+                              {group.avgProgress}%
+                            </span>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>,
+                    ...group.items.map((m) => renderRow(m)),
+                  ]);
+                })()}
               </tbody>
             </table>
           </ResponsiveTableScrollContainer>
 
           {/* Mobile Card View (< 768px) */}
           <div className="md:hidden space-y-3">
-            {filteredMachines.map((machine, idx) => {
-              const profile = profileMap.get(machine.id);
-              const avgProgress = profile?.averageProgress ?? 0;
-              return (
-                <article
-                  key={machine.id}
-                  data-testid={`machine-card-${machine.id}`}
-                  className="rounded-2xl bg-white border border-slate-200/90 shadow-xs p-4 space-y-3"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono text-slate-500">
-                        <span className="font-semibold">#{idx + 1}</span>
-                        <span className="px-2 py-0.5 bg-slate-100 border border-slate-200 rounded-md text-slate-800 font-bold">
-                          {machine.code}
+            {(() => {
+              let mobileIdx = 0;
+              const renderMobileCard = (machine: MachineProject) => {
+                mobileIdx += 1;
+                const cardNumber = mobileIdx;
+                const profile = profileMap.get(machine.id);
+                const avgProgress = profile?.averageProgress ?? 0;
+                return (
+                  <article
+                    key={machine.id}
+                    data-testid={`machine-card-${machine.id}`}
+                    className="rounded-2xl bg-white border border-slate-200/90 shadow-xs p-4 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono text-slate-500">
+                          <span className="font-semibold">#{cardNumber}</span>
+                          <span className="px-2 py-0.5 bg-slate-100 border border-slate-200 rounded-md text-slate-800 font-bold">
+                            {machine.code}
+                          </span>
+                          {machine.line && (
+                            <span
+                              className={`px-2 py-0.5 text-[10px] font-sans font-bold border rounded-full ${getProductionLineBadgeClass(
+                                machine.line
+                              )}`}
+                            >
+                              {machine.line}
+                            </span>
+                          )}
+                          <span className="tabular-nums text-[11px]">
+                            {formatDisplayDate(machine.startDate)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onOpenMachineDetail(machine)}
+                          className="mt-1.5 text-left text-[15px] font-bold text-slate-900 hover:text-[#2563EB] leading-snug cursor-pointer break-words"
+                        >
+                          {machine.name}
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-1">
+                        {canUpdate && (
+                          <button
+                            type="button"
+                            onClick={() => onEditMachine(machine)}
+                            aria-label={`Sửa máy "${machine.name}"`}
+                            className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-xl cursor-pointer"
+                          >
+                            <Pencil className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingMachine(machine)}
+                            aria-label={`Xóa máy "${machine.name}"`}
+                            className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-xl cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {machine.description && (
+                      <p className="text-xs text-slate-600 leading-relaxed line-clamp-3">
+                        {machine.description}
+                      </p>
+                    )}
+
+                    {/* Progress & Linked Records Summary */}
+                    <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-mono tabular-nums text-slate-600 font-medium">
+                          {profile?.tasks.length ?? 0} việc ·{' '}
+                          {profile?.materials.length ?? 0} BOM ·{' '}
+                          {profile?.incidents.length ?? 0} sự cố
+                          {(machine.attachments?.length ?? 0) > 0
+                            ? ` · ${machine.attachments!.length} file`
+                            : ''}
                         </span>
-                        <span className="tabular-nums text-[11px]">
-                          {formatDisplayDate(machine.startDate)}
+                        <span className="font-mono tabular-nums font-bold text-slate-900">
+                          {avgProgress}%
                         </span>
                       </div>
+                      <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-blue-600 to-indigo-600 rounded-full transition-all"
+                          style={{ width: `${avgProgress}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Quick Status Selector */}
+                    <div
+                      role="radiogroup"
+                      aria-label={`Trạng thái chung của ${machine.name}`}
+                      className="grid grid-cols-2 gap-1.5"
+                    >
+                      {MACHINE_STATUSES.map((st) => {
+                        const selected = machine.status === st;
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            role="radio"
+                            disabled={!canUpdate}
+                            aria-checked={selected}
+                            onClick={() => canUpdate && onStatusChange(machine.id, st)}
+                            className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs rounded-xl border transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${getMachineStatusStyle(
+                              st,
+                              selected
+                            )}`}
+                          >
+                            {selected ? (
+                              <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <Circle className="w-3.5 h-3.5 shrink-0 text-slate-300" aria-hidden="true" />
+                            )}
+                            <span className="truncate">{st}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Primary Thumb-Friendly Actions */}
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => onOpenMachineDetail(machine)}
-                        className="mt-1.5 text-left text-[15px] font-bold text-slate-900 hover:text-[#2563EB] leading-snug cursor-pointer break-words"
+                        className="flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 active:bg-blue-200/70 text-blue-700 border border-blue-200 text-xs font-semibold flex items-center justify-between transition-colors cursor-pointer"
                       >
-                        {machine.name}
+                        <span className="inline-flex items-center gap-2">
+                          <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>Xem hồ sơ máy</span>
+                        </span>
+                        <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />
                       </button>
-                    </div>
-                    <div className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-1">
-                      {canUpdate && (
+                      {onOpenMachineQr && (
                         <button
                           type="button"
-                          onClick={() => onEditMachine(machine)}
-                          aria-label={`Sửa máy "${machine.name}"`}
-                          className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-xl cursor-pointer"
+                          onClick={() => onOpenMachineQr(machine)}
+                          aria-label={`Mã QR máy "${machine.name}"`}
+                          className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
                         >
-                          <Pencil className="w-4 h-4" aria-hidden="true" />
-                        </button>
-                      )}
-                      {canDelete && (
-                        <button
-                          type="button"
-                          onClick={() => setDeletingMachine(machine)}
-                          aria-label={`Xóa máy "${machine.name}"`}
-                          className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-xl cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          <QrCode className="w-4 h-4 text-slate-700 shrink-0" aria-hidden="true" />
+                          <span>Mã QR</span>
                         </button>
                       )}
                     </div>
-                  </div>
+                  </article>
+                );
+              };
 
-                  {machine.description && (
-                    <p className="text-xs text-slate-600 leading-relaxed line-clamp-3">
-                      {machine.description}
-                    </p>
-                  )}
+              if (!groupByLine) {
+                return filteredMachines.map((m) => renderMobileCard(m));
+              }
 
-                  {/* Progress & Linked Records Summary */}
-                  <div className="space-y-1.5 pt-2 border-t border-slate-100">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-mono tabular-nums text-slate-600 font-medium">
-                        {profile?.tasks.length ?? 0} việc ·{' '}
-                        {profile?.materials.length ?? 0} BOM ·{' '}
-                        {profile?.incidents.length ?? 0} sự cố
-                        {(machine.attachments?.length ?? 0) > 0
-                          ? ` · ${machine.attachments!.length} file`
-                          : ''}
-                      </span>
-                      <span className="font-mono tabular-nums font-bold text-slate-900">
-                        {avgProgress}%
-                      </span>
-                    </div>
-                    <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-gradient-to-r from-blue-600 to-indigo-600 rounded-full transition-all"
-                        style={{ width: `${avgProgress}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Quick Status Selector */}
-                  <div
-                    role="radiogroup"
-                    aria-label={`Trạng thái chung của ${machine.name}`}
-                    className="grid grid-cols-2 gap-1.5"
-                  >
-                    {MACHINE_STATUSES.map((st) => {
-                      const selected = machine.status === st;
-                      return (
-                        <button
-                          key={st}
-                          type="button"
-                          role="radio"
-                          disabled={!canUpdate}
-                          aria-checked={selected}
-                          onClick={() => canUpdate && onStatusChange(machine.id, st)}
-                          className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs rounded-xl border transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${getMachineStatusStyle(
-                            st,
-                            selected
-                          )}`}
-                        >
-                          {selected ? (
-                            <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          ) : (
-                            <Circle className="w-3.5 h-3.5 shrink-0 text-slate-300" aria-hidden="true" />
-                          )}
-                          <span className="truncate">{st}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Primary Thumb-Friendly Actions */}
+              return groupedMachines.flatMap((group) => [
+                <div
+                  key={`m-line-hdr-${group.key}`}
+                  className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-100 border border-slate-200"
+                >
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onOpenMachineDetail(machine)}
-                      className="flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 active:bg-blue-200/70 text-blue-700 border border-blue-200 text-xs font-semibold flex items-center justify-between transition-colors cursor-pointer"
+                    <span
+                      className={`px-2 py-0.5 text-[11px] font-bold border rounded-full ${
+                        group.key === 'unassigned'
+                          ? 'bg-white text-slate-600 border-slate-300'
+                          : getProductionLineBadgeClass(group.key)
+                      }`}
                     >
-                      <span className="inline-flex items-center gap-2">
-                        <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
-                        <span>Xem hồ sơ máy</span>
-                      </span>
-                      <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    </button>
-                    {onOpenMachineQr && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenMachineQr(machine)}
-                        aria-label={`Mã QR máy "${machine.name}"`}
-                        className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                      >
-                        <QrCode className="w-4 h-4 text-slate-700 shrink-0" aria-hidden="true" />
-                        <span>Mã QR</span>
-                      </button>
-                    )}
+                      {group.key === 'unassigned' ? 'Chưa phân loại' : group.key}
+                    </span>
+                    <span className="text-xs font-semibold text-slate-700">
+                      {group.items.length} máy
+                    </span>
                   </div>
-                </article>
-              );
-            })}
+                  <span className="text-xs font-mono font-bold text-slate-900">
+                    TB {group.avgProgress}%
+                  </span>
+                </div>,
+                ...group.items.map((m) => renderMobileCard(m)),
+              ]);
+            })()}
           </div>
         </div>
       )}

@@ -180,11 +180,31 @@ export type MachineStageKey =
 
 export type MachineStageProgressMap = Partial<Record<MachineStageKey, number>>;
 
+export type ProductionLine =
+  | 'S-LINE'
+  | 'U-LINE'
+  | 'C-LINE'
+  | '2IN1-LINE'
+  | 'E-LINE'
+  | 'FAN MOTOR';
+
+export const PRODUCTION_LINES: readonly ProductionLine[] = [
+  'S-LINE',
+  'U-LINE',
+  'C-LINE',
+  '2IN1-LINE',
+  'E-LINE',
+  'FAN MOTOR',
+] as const;
+
+export type MachineLineFilter = 'all' | 'unassigned' | ProductionLine;
+
 export interface MachineProject {
   id: string;
   code: string;
   name: string;
   description: string;
+  line?: ProductionLine;
   startDate: string; // YYYY-MM-DD
   status: MachineStatus;
   attachments?: AttachmentItem[];
@@ -199,10 +219,16 @@ export type MachineTimeRangePreset =
   | 'last_12_months'
   | 'this_year';
 
-export type MachineDateSortOrder = 'newest' | 'oldest' | 'default';
+export type MachineDateSortOrder =
+  | 'newest'
+  | 'oldest'
+  | 'line_asc'
+  | 'line_desc'
+  | 'default';
 
 export interface MachineFilter {
   status: 'all' | MachineStatus;
+  line?: MachineLineFilter;
   search: string;
   timeRange?: MachineTimeRangePreset;
   sortOrder?: MachineDateSortOrder;

@@ -29,6 +29,7 @@ import {
   encodeMachineDescriptionWithAttachments,
   findMachineForRecord,
   normalizeMachineStatus,
+  normalizeProductionLine,
   parseMachineDescriptionAndAttachments,
 } from '../utils/machines';
 import { normalizeIncidentSeverity } from '../utils/operations';
@@ -376,11 +377,15 @@ export function mapMachineFromRow(row: MachineRow): MachineProject {
   const today = getTodayIsoDate();
   const status = normalizeMachineStatus(row.status);
   const parsed = parseMachineDescriptionAndAttachments(row.description);
+  const line =
+    normalizeProductionLine((row as { line?: string | null }).line) ??
+    parsed.line;
   return {
     id: row.id,
     code: row.code,
     name: row.name,
     description: parsed.description,
+    ...(line ? { line } : {}),
     startDate: toIsoDateOnly(row.start_date, today),
     status,
     ...(parsed.attachments.length > 0
@@ -401,7 +406,8 @@ export function mapMachineToRow(
     description: encodeMachineDescriptionWithAttachments(
       machine.description ?? '',
       machine.attachments,
-      machine.stageProgress
+      machine.stageProgress,
+      machine.line
     ),
     start_date: toIsoDateOnly(machine.startDate, getTodayIsoDate()),
     status: normalizeMachineStatus(machine.status),

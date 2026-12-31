@@ -175,7 +175,7 @@ export function matchesMachineSearchQuery(
   if (!normalizedQuery) return true;
 
   const haystack = normalizeVietnameseSearch(
-    [machine.code, machine.name, machine.description, machine.status]
+    [machine.code, machine.name, machine.line, machine.description, machine.status]
       .filter(Boolean)
       .join(' ')
   );

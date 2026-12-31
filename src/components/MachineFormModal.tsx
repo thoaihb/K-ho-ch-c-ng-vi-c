@@ -6,10 +6,14 @@ import {
   MACHINE_STATUSES,
   MachineProject,
   MachineStatus,
+  PRODUCTION_LINES,
+  ProductionLine,
 } from '../types/workplan';
 import {
   generateNextMachineCode,
+  getProductionLineBadgeClass,
   normalizeMachineStatus,
+  normalizeProductionLine,
 } from '../utils/machines';
 import { getTodayIsoDate } from '../utils/workplan';
 import { DrivePickerModal } from './DrivePickerModal';
@@ -45,6 +49,7 @@ export function MachineFormModal({
   const [startDate, setStartDate] = useState(getTodayIsoDate());
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState<MachineStatus>('Đang triển khai');
+  const [line, setLine] = useState<ProductionLine | ''>('');
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
   const [isDrivePickerOpen, setIsDrivePickerOpen] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -83,6 +88,7 @@ export function MachineFormModal({
       setStartDate(editingMachine.startDate);
       setDescription(editingMachine.description);
       setStatus(normalizeMachineStatus(editingMachine.status));
+      setLine(normalizeProductionLine(editingMachine.line) ?? '');
       setAttachments(editingMachine.attachments ?? []);
     } else {
       setCode(generateNextMachineCode(existingMachines));
@@ -90,6 +96,7 @@ export function MachineFormModal({
       setStartDate(getTodayIsoDate());
       setDescription('');
       setStatus('Đang triển khai');
+      setLine('');
       setAttachments([]);
     }
     setIsDrivePickerOpen(false);
@@ -143,6 +150,7 @@ export function MachineFormModal({
         name: trimmedName,
         startDate,
         description: description.trim(),
+        line: line || undefined,
         status,
         attachments,
       },
@@ -296,6 +304,52 @@ export function MachineFormModal({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          <div>
+            <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+              LINE sản xuất
+            </span>
+            <div
+              role="radiogroup"
+              aria-label="Chọn LINE sản xuất"
+              className="flex flex-wrap items-center gap-2"
+            >
+              {PRODUCTION_LINES.map((opt) => {
+                const selected = line === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setLine(opt)}
+                    className={`inline-flex items-center gap-1.5 h-9 px-3 text-xs rounded-lg border transition-all cursor-pointer whitespace-nowrap ${
+                      selected
+                        ? `${getProductionLineBadgeClass(opt)} font-bold ring-2 ring-offset-1 ring-current/20 shadow-2xs`
+                        : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50 font-medium'
+                    }`}
+                  >
+                    {selected && <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                    <span>{opt}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={line === ''}
+                onClick={() => setLine('')}
+                className={`inline-flex items-center gap-1.5 h-9 px-3 text-xs rounded-lg border transition-all cursor-pointer whitespace-nowrap ${
+                  line === ''
+                    ? 'bg-slate-100 border-slate-400 text-slate-800 font-semibold'
+                    : 'bg-white border-slate-300 text-slate-500 hover:bg-slate-50 font-medium'
+                }`}
+              >
+                {line === '' && <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                <span>Chưa phân loại</span>
+              </button>
             </div>
           </div>
 

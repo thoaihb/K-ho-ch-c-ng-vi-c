@@ -52,6 +52,7 @@ import {
 import {
   BomMaterialSelection,
   computeMachineProfile,
+  getProductionLineBadgeClass,
 } from '../utils/machines';
 import { MemberAvatar } from './MemberAvatar';
 import {
@@ -277,6 +278,15 @@ export function MachineDetailModal({
               <span className="px-2 py-0.5 text-xs font-mono font-bold text-slate-800 bg-slate-100 border border-slate-200 rounded">
                 {machine.code}
               </span>
+              {machine.line && (
+                <span
+                  className={`px-2 py-0.5 text-xs font-bold border rounded ${getProductionLineBadgeClass(
+                    machine.line
+                  )}`}
+                >
+                  {machine.line}
+                </span>
+              )}
               <span
                 className={`px-2 py-0.5 text-xs font-semibold border rounded ${getStatusBadgeClass(
                   machine.status
