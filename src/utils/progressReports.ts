@@ -71,10 +71,13 @@ export interface DailyReportData {
   kpi: {
     completedToday: number;
     inProgress: number;
+    overdueInProgress: number;
     overdue: number;
     incidentsToday: number;
     overtimeHoursToday: number;
   };
+  completedTodayList: WorkTask[];
+  inProgressList: WorkTask[];
   todayResults: WorkTask[];
   tomorrowAndBacklog: WorkTask[];
   incidentsInDay: IncidentEntry[];
@@ -165,9 +168,36 @@ export interface ProjectProgressCardData {
 // =============================================================================
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const VIETNAM_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/**
+ * Chuyển chuỗi ngày hoặc timestamp ISO sang YYYY-MM-DD theo múi giờ Việt Nam (UTC+7).
+ * Giữ nguyên nếu đầu vào đã là ngày thuần YYYY-MM-DD để không bị lệch ngày UTC.
+ */
+export function toVietnamIsoDate(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (ISO_DATE_RE.test(trimmed)) return trimmed;
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    const prefix = trimmed.slice(0, 10);
+    return ISO_DATE_RE.test(prefix) ? prefix : '';
+  }
+  return VIETNAM_DATE_FORMATTER.format(parsed);
+}
+
+export function getTodayVietnamIsoDate(now: Date = new Date()): string {
+  return VIETNAM_DATE_FORMATTER.format(now);
+}
 
 function parseIsoParts(iso: string): { y: number; m: number; d: number } {
-  const safe = ISO_DATE_RE.test(iso) ? iso : getTodayIsoDate();
+  const safe = ISO_DATE_RE.test(iso) ? iso : getTodayVietnamIsoDate();
   const [y, m, d] = safe.split('-').map(Number);
   return { y, m, d };
 }
@@ -415,6 +445,51 @@ function getEffectiveCompletedDate(task: WorkTask): string {
   return '';
 }
 
+export function getDailyInProgressPriority(
+  task: WorkTask,
+  dateIso: string
+): {
+  rank: 0 | 1 | 2 | 3;
+  kind: 'overdue' | 'due_today' | 'due_soon' | 'normal';
+  daysDelta: number;
+} {
+  const target = toVietnamIsoDate(task.targetDate);
+  if (target) {
+    const diff = diffIsoDays(dateIso, target);
+    if (diff !== null) {
+      if (diff < 0) return { rank: 0, kind: 'overdue', daysDelta: Math.abs(diff) };
+      if (diff === 0) return { rank: 1, kind: 'due_today', daysDelta: 0 };
+      if (diff <= 3) return { rank: 2, kind: 'due_soon', daysDelta: diff };
+    }
+  }
+  return { rank: 3, kind: 'normal', daysDelta: 0 };
+}
+
+export function formatDailyCompletedBadge(
+  task: WorkTask,
+  refDateIso: string
+): {
+  label: string;
+  zaloLabel: string;
+  tone: 'emerald' | 'rose' | 'amber';
+} {
+  const doneDate = toVietnamIsoDate(task.completedAt) || refDateIso;
+  const targetDate = toVietnamIsoDate(task.targetDate);
+  if (targetDate && doneDate > targetDate) {
+    const lateDays = Math.max(1, diffIsoDays(targetDate, doneDate) ?? 1);
+    return {
+      label: `✓ Hoàn thành (Quá hạn ${lateDays} ngày · Xong: ${formatDisplayDate(doneDate)})`,
+      zaloLabel: `Trễ ${lateDays} ngày`,
+      tone: 'amber',
+    };
+  }
+  return {
+    label: '✓ Hoàn thành đúng hạn',
+    zaloLabel: 'Đúng hạn',
+    tone: 'emerald',
+  };
+}
+
 export function formatTaskTimelinessBadgeText(
   task: WorkTask,
   refDateIso: string
@@ -422,7 +497,11 @@ export function formatTaskTimelinessBadgeText(
   label: string;
   tone: 'emerald' | 'rose' | 'amber' | 'blue' | 'slate';
 } {
-  const timeliness = getTaskCompletionTimeliness(task, refDateIso);
+  const normalizedTask: WorkTask =
+    task.completedAt && !ISO_DATE_RE.test(task.completedAt)
+      ? { ...task, completedAt: toVietnamIsoDate(task.completedAt) }
+      : task;
+  const timeliness = getTaskCompletionTimeliness(normalizedTask, refDateIso);
   if (timeliness.kind === 'completed_late') {
     return {
       label: `Quá hạn ${timeliness.lateDays} ngày · Xong: ${formatDisplayDate(timeliness.completedAt)}`,
@@ -463,9 +542,10 @@ export function buildDailyReportData(params: {
   filters: ReportSharedFilters;
   todayIso?: string;
 }): DailyReportData {
-  const dateIso = ISO_DATE_RE.test(params.dateIso)
-    ? params.dateIso
-    : params.todayIso ?? getTodayIsoDate();
+  const dateIso =
+    toVietnamIsoDate(params.dateIso) ||
+    toVietnamIsoDate(params.todayIso) ||
+    getTodayVietnamIsoDate();
   const tomorrowIso = shiftIsoDate(dateIso, 1);
 
   const filteredTasks = filterTasksForReport(
@@ -480,7 +560,7 @@ export function buildDailyReportData(params: {
     params.filters
   );
   const overtimeInDay = params.overtimeEntries.filter((ot) => {
-    if (ot.date !== dateIso) return false;
+    if (toVietnamIsoDate(ot.date) !== dateIso) return false;
     if (params.filters.assigneeId !== 'all' && ot.memberId !== params.filters.assigneeId) {
       return false;
     }
@@ -492,60 +572,46 @@ export function buildDailyReportData(params: {
   });
 
   const incidentsInDay = filteredIncidents.filter(
-    (inc) => getIncidentDateIso(inc) === dateIso
+    (inc) => toVietnamIsoDate(inc.occurredAt) === dateIso
   );
 
-  // Tasks completed on selected day (or due/created on selected day with progress activity)
-  const completedToday = filteredTasks.filter((t) => {
-    if (t.status !== 'Hoàn thành') return false;
-    if (t.completedAt && ISO_DATE_RE.test(t.completedAt)) {
-      return t.completedAt === dateIso;
-    }
-    return t.targetDate === dateIso;
-  });
-
-  const todayResultSet = new Set<string>();
-  const todayResults: WorkTask[] = [];
-  for (const t of filteredTasks) {
-    const isCompletedThatDay =
-      t.status === 'Hoàn thành' &&
-      ((t.completedAt && ISO_DATE_RE.test(t.completedAt)
-        ? t.completedAt === dateIso
-        : t.targetDate === dateIso));
-    const isCreatedThatDay = t.createdAt === dateIso;
-    const isDueThatDay = t.targetDate === dateIso;
-    if (isCompletedThatDay || isCreatedThatDay || isDueThatDay) {
-      if (!todayResultSet.has(t.id)) {
-        todayResultSet.add(t.id);
-        todayResults.push(t);
-      }
-    }
-  }
-  todayResults.sort((a, b) => {
-    const rank = (t: WorkTask) => (t.status === 'Hoàn thành' ? 0 : isTaskOverdue(t, dateIso) ? 1 : 2);
-    return rank(a) - rank(b) || b.progress - a.progress;
-  });
-
-  const inProgressTasks = filteredTasks.filter((t) => t.status === 'Đang thực hiện');
-  const overdueTasks = filteredTasks.filter((t) => isTaskOverdue(t, dateIso));
-
-  const upcomingLimitIso = shiftIsoDate(dateIso, 3);
-  const tomorrowAndBacklog = filteredTasks
+  // Block 1: Strictly tasks marked Hoàn thành with actual completed date == selectedDate (VN tz)
+  const completedTodayList = filteredTasks
     .filter((t) => {
-      if (t.status === 'Hoàn thành') return false;
-      const overdue = isTaskOverdue(t, dateIso);
-      const dueTomorrowOrSoon =
-        ISO_DATE_RE.test(t.targetDate) &&
-        t.targetDate >= tomorrowIso &&
-        t.targetDate <= upcomingLimitIso;
-      return overdue || dueTomorrowOrSoon || t.targetDate === tomorrowIso;
+      if (t.status !== 'Hoàn thành') return false;
+      const doneDate = toVietnamIsoDate(t.completedAt);
+      return Boolean(doneDate) && doneDate === dateIso;
     })
     .sort((a, b) => {
-      const aOverdue = isTaskOverdue(a, dateIso) ? 0 : 1;
-      const bOverdue = isTaskOverdue(b, dateIso) ? 0 : 1;
-      if (aOverdue !== bOverdue) return aOverdue - bOverdue;
+      const aLate = formatDailyCompletedBadge(a, dateIso).tone === 'amber' ? 1 : 0;
+      const bLate = formatDailyCompletedBadge(b, dateIso).tone === 'amber' ? 1 : 0;
+      if (aLate !== bLate) return aLate - bLate;
       return (a.targetDate || '9999-99-99').localeCompare(b.targetDate || '9999-99-99');
     });
+
+  // Block 2: All active 'Đang thực hiện' tasks as of selectedDate (< 100%, including overdue)
+  const inProgressList = filteredTasks
+    .filter((t) => {
+      if (t.status !== 'Đang thực hiện') return false;
+      if (clampProgress(t.progress) >= 100) return false;
+      const created = toVietnamIsoDate(t.createdAt);
+      if (created && created > dateIso) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const pa = getDailyInProgressPriority(a, dateIso);
+      const pb = getDailyInProgressPriority(b, dateIso);
+      if (pa.rank !== pb.rank) return pa.rank - pb.rank;
+      const aTarget = toVietnamIsoDate(a.targetDate) || '9999-99-99';
+      const bTarget = toVietnamIsoDate(b.targetDate) || '9999-99-99';
+      if (aTarget !== bTarget) return aTarget.localeCompare(bTarget);
+      return clampProgress(b.progress) - clampProgress(a.progress);
+    });
+
+  const overdueInProgress = inProgressList.filter(
+    (t) => getDailyInProgressPriority(t, dateIso).kind === 'overdue'
+  ).length;
+  const overdueTasks = filteredTasks.filter((t) => isTaskOverdue(t, dateIso));
 
   const overtimeHoursToday = roundHours(
     overtimeInDay.reduce((sum, ot) => sum + (Number.isFinite(ot.hours) ? ot.hours : 0), 0)
@@ -555,14 +621,17 @@ export function buildDailyReportData(params: {
     dateIso,
     tomorrowIso,
     kpi: {
-      completedToday: completedToday.length,
-      inProgress: inProgressTasks.length,
+      completedToday: completedTodayList.length,
+      inProgress: inProgressList.length,
+      overdueInProgress,
       overdue: overdueTasks.length,
       incidentsToday: incidentsInDay.length,
       overtimeHoursToday,
     },
-    todayResults,
-    tomorrowAndBacklog,
+    completedTodayList,
+    inProgressList,
+    todayResults: completedTodayList,
+    tomorrowAndBacklog: inProgressList,
     incidentsInDay,
     overtimeInDay,
   };
@@ -991,48 +1060,84 @@ export function buildZaloSummaryText(params: {
 
   if (params.mode === 'daily' && params.daily) {
     const d = params.daily;
-    const done = d.todayResults.filter((t) => t.status === 'Hoàn thành');
-    const backlog = d.tomorrowAndBacklog.slice(0, 8);
+    const formatShortDayMonth = (iso: string) => {
+      const norm = toVietnamIsoDate(iso);
+      if (!norm) return '';
+      return `${norm.slice(8, 10)}/${norm.slice(5, 7)}`;
+    };
+
     const lines = [
-      `📋 BÁO CÁO NGÀY ${formatDisplayDate(d.dateIso)}${filterNote}`,
+      `📅 BÁO CÁO CÔNG VIỆC NGÀY ${formatDisplayDate(d.dateIso)}${filterNote}`,
       `────────────────────`,
-      `✅ Hoàn thành hôm nay: ${d.kpi.completedToday} việc`,
-      `🔧 Đang thực hiện: ${d.kpi.inProgress} việc`,
-      `⚠️ Quá hạn cần xử lý: ${d.kpi.overdue} việc`,
-      `🛠️ Sự cố mới: ${d.kpi.incidentsToday} | ⏱️ Tăng ca: ${d.kpi.overtimeHoursToday}h`,
+      `✅ ĐÃ HOÀN THÀNH TRONG NGÀY (${d.completedTodayList.length} việc):`,
     ];
 
-    lines.push('', `1️⃣ KẾT QUẢ HÔM NAY (${done.length} việc xong / ${d.todayResults.length} mục):`);
-    if (d.todayResults.length === 0) {
-      lines.push('• Chưa có công việc ghi nhận trong ngày.');
+    if (d.completedTodayList.length === 0) {
+      lines.push('• Chưa có công việc hoàn thành trong ngày.');
     } else {
-      for (const t of d.todayResults.slice(0, 10)) {
-        lines.push(formatTaskBullet(t, params.members, params.machines, d.dateIso));
-      }
-      if (d.todayResults.length > 10) {
-        lines.push(`• ... và ${d.todayResults.length - 10} mục khác.`);
+      for (const t of d.completedTodayList) {
+        const mac = findMachineForRecord(params.machines, t.machineId, '');
+        const machineLabel = mac ? `${mac.code}${mac.name ? `/${mac.name}` : ''}` : 'Chung';
+        const assignees = getTaskAssignees(t, params.members)
+          .map((m) => getShortMemberName(m.name))
+          .join(', ');
+        const badge = formatDailyCompletedBadge(t, d.dateIso);
+        lines.push(
+          `• ${machineLabel} - ${t.mainContent}${assignees ? ` (${assignees})` : ''} [${badge.zaloLabel}]`
+        );
       }
     }
 
-    lines.push('', `2️⃣ KẾ HOẠCH NGÀY MAI (${formatDisplayDate(d.tomorrowIso)}) & TỒN ĐỌNG:`);
-    if (backlog.length === 0) {
-      lines.push('• Không có việc tồn đọng hoặc quá hạn.');
+    lines.push('', `🔄 ĐANG THỰC HIỆN (${d.inProgressList.length} việc):`);
+    if (d.inProgressList.length === 0) {
+      lines.push('• Không có công việc đang thực hiện.');
     } else {
-      for (const t of backlog) {
-        lines.push(formatTaskBullet(t, params.members, params.machines, d.dateIso));
-      }
-      if (d.tomorrowAndBacklog.length > backlog.length) {
-        lines.push(`• ... và ${d.tomorrowAndBacklog.length - backlog.length} việc khác.`);
+      for (const t of d.inProgressList) {
+        const mac = findMachineForRecord(params.machines, t.machineId, '');
+        const machineLabel = mac ? `${mac.code}${mac.name ? `/${mac.name}` : ''}` : 'Chung';
+        const assignees = getTaskAssignees(t, params.members)
+          .map((m) => getShortMemberName(m.name))
+          .join(', ');
+        const priority = getDailyInProgressPriority(t, d.dateIso);
+        const dueShort = formatShortDayMonth(t.targetDate);
+        const metaParts: string[] = [];
+        if (dueShort) metaParts.push(`Hạn: ${dueShort}`);
+        if (priority.kind === 'overdue') {
+          metaParts.push(`Quá hạn ${priority.daysDelta} ngày`);
+        } else if (priority.kind === 'due_today') {
+          metaParts.push('Hạn hôm nay');
+        }
+        const metaTag = metaParts.length > 0 ? ` [${metaParts.join(' | ')}]` : '';
+        lines.push(
+          `• ${machineLabel} - ${t.mainContent} - Tiến độ ${clampProgress(t.progress)}%${assignees ? ` (${assignees})` : ''}${metaTag}`
+        );
       }
     }
 
+    const summaryParts: string[] = [];
     if (d.incidentsInDay.length > 0) {
-      lines.push('', `🚨 SỰ CỐ PHÁT SINH (${d.incidentsInDay.length}):`);
-      for (const inc of d.incidentsInDay.slice(0, 5)) {
-        const sev = getIncidentSeverity(inc) === 'critical' ? '[Nghiêm trọng] ' : '';
-        lines.push(`• ${sev}${inc.description} (${inc.machineName || 'Chưa rõ máy'}) — ${inc.status}`);
-      }
+      const critCount = d.incidentsInDay.filter(
+        (i) => getIncidentSeverity(i) === 'critical'
+      ).length;
+      const topDesc = d.incidentsInDay
+        .slice(0, 2)
+        .map((i) => i.description)
+        .join('; ');
+      summaryParts.push(
+        `${d.incidentsInDay.length} sự cố${critCount > 0 ? ` (${critCount} nghiêm trọng)` : ''}: ${topDesc}`
+      );
     }
+    if (d.kpi.overtimeHoursToday > 0) {
+      summaryParts.push(
+        `Tăng ca ${d.kpi.overtimeHoursToday}h (${d.overtimeInDay.length} lượt)`
+      );
+    }
+    if (summaryParts.length > 0) {
+      lines.push('', `⚠️ Sự cố / Tăng ca: ${summaryParts.join(' | ')}`);
+    } else {
+      lines.push('', `⚠️ Sự cố / Tăng ca: Không có phát sinh.`);
+    }
+
     return lines.join('\n');
   }
 
@@ -1168,6 +1273,7 @@ function appendTasksWorksheet(
   ws.columns = [
     { key: 'stt', width: 6 },
     { key: 'machine', width: 22 },
+    { key: 'line', width: 14 },
     { key: 'main', width: 34 },
     { key: 'detail', width: 34 },
     { key: 'assignee', width: 20 },
@@ -1175,10 +1281,10 @@ function appendTasksWorksheet(
     { key: 'target', width: 13 },
     { key: 'completed', width: 13 },
     { key: 'progress', width: 10 },
-    { key: 'status', width: 28 },
+    { key: 'status', width: 34 },
   ];
 
-  ws.mergeCells('A1:J1');
+  ws.mergeCells('A1:K1');
   const titleCell = ws.getCell('A1');
   titleCell.value = title;
   titleCell.font = { name: 'Times New Roman', size: 14, bold: true, color: { argb: 'FF0F172A' } };
@@ -1188,6 +1294,7 @@ function appendTasksWorksheet(
   const hdr = ws.addRow([
     'STT',
     'Máy / Dự án',
+    'LINE',
     'Hạng mục chính',
     'Chi tiết công việc',
     'Người đảm nhận',
@@ -1202,16 +1309,21 @@ function appendTasksWorksheet(
   tasks.forEach((task, idx) => {
     const mac = findMachineForRecord(machines, task.machineId, '');
     const assignees = getTaskAssignees(task, members).map((m) => m.name).join(', ');
-    const badge = formatTaskTimelinessBadgeText(task, refDateIso);
+    const badge =
+      task.status === 'Hoàn thành'
+        ? formatDailyCompletedBadge(task, refDateIso)
+        : formatTaskTimelinessBadgeText(task, refDateIso);
+    const doneDate = toVietnamIsoDate(task.completedAt);
     const row = ws.addRow([
       idx + 1,
       mac ? `${mac.code} - ${mac.name}` : '-',
+      mac?.line || '-',
       task.mainContent,
       task.detailContent || '',
       assignees || '-',
       task.createdAt ? formatDisplayDate(task.createdAt) : '-',
       task.targetDate ? formatDisplayDate(task.targetDate) : '-',
-      task.completedAt ? formatDisplayDate(task.completedAt) : '-',
+      doneDate ? formatDisplayDate(doneDate) : '-',
       `${clampProgress(task.progress)}%`,
       badge.label,
     ]);
@@ -1220,14 +1332,19 @@ function appendTasksWorksheet(
         name: 'Times New Roman',
         size: 10,
         color:
-          colNumber === 10 && badge.tone === 'rose'
+          colNumber === 11 && badge.tone === 'rose'
             ? { argb: 'FFB91C1C' }
-            : colNumber === 10 && badge.tone === 'emerald'
-              ? { argb: 'FF15803D' }
-              : { argb: 'FF0F172A' },
+            : colNumber === 11 && badge.tone === 'amber'
+              ? { argb: 'FFB45309' }
+              : colNumber === 11 && badge.tone === 'emerald'
+                ? { argb: 'FF15803D' }
+                : { argb: 'FF0F172A' },
       };
       cell.alignment = {
-        horizontal: colNumber === 1 || colNumber >= 6 && colNumber <= 9 ? 'center' : 'left',
+        horizontal:
+          colNumber === 1 || colNumber === 3 || (colNumber >= 7 && colNumber <= 10)
+            ? 'center'
+            : 'left',
         vertical: 'middle',
         wrapText: true,
       };
@@ -1269,11 +1386,10 @@ export async function exportProgressReportExcel(params: {
     filename = `bao-cao-ngay-${d.dateIso}.xlsx`;
     headerTitle = `BÁO CÁO CÔNG VIỆC NGÀY ${formatDisplayDate(d.dateIso)}`;
     kpiRows.push(
-      ['Việc đã hoàn thành hôm nay', d.kpi.completedToday, 'Hoàn thành trong ngày'],
-      ['Việc đang thực hiện', d.kpi.inProgress, 'Đang triển khai'],
-      ['Việc quá hạn cần xử lý', d.kpi.overdue, 'Chưa xong và đã quá hạn'],
-      ['Sự cố phát sinh trong ngày', d.kpi.incidentsToday, 'Nhật ký sự cố'],
-      ['Tổng giờ tăng ca trong ngày', `${d.kpi.overtimeHoursToday}h`, 'Chấm giờ tăng ca']
+      ['Hoàn thành trong ngày', d.kpi.completedToday, 'Số mục Khối 1'],
+      ['Đang thực hiện', d.kpi.inProgress, 'Số mục Khối 2'],
+      ['Trong đó quá hạn', d.kpi.overdueInProgress, 'Việc đang làm bị trễ hạn'],
+      ['Sự cố / Giờ tăng ca', `${d.kpi.incidentsToday} sự cố / ${d.kpi.overtimeHoursToday}h`, `${d.overtimeInDay.length} lượt chấm tăng ca`]
     );
   } else if ((params.mode === 'weekly' || params.mode === 'monthly') && params.period) {
     const p = params.period;
@@ -1332,18 +1448,18 @@ export async function exportProgressReportExcel(params: {
   if (params.mode === 'daily' && params.daily) {
     appendTasksWorksheet(
       workbook,
-      'Kết quả trong ngày',
-      `KẾT QUẢ CÔNG VIỆC NGÀY ${formatDisplayDate(params.daily.dateIso)}`,
-      params.daily.todayResults,
+      'Hoàn thành trong ngày',
+      `1. CÔNG VIỆC HOÀN THÀNH TRONG NGÀY ${formatDisplayDate(params.daily.dateIso)}`,
+      params.daily.completedTodayList,
       params.members,
       params.machines,
       params.daily.dateIso
     );
     appendTasksWorksheet(
       workbook,
-      'Ngày mai & Tồn đọng',
-      `KẾ HOẠCH NGÀY MAI (${formatDisplayDate(params.daily.tomorrowIso)}) & VIỆC TỒN ĐỌNG`,
-      params.daily.tomorrowAndBacklog,
+      'Đang thực hiện',
+      `2. CÔNG VIỆC ĐANG THỰC HIỆN (TÍNH ĐẾN ${formatDisplayDate(params.daily.dateIso)})`,
+      params.daily.inProgressList,
       params.members,
       params.machines,
       params.daily.dateIso

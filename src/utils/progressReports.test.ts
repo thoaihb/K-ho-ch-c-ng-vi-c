@@ -140,10 +140,60 @@ test('detectGroupTag identifies JIG and AUTO 2 keywords accurately', () => {
   assert.equal(detectGroupTag('Lắp ráp băng tải mới'), null);
 });
 
-test('buildDailyReportData aggregates KPIs, today results, and tomorrow backlog', () => {
+test('buildDailyReportData aggregates Completed Today (VN tz), prioritized In Progress, KPIs, and Zalo template', async () => {
+  const { toVietnamIsoDate, formatDailyCompletedBadge } = await import('./progressReports');
+
+  // 2026-12-29T18:30:00Z is 2026-12-30 01:30 in Asia/Ho_Chi_Minh (UTC+7)
+  assert.equal(toVietnamIsoDate('2026-12-29T18:30:00Z'), '2026-12-30');
+  assert.equal(toVietnamIsoDate('2026-12-30'), '2026-12-30');
+
+  const extendedTasks: WorkTask[] = [
+    ...TASKS,
+    {
+      id: 't5',
+      createdAt: '2026-12-29',
+      machineId: 'mac-2',
+      mainContent: 'Kiểm tra nguồn 24V (xong UTC đêm)',
+      detailContent: '',
+      targetDate: '2026-12-30',
+      completedAt: '2026-12-29T19:00:00Z', // 2026-12-30 02:00 VN
+      assigneeId: 'm1',
+      status: 'Hoàn thành',
+      progress: 100,
+      attachments: [],
+      notes: '',
+    },
+    {
+      id: 't6',
+      createdAt: '2026-12-29',
+      machineId: 'mac-1',
+      mainContent: 'Hàn khung phụ (hạn hôm nay)',
+      detailContent: '',
+      targetDate: '2026-12-30',
+      assigneeId: 'm2',
+      status: 'Đang thực hiện',
+      progress: 50,
+      attachments: [],
+      notes: '',
+    },
+    {
+      id: 't7',
+      createdAt: '2026-12-29',
+      machineId: 'mac-1',
+      mainContent: 'Đặt hàng bulong dài hạn',
+      detailContent: '',
+      targetDate: '2027-01-15',
+      assigneeId: 'm1',
+      status: 'Đang thực hiện',
+      progress: 15,
+      attachments: [],
+      notes: '',
+    },
+  ];
+
   const daily = buildDailyReportData({
     dateIso: '2026-12-30',
-    tasks: TASKS,
+    tasks: extendedTasks,
     machines: MACHINES,
     incidents: INCIDENTS,
     overtimeEntries: [
@@ -161,12 +211,41 @@ test('buildDailyReportData aggregates KPIs, today results, and tomorrow backlog'
     filters: DEFAULT_REPORT_FILTERS,
   });
 
-  assert.equal(daily.kpi.completedToday, 2); // t1 and t3 completedAt 2026-12-30
-  assert.equal(daily.kpi.inProgress, 2); // t2 and t4
-  assert.equal(daily.kpi.overdue, 1); // t2 due 2026-12-27
+  // Block 1: t1 (on time), t5 (on time via VN tz), t3 (late 1 day)
+  assert.equal(daily.kpi.completedToday, 3);
+  assert.equal(daily.completedTodayList.length, 3);
+  assert.equal(formatDailyCompletedBadge(TASKS[0], '2026-12-30').zaloLabel, 'Đúng hạn');
+  assert.equal(formatDailyCompletedBadge(TASKS[2], '2026-12-30').zaloLabel, 'Trễ 1 ngày');
+  assert.equal(
+    formatDailyCompletedBadge(TASKS[2], '2026-12-30').label,
+    '✓ Hoàn thành (Quá hạn 1 ngày · Xong: 30/12/2026)'
+  );
+
+  // Block 2 priority: overdue (t2) -> due today (t6) -> due soon (t4) -> normal (t7)
+  assert.deepEqual(
+    daily.inProgressList.map((t) => t.id),
+    ['t2', 't6', 't4', 't7']
+  );
+  assert.equal(daily.kpi.inProgress, 4);
+  assert.equal(daily.kpi.overdueInProgress, 1);
   assert.equal(daily.kpi.incidentsToday, 1);
   assert.equal(daily.kpi.overtimeHoursToday, 2.5);
-  assert.equal(daily.tomorrowAndBacklog.length, 2); // t2 overdue + t4 due tomorrow
+
+  const zalo = buildZaloSummaryText({
+    mode: 'daily',
+    daily,
+    members: MEMBERS,
+    machines: MACHINES,
+    filters: DEFAULT_REPORT_FILTERS,
+    todayIso: '2026-12-30',
+  });
+  assert.equal(zalo.includes('📅 BÁO CÁO CÔNG VIỆC NGÀY 30/12/2026'), true);
+  assert.equal(zalo.includes('✅ ĐÃ HOÀN THÀNH TRONG NGÀY (3 việc):'), true);
+  assert.equal(zalo.includes('🔄 ĐANG THỰC HIỆN (4 việc):'), true);
+  assert.equal(zalo.includes('[Trễ 1 ngày]'), true);
+  assert.equal(zalo.includes('[Đúng hạn]'), true);
+  assert.equal(zalo.includes('Quá hạn 3 ngày'), true);
+  assert.equal(zalo.includes('⚠️ Sự cố / Tăng ca:'), true);
 });
 
 test('buildPeriodReportData computes weekly trend, donut slices, late completion rate, and workload', () => {

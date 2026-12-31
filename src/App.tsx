@@ -4816,6 +4816,8 @@ export default function App() {
               incidents={incidents}
               currentUser={currentUser}
               onEditTask={handleOpenEditModal}
+              onUpdateTaskStatus={handleInlineStatusChange}
+              onUpdateTaskProgress={handleInlineProgressChange}
               onOpenMachineDetail={(machine) => setDetailMachineId(machine.id)}
             />
           )}

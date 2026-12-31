@@ -46,7 +46,10 @@ import {
   WorkTask,
 } from '../../types/workplan';
 import { formatDisplayDate } from '../../utils/dateFormat';
-import { findMachineForRecord } from '../../utils/machines';
+import {
+  findMachineForRecord,
+  getProductionLineBadgeClass,
+} from '../../utils/machines';
 import {
   loadPinnedMachineIds,
   togglePinnedMachineId,
@@ -70,14 +73,17 @@ import {
   buildProjectProgressData,
   buildZaloSummaryText,
   exportProgressReportExcel,
+  formatDailyCompletedBadge,
   formatTaskTimelinessBadgeText,
+  getDailyInProgressPriority,
   getMonthRange,
+  getTodayVietnamIsoDate,
   getWeekRangeForDate,
   shiftIsoDate,
   shiftMonthIso,
 } from '../../utils/progressReports';
-import { getTaskAssignees } from '../../utils/rbac';
-import { clampProgress, getTodayIsoDate } from '../../utils/workplan';
+import { canEditTask, getTaskAssignees } from '../../utils/rbac';
+import { clampProgress } from '../../utils/workplan';
 import { MemberAvatar } from '../MemberAvatar';
 import { ProjectProgressDrawer } from './ProjectProgressDrawer';
 import { SmartProjectSelector } from './SmartProjectSelector';
@@ -91,6 +97,8 @@ interface ReportsHubViewProps {
   incidents: IncidentEntry[];
   currentUser?: TeamMember | null;
   onEditTask?: (task: WorkTask) => void;
+  onUpdateTaskStatus?: (taskId: string, status: WorkTask['status']) => Promise<void> | void;
+  onUpdateTaskProgress?: (taskId: string, progress: number) => Promise<void> | void;
   onOpenMachineDetail?: (machine: MachineProject) => void;
 }
 
@@ -152,10 +160,14 @@ export function ReportsHubView({
   incidents,
   currentUser,
   onEditTask,
+  onUpdateTaskStatus,
+  onUpdateTaskProgress,
   onOpenMachineDetail,
 }: ReportsHubViewProps) {
-  const todayIso = useMemo(() => getTodayIsoDate(), []);
+  const todayIso = useMemo(() => getTodayVietnamIsoDate(), []);
   const [activeTab, setActiveTab] = useState<ReportTabMode>('daily');
+  const [draftProgressMap, setDraftProgressMap] = useState<Record<string, number>>({});
+  const [completingTaskId, setCompletingTaskId] = useState<string | null>(null);
 
   // Date cursors
   const [selectedDate, setSelectedDate] = useState<string>(todayIso);
@@ -397,6 +409,54 @@ export function ReportsHubView({
       );
     } finally {
       setIsExportingPptx(false);
+    }
+  };
+
+  const handleQuickCompleteTask = async (task: WorkTask) => {
+    if (!onUpdateTaskStatus || completingTaskId) return;
+    setCompletingTaskId(task.id);
+    try {
+      await onUpdateTaskStatus(task.id, 'Hoàn thành');
+      setDraftProgressMap((prev) => {
+        const next = { ...prev };
+        delete next[task.id];
+        return next;
+      });
+      if (selectedDate !== todayIso) {
+        setSelectedDate(todayIso);
+      }
+      showToast(`Đã tích hoàn thành 100%: "${task.mainContent}"`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể cập nhật hoàn thành công việc.',
+        true
+      );
+    } finally {
+      setCompletingTaskId(null);
+    }
+  };
+
+  const commitQuickProgress = async (task: WorkTask, nextValue: number) => {
+    if (!onUpdateTaskProgress) return;
+    const clamped = clampProgress(nextValue);
+    setDraftProgressMap((prev) => {
+      const next = { ...prev };
+      delete next[task.id];
+      return next;
+    });
+    if (clamped === clampProgress(task.progress)) return;
+    if (clamped >= 100 && onUpdateTaskStatus) {
+      await handleQuickCompleteTask(task);
+      return;
+    }
+    try {
+      await onUpdateTaskProgress(task.id, clamped);
+      showToast(`Đã cập nhật tiến độ ${clamped}% cho "${task.mainContent}"`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể cập nhật tiến độ công việc.',
+        true
+      );
     }
   };
 
@@ -846,13 +906,13 @@ export function ReportsHubView({
             <div className="bg-white border border-emerald-200/80 rounded-xl p-4 shadow-2xs flex items-start justify-between gap-2">
               <div>
                 <p className="text-xs font-semibold text-emerald-700">
-                  Hoàn thành hôm nay
+                  Hoàn thành trong ngày
                 </p>
                 <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums mt-1">
                   {dailyData.kpi.completedToday}
                 </p>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Ngày {formatDisplayDate(dailyData.dateIso)}
+                  Khối 1 · Ngày {formatDisplayDate(dailyData.dateIso)}
                 </p>
               </div>
               <span className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600">
@@ -868,7 +928,9 @@ export function ReportsHubView({
                 <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums mt-1">
                   {dailyData.kpi.inProgress}
                 </p>
-                <p className="text-[11px] text-slate-500 mt-1">Đầu việc đang chạy</p>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Khối 2 · Chưa hoàn thành
+                </p>
               </div>
               <span className="p-2.5 rounded-xl bg-blue-50 text-blue-600">
                 <Clock className="w-5 h-5" />
@@ -878,12 +940,14 @@ export function ReportsHubView({
             <div className="bg-white border border-rose-200/80 rounded-xl p-4 shadow-2xs flex items-start justify-between gap-2">
               <div>
                 <p className="text-xs font-semibold text-rose-700">
-                  Quá hạn cần xử lý
+                  Trong đó quá hạn
                 </p>
                 <p className="text-2xl sm:text-3xl font-extrabold text-rose-700 tabular-nums mt-1">
-                  {dailyData.kpi.overdue}
+                  {dailyData.kpi.overdueInProgress}
                 </p>
-                <p className="text-[11px] text-slate-500 mt-1">Ưu tiên giải quyết ngay</p>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Việc đang làm bị trễ hạn
+                </p>
               </div>
               <span className="p-2.5 rounded-xl bg-rose-50 text-rose-600">
                 <AlertTriangle className="w-5 h-5" />
@@ -893,7 +957,7 @@ export function ReportsHubView({
             <div className="bg-white border border-amber-200/80 rounded-xl p-4 shadow-2xs flex items-start justify-between gap-2">
               <div>
                 <p className="text-xs font-semibold text-amber-800">
-                  Sự cố mới / Giờ tăng ca
+                  Sự cố / Giờ tăng ca
                 </p>
                 <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums mt-1">
                   {dailyData.kpi.incidentsToday}{' '}
@@ -912,80 +976,366 @@ export function ReportsHubView({
             </div>
           </section>
 
-          {/* 2 Clean Blocks */}
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            {/* Block 1: Today's Results */}
+          {/* 2 Full-width Blocks: Completed Today & In Progress */}
+          <div className="space-y-4">
+            {/* Block 1: Completed Today */}
             <section className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden flex flex-col">
-              <div className="px-4 py-3 bg-emerald-50/70 border-b border-emerald-100 flex items-center justify-between">
+              <div className="px-4 py-3 bg-emerald-50/80 border-b border-emerald-100 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  1. Kết quả công việc trong ngày ({dailyData.todayResults.length})
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    1. Công việc hoàn thành trong ngày ({dailyData.completedTodayList.length})
+                  </span>
                 </h2>
                 <span className="text-[11px] font-semibold text-emerald-700">
-                  {formatDisplayDate(dailyData.dateIso)}
+                  Ngày thực hiện: {formatDisplayDate(dailyData.dateIso)} (Giờ VN)
                 </span>
               </div>
 
-              {dailyData.todayResults.length === 0 ? (
+              {dailyData.completedTodayList.length === 0 ? (
                 <p className="p-8 text-center text-xs text-slate-400">
-                  Chưa có đầu việc hoàn thành hoặc đến hạn trong ngày {formatDisplayDate(dailyData.dateIso)}.
+                  Chưa có đầu việc nào được tích hoàn thành trong ngày {formatDisplayDate(dailyData.dateIso)}.
                 </p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200">
                       <tr>
-                        <th className="px-3 py-2">Máy</th>
-                        <th className="px-3 py-2">Công việc</th>
-                        <th className="px-3 py-2">Phụ trách</th>
-                        <th className="px-3 py-2">Hạn HT</th>
-                        <th className="px-3 py-2">Tiến độ</th>
-                        <th className="px-3 py-2">Đánh giá</th>
+                        <th className="px-3 py-2.5">Máy / Dự án</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">LINE</th>
+                        <th className="px-3 py-2.5 min-w-[220px]">Nội dung công việc</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Người đảm nhận</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Trạng thái hoàn thành</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {dailyData.todayResults.map((t) =>
-                        renderTaskRow(t, dailyData.dateIso)
-                      )}
+                      {dailyData.completedTodayList.map((task) => {
+                        const machine = findMachineForRecord(machines, task.machineId, '');
+                        const assignees = getTaskAssignees(task, members);
+                        const badge = formatDailyCompletedBadge(task, dailyData.dateIso);
+                        return (
+                          <tr
+                            key={task.id}
+                            className="hover:bg-slate-50/90 transition-colors border-b border-slate-100 last:border-b-0"
+                          >
+                            <td className="px-3 py-2.5 text-xs min-w-[160px] max-w-[220px]">
+                              {machine ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setDrawerMachineId(machine.id)}
+                                  className="text-left hover:text-blue-700 cursor-pointer group"
+                                >
+                                  <span className="font-mono font-bold text-slate-800 group-hover:text-blue-700 block">
+                                    {machine.code}
+                                  </span>
+                                  <span className="text-[11px] text-slate-500 line-clamp-1">
+                                    {machine.name}
+                                  </span>
+                                </button>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              {machine?.line ? (
+                                <span
+                                  className={`inline-block px-2 py-0.5 text-[11px] font-bold border rounded-full ${getProductionLineBadgeClass(
+                                    machine.line
+                                  )}`}
+                                >
+                                  {machine.line}
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 min-w-[220px]">
+                              <button
+                                type="button"
+                                onClick={() => onEditTask?.(task)}
+                                className="text-left group cursor-pointer"
+                              >
+                                <p className="text-xs sm:text-[13px] font-semibold text-slate-900 group-hover:text-blue-700 leading-snug">
+                                  {task.mainContent}
+                                </p>
+                                {task.detailContent && (
+                                  <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
+                                    {task.detailContent}
+                                  </p>
+                                )}
+                              </button>
+                            </td>
+                            <td className="px-3 py-2.5 text-xs text-slate-700 whitespace-nowrap">
+                              {assignees.length > 0 ? (
+                                <div className="flex items-center gap-1.5">
+                                  <MemberAvatar member={assignees[0]} size="xs" />
+                                  <span className="truncate max-w-[150px]">
+                                    {assignees.map((m) => m.name).join(', ')}
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-full border ${getTimelinessClasses(
+                                  badge.tone
+                                )}`}
+                              >
+                                {badge.label}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
               )}
             </section>
 
-            {/* Block 2: Tomorrow Plan & Backlog */}
+            {/* Block 2: In Progress */}
             <section className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden flex flex-col">
-              <div className="px-4 py-3 bg-rose-50/60 border-b border-rose-100 flex items-center justify-between">
+              <div className="px-4 py-3 bg-blue-50/70 border-b border-blue-100 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-rose-600" />
-                  2. Kế hoạch ngày mai & Việc tồn đọng ({dailyData.tomorrowAndBacklog.length})
+                  <Clock className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>
+                    2. Công việc đang thực hiện ({dailyData.inProgressList.length})
+                  </span>
                 </h2>
-                <span className="text-[11px] font-semibold text-rose-700">
-                  Ngày mai: {formatDisplayDate(dailyData.tomorrowIso)}
-                </span>
+                <div className="flex items-center gap-2 text-[11px] font-semibold">
+                  {dailyData.kpi.overdueInProgress > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                      {dailyData.kpi.overdueInProgress} việc quá hạn
+                    </span>
+                  )}
+                  <span className="text-blue-700">
+                    Ưu tiên: Quá hạn → Hạn hôm nay → Sắp đến hạn
+                  </span>
+                </div>
               </div>
 
-              {dailyData.tomorrowAndBacklog.length === 0 ? (
+              {dailyData.inProgressList.length === 0 ? (
                 <p className="p-8 text-center text-xs text-slate-400">
-                  Không có công việc quá hạn hoặc sắp đến hạn trong 3 ngày tới.
+                  Không có công việc nào đang thực hiện tính đến ngày {formatDisplayDate(dailyData.dateIso)}.
                 </p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200">
                       <tr>
-                        <th className="px-3 py-2">Máy</th>
-                        <th className="px-3 py-2">Công việc</th>
-                        <th className="px-3 py-2">Phụ trách</th>
-                        <th className="px-3 py-2">Hạn HT</th>
-                        <th className="px-3 py-2">Tiến độ</th>
-                        <th className="px-3 py-2">Đánh giá</th>
+                        <th className="px-3 py-2.5">Máy / Dự án</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">LINE</th>
+                        <th className="px-3 py-2.5 min-w-[210px]">Nội dung công việc</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Người đảm nhận</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Hạn hoàn thành</th>
+                        <th className="px-3 py-2.5 min-w-[160px]">Tiến độ (%)</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap text-right no-print-chrome">
+                          Thao tác nhanh
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
-                      {dailyData.tomorrowAndBacklog.map((t) =>
-                        renderTaskRow(t, dailyData.dateIso)
-                      )}
+                      {dailyData.inProgressList.map((task) => {
+                        const machine = findMachineForRecord(machines, task.machineId, '');
+                        const assignees = getTaskAssignees(task, members);
+                        const priority = getDailyInProgressPriority(task, dailyData.dateIso);
+                        const isOverdueRow = priority.kind === 'overdue';
+                        const canEdit =
+                          Boolean(onUpdateTaskStatus || onUpdateTaskProgress) &&
+                          canEditTask(currentUser ?? null, task);
+                        const currentProgress =
+                          draftProgressMap[task.id] !== undefined
+                            ? draftProgressMap[task.id]
+                            : clampProgress(task.progress);
+                        const isCompleting = completingTaskId === task.id;
+                        return (
+                          <tr
+                            key={task.id}
+                            className={`transition-colors border-b border-slate-100 last:border-b-0 ${
+                              isOverdueRow
+                                ? 'bg-rose-50/25 hover:bg-rose-50/50'
+                                : 'hover:bg-slate-50/90'
+                            }`}
+                          >
+                            <td className="px-3 py-2.5 text-xs min-w-[155px] max-w-[210px]">
+                              {machine ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setDrawerMachineId(machine.id)}
+                                  className="text-left hover:text-blue-700 cursor-pointer group"
+                                >
+                                  <span className="font-mono font-bold text-slate-800 group-hover:text-blue-700 block">
+                                    {machine.code}
+                                  </span>
+                                  <span className="text-[11px] text-slate-500 line-clamp-1">
+                                    {machine.name}
+                                  </span>
+                                </button>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              {machine?.line ? (
+                                <span
+                                  className={`inline-block px-2 py-0.5 text-[11px] font-bold border rounded-full ${getProductionLineBadgeClass(
+                                    machine.line
+                                  )}`}
+                                >
+                                  {machine.line}
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 min-w-[210px]">
+                              <button
+                                type="button"
+                                onClick={() => onEditTask?.(task)}
+                                className="text-left group cursor-pointer"
+                              >
+                                <p className="text-xs sm:text-[13px] font-semibold text-slate-900 group-hover:text-blue-700 leading-snug">
+                                  {task.mainContent}
+                                </p>
+                                {task.detailContent && (
+                                  <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
+                                    {task.detailContent}
+                                  </p>
+                                )}
+                              </button>
+                            </td>
+                            <td className="px-3 py-2.5 text-xs text-slate-700 whitespace-nowrap">
+                              {assignees.length > 0 ? (
+                                <div className="flex items-center gap-1.5">
+                                  <MemberAvatar member={assignees[0]} size="xs" />
+                                  <span className="truncate max-w-[140px]">
+                                    {assignees.map((m) => m.name).join(', ')}
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              <div className="space-y-1">
+                                <span className="text-xs text-slate-700 font-medium tabular-nums block">
+                                  {task.targetDate ? formatDisplayDate(task.targetDate) : '—'}
+                                </span>
+                                {priority.kind === 'overdue' && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                                    Quá hạn {priority.daysDelta} ngày
+                                  </span>
+                                )}
+                                {priority.kind === 'due_today' && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                    Hạn hôm nay
+                                  </span>
+                                )}
+                                {priority.kind === 'due_soon' && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                                    Còn {priority.daysDelta} ngày
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 min-w-[160px]">
+                              {canEdit && onUpdateTaskProgress ? (
+                                <div className="flex items-center gap-2 no-print-chrome">
+                                  <input
+                                    type="range"
+                                    min={0}
+                                    max={100}
+                                    step={5}
+                                    value={currentProgress}
+                                    onChange={(e) =>
+                                      setDraftProgressMap((prev) => ({
+                                        ...prev,
+                                        [task.id]: Number(e.target.value),
+                                      }))
+                                    }
+                                    onMouseUp={(e) =>
+                                      void commitQuickProgress(
+                                        task,
+                                        Number((e.target as HTMLInputElement).value)
+                                      )
+                                    }
+                                    onTouchEnd={(e) =>
+                                      void commitQuickProgress(
+                                        task,
+                                        Number((e.target as HTMLInputElement).value)
+                                      )
+                                    }
+                                    onKeyUp={(e) => {
+                                      if (
+                                        e.key === 'ArrowLeft' ||
+                                        e.key === 'ArrowRight' ||
+                                        e.key === 'Enter'
+                                      ) {
+                                        void commitQuickProgress(
+                                          task,
+                                          Number((e.target as HTMLInputElement).value)
+                                        );
+                                      }
+                                    }}
+                                    aria-label={`Tiến độ ${task.mainContent}`}
+                                    className={`w-24 h-1.5 rounded-lg cursor-pointer ${
+                                      isOverdueRow ? 'accent-rose-600' : 'accent-blue-600'
+                                    }`}
+                                  />
+                                  <span
+                                    className={`text-xs font-mono font-bold w-9 text-right ${
+                                      isOverdueRow ? 'text-rose-700' : 'text-slate-700'
+                                    }`}
+                                  >
+                                    {currentProgress}%
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-2">
+                                  <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                                    <div
+                                      className={`h-full rounded-full ${
+                                        isOverdueRow ? 'bg-rose-500' : 'bg-blue-500'
+                                      }`}
+                                      style={{ width: `${clampProgress(task.progress)}%` }}
+                                    />
+                                  </div>
+                                  <span className="text-xs font-mono font-semibold text-slate-700 w-9 text-right">
+                                    {clampProgress(task.progress)}%
+                                  </span>
+                                </div>
+                              )}
+                              <div className="hidden print:flex items-center gap-2">
+                                <span className="text-xs font-mono font-semibold">
+                                  {clampProgress(task.progress)}%
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 whitespace-nowrap text-right no-print-chrome">
+                              {canEdit && onUpdateTaskStatus ? (
+                                <button
+                                  type="button"
+                                  disabled={isCompleting}
+                                  onClick={() => void handleQuickCompleteTask(task)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+                                  title="Tích hoàn thành 100% và chuyển lên Khối 1"
+                                >
+                                  {isCompleting ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>Hoàn thành 100%</span>
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
