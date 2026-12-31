@@ -1353,6 +1353,22 @@ function appendTasksWorksheet(
   });
 }
 
+export function formatProgressReportFilename(
+  mode: 'daily' | 'weekly' | 'monthly',
+  startOrDateIso: string,
+  ext: 'xlsx' | 'pptx'
+): string {
+  if (mode === 'daily') {
+    return `bao-cao-ngay-${startOrDateIso}.${ext}`;
+  }
+  if (mode === 'weekly') {
+    const { week } = getIsoWeekInfo(startOrDateIso);
+    const weekStr = String(week).padStart(2, '0');
+    return `bao-cao-tuan-W${weekStr}-${startOrDateIso}.${ext}`;
+  }
+  return `bao-cao-thang-${startOrDateIso.slice(0, 7)}.${ext}`;
+}
+
 export async function exportProgressReportExcel(params: {
   mode: ReportTabMode;
   daily?: DailyReportData;
@@ -1383,7 +1399,7 @@ export async function exportProgressReportExcel(params: {
 
   if (params.mode === 'daily' && params.daily) {
     const d = params.daily;
-    filename = `bao-cao-ngay-${d.dateIso}.xlsx`;
+    filename = formatProgressReportFilename('daily', d.dateIso, 'xlsx');
     headerTitle = `BÁO CÁO CÔNG VIỆC NGÀY ${formatDisplayDate(d.dateIso)}`;
     kpiRows.push(
       ['Hoàn thành trong ngày', d.kpi.completedToday, 'Số mục Khối 1'],
@@ -1393,7 +1409,7 @@ export async function exportProgressReportExcel(params: {
     );
   } else if ((params.mode === 'weekly' || params.mode === 'monthly') && params.period) {
     const p = params.period;
-    filename = `bao-cao-${params.mode === 'weekly' ? 'tuan' : 'thang'}-${p.startIso}.xlsx`;
+    filename = formatProgressReportFilename(params.mode, p.startIso, 'xlsx');
     headerTitle = `BÁO CÁO ${params.mode === 'weekly' ? 'TUẦN' : 'THÁNG'} — ${p.label}`;
     kpiRows.push(
       ['Tổng hạng mục phát sinh', p.kpi.totalTasks, `${formatDisplayDate(p.startIso)} - ${formatDisplayDate(p.endIso)}`],

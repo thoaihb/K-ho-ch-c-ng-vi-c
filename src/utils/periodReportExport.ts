@@ -12,6 +12,7 @@ import { findMachineForRecord } from './machines';
 import {
   PeriodReportData,
   ReportSharedFilters,
+  formatProgressReportFilename,
   formatTaskTimelinessBadgeText,
   getShortMemberName,
 } from './progressReports';
@@ -352,7 +353,7 @@ export async function exportPeriodReportExcelWithCharts(params: {
   workbook.created = new Date();
 
   const periodKindLabel = period.mode === 'weekly' ? 'TUẦN' : 'THÁNG';
-  const filename = `bao-cao-${period.mode === 'weekly' ? 'tuan' : 'thang'}-${period.startIso}${includeAssignee ? '' : '-khong-nguoi-lam'}.xlsx`;
+  const filename = formatProgressReportFilename(period.mode, period.startIso, 'xlsx');
 
   // ---------------------------------------------------------------------------
   // Sheet 1: TongQuan_BieuDo
@@ -1006,7 +1007,7 @@ export async function exportPeriodReportPptxWithCharts(params: {
     });
   }
 
-  const filename = `bao-cao-${period.mode === 'weekly' ? 'tuan' : 'thang'}-${period.startIso}${includeAssignee ? '' : '-khong-nguoi-lam'}.pptx`;
+  const filename = formatProgressReportFilename(period.mode, period.startIso, 'pptx');
   await pres.writeFile({ fileName: filename });
   return filename;
 }

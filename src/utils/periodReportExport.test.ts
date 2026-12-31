@@ -116,3 +116,35 @@ test('paginateRows splits cleanly into 10-row slides and fitImageInsideBox prese
   assert.equal(Math.round(fitted.offsetX), 0);
   assert.equal(Math.round(fitted.offsetY), 50);
 });
+
+test('formatProgressReportFilename formats clean Daily, Weekly (WXX), and Monthly filenames without assignee suffix', async () => {
+  const { formatProgressReportFilename } = await import('./progressReports');
+  assert.equal(
+    formatProgressReportFilename('weekly', '2026-12-28', 'xlsx'),
+    'bao-cao-tuan-W53-2026-12-28.xlsx'
+  );
+  assert.equal(
+    formatProgressReportFilename('weekly', '2026-12-28', 'pptx'),
+    'bao-cao-tuan-W53-2026-12-28.pptx'
+  );
+  assert.equal(
+    formatProgressReportFilename('weekly', '2026-01-05', 'xlsx'),
+    'bao-cao-tuan-W02-2026-01-05.xlsx'
+  );
+  assert.equal(
+    formatProgressReportFilename('monthly', '2026-12-01', 'xlsx'),
+    'bao-cao-thang-2026-12.xlsx'
+  );
+  assert.equal(
+    formatProgressReportFilename('monthly', '2026-12-01', 'pptx'),
+    'bao-cao-thang-2026-12.pptx'
+  );
+  assert.equal(
+    formatProgressReportFilename('daily', '2026-12-30', 'xlsx'),
+    'bao-cao-ngay-2026-12-30.xlsx'
+  );
+  assert.equal(
+    formatProgressReportFilename('daily', '2026-12-30', 'pptx'),
+    'bao-cao-ngay-2026-12-30.pptx'
+  );
+});
