@@ -52,7 +52,7 @@ const TASKS: WorkTask[] = [
     machineId: 'mac-1',
     mainContent: 'Cân chỉnh cơ khí bàn xoay',
     detailContent: '',
-    targetDate: '2026-12-26',
+    targetDate: '2026-12-24',
     assigneeId: 'm2',
     status: 'Đang thực hiện',
     progress: 55,
@@ -120,16 +120,16 @@ test('paginateRows splits cleanly into 10-row slides and fitImageInsideBox prese
 test('formatProgressReportFilename formats clean Daily, Weekly (WXX), and Monthly filenames without assignee suffix', async () => {
   const { formatProgressReportFilename } = await import('./progressReports');
   assert.equal(
-    formatProgressReportFilename('weekly', '2026-12-28', 'xlsx'),
-    'bao-cao-tuan-W53-2026-12-28.xlsx'
+    formatProgressReportFilename('weekly', '2026-12-26', 'xlsx'),
+    'bao-cao-tuan-W53-2026-12-26.xlsx'
   );
   assert.equal(
     formatProgressReportFilename('weekly', '2026-12-28', 'pptx'),
-    'bao-cao-tuan-W53-2026-12-28.pptx'
+    'bao-cao-tuan-W53-2026-12-26.pptx'
   );
   assert.equal(
     formatProgressReportFilename('weekly', '2026-01-05', 'xlsx'),
-    'bao-cao-tuan-W02-2026-01-05.xlsx'
+    'bao-cao-tuan-W02-2026-01-03.xlsx'
   );
   assert.equal(
     formatProgressReportFilename('monthly', '2026-12-01', 'xlsx'),

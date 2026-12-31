@@ -235,20 +235,23 @@ export function getIsoWeekInfo(dateIso: string): { year: number; week: number } 
 }
 
 export function getWeekRangeForDate(dateIso: string): IsoWeekRange {
-  const { y, m, d } = parseIsoParts(dateIso);
+  const { y, m, d } = parseIsoParts(toVietnamIsoDate(dateIso) || dateIso);
   const dt = new Date(Date.UTC(y, m - 1, d));
-  const dayNum = dt.getUTCDay() || 7; // Mon=1..Sun=7
-  const monday = new Date(Date.UTC(y, m - 1, d - (dayNum - 1)));
-  const sunday = new Date(Date.UTC(y, m - 1, d - (dayNum - 1) + 6));
-  const startIso = toIsoDateFromUtc(monday);
-  const endIso = toIsoDateFromUtc(sunday);
-  const info = getIsoWeekInfo(startIso);
+  // Reporting week runs Saturday (00:00) -> Friday (23:59): T7 -> CN -> T2 -> T3 -> T4 -> T5 -> T6
+  const daysSinceSaturday = (dt.getUTCDay() + 1) % 7;
+  const saturday = new Date(Date.UTC(y, m - 1, d - daysSinceSaturday));
+  const friday = new Date(Date.UTC(y, m - 1, d - daysSinceSaturday + 6));
+  const startIso = toIsoDateFromUtc(saturday);
+  const endIso = toIsoDateFromUtc(friday);
+  // Use Friday (endIso) so ISO week number matches the Mon-Fri workweek inside this Sat-Fri cycle
+  const info = getIsoWeekInfo(endIso);
+  const weekStr = String(info.week).padStart(2, '0');
   return {
     year: info.year,
     week: info.week,
     startIso,
     endIso,
-    label: `Tuần ${info.week}: ${formatDisplayDate(startIso)} - ${formatDisplayDate(endIso)}`,
+    label: `Tuần W${weekStr}: ${formatDisplayDate(startIso)} (T7) - ${formatDisplayDate(endIso)} (T6)`,
   };
 }
 
@@ -642,7 +645,8 @@ export function buildDailyReportData(params: {
 // =============================================================================
 
 function isDateInRange(iso: string, startIso: string, endIso: string): boolean {
-  return ISO_DATE_RE.test(iso) && iso >= startIso && iso <= endIso;
+  const norm = toVietnamIsoDate(iso);
+  return Boolean(norm) && norm >= startIso && norm <= endIso;
 }
 
 export function buildPeriodReportData(params: {
@@ -1359,14 +1363,16 @@ export function formatProgressReportFilename(
   ext: 'xlsx' | 'pptx'
 ): string {
   if (mode === 'daily') {
-    return `bao-cao-ngay-${startOrDateIso}.${ext}`;
+    const dayIso = toVietnamIsoDate(startOrDateIso) || startOrDateIso;
+    return `bao-cao-ngay-${dayIso}.${ext}`;
   }
   if (mode === 'weekly') {
-    const { week } = getIsoWeekInfo(startOrDateIso);
-    const weekStr = String(week).padStart(2, '0');
-    return `bao-cao-tuan-W${weekStr}-${startOrDateIso}.${ext}`;
+    const wk = getWeekRangeForDate(startOrDateIso);
+    const weekStr = String(wk.week).padStart(2, '0');
+    return `bao-cao-tuan-W${weekStr}-${wk.startIso}.${ext}`;
   }
-  return `bao-cao-thang-${startOrDateIso.slice(0, 7)}.${ext}`;
+  const monthIso = (toVietnamIsoDate(startOrDateIso) || startOrDateIso).slice(0, 7);
+  return `bao-cao-thang-${monthIso}.${ext}`;
 }
 
 export async function exportProgressReportExcel(params: {

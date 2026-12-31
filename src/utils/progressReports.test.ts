@@ -125,9 +125,24 @@ test('date and ISO week helpers calculate exact boundaries across year rollover'
 
   const wk = getWeekRangeForDate('2026-12-30');
   assert.equal(wk.week, 53);
-  assert.equal(wk.startIso, '2026-12-28');
-  assert.equal(wk.endIso, '2027-01-03');
-  assert.equal(wk.label.includes('Tuần 53:'), true);
+  assert.equal(wk.startIso, '2026-12-26'); // Saturday
+  assert.equal(wk.endIso, '2027-01-01'); // Friday
+  assert.equal(wk.label, 'Tuần W53: 26/12/2026 (T7) - 01/01/2027 (T6)');
+
+  // Saturday itself anchors the start of its own week
+  const satWk = getWeekRangeForDate('2026-12-26');
+  assert.equal(satWk.startIso, '2026-12-26');
+  assert.equal(satWk.endIso, '2027-01-01');
+
+  // Friday itself anchors the end of its own week
+  const friWk = getWeekRangeForDate('2027-01-01');
+  assert.equal(friWk.startIso, '2026-12-26');
+  assert.equal(friWk.endIso, '2027-01-01');
+
+  // Next Saturday shifts cleanly +7 days into next week
+  const nextWk = getWeekRangeForDate('2027-01-02');
+  assert.equal(nextWk.startIso, '2027-01-02');
+  assert.equal(nextWk.endIso, '2027-01-08');
 
   const month = getMonthRange('2026-12');
   assert.equal(month.startIso, '2026-12-01');
@@ -264,12 +279,24 @@ test('buildPeriodReportData computes weekly trend, donut slices, late completion
     todayIso: '2026-12-30',
   });
 
-  assert.equal(report.kpi.totalTasks, 3); // t1, t3, t4 inside 28/12 - 03/01
+  assert.equal(report.kpi.totalTasks, 4); // t1, t2 (Sun 27/12), t3, t4 inside Sat 26/12 - Fri 01/01
   assert.equal(report.kpi.completedTasks, 2);
   assert.equal(report.kpi.onTimeCompleted, 1); // t1
   assert.equal(report.kpi.completedLateCount, 1); // t3
   assert.equal(report.kpi.onTimeRatePct, 50);
   assert.equal(report.trendSeries.length, 7);
+  assert.deepEqual(
+    report.trendSeries.map((b) => b.label),
+    [
+      'T7 (26/12)',
+      'CN (27/12)',
+      'T2 (28/12)',
+      'T3 (29/12)',
+      'T4 (30/12)',
+      'T5 (31/12)',
+      'T6 (01/01)',
+    ]
+  );
   assert.equal(report.statusDonut.length, 4);
   assert.equal(report.carryOverTasks.some((t) => t.id === 't2'), true);
 
