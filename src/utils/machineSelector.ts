@@ -174,8 +174,9 @@ export function matchesMachineSearchQuery(
   const normalizedQuery = normalizeVietnameseSearch(rawQuery);
   if (!normalizedQuery) return true;
 
+  const compactLine = machine.line ? machine.line.replace(/[-\s_]+/g, '') : '';
   const haystack = normalizeVietnameseSearch(
-    [machine.code, machine.name, machine.line, machine.description, machine.status]
+    [machine.code, machine.name, machine.line, compactLine, machine.description, machine.status]
       .filter(Boolean)
       .join(' ')
   );

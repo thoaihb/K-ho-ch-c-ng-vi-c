@@ -186,7 +186,8 @@ export type ProductionLine =
   | 'C-LINE'
   | '2IN1-LINE'
   | 'E-LINE'
-  | 'FAN MOTOR';
+  | 'FAN MOTOR'
+  | 'M-LINE';
 
 export const PRODUCTION_LINES: readonly ProductionLine[] = [
   'S-LINE',
@@ -195,6 +196,7 @@ export const PRODUCTION_LINES: readonly ProductionLine[] = [
   '2IN1-LINE',
   'E-LINE',
   'FAN MOTOR',
+  'M-LINE',
 ] as const;
 
 export type MachineLineFilter = 'all' | 'unassigned' | ProductionLine;

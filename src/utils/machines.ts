@@ -167,6 +167,7 @@ export const PRODUCTION_LINE_BADGE_CLASSES: Record<ProductionLine, string> = {
   '2IN1-LINE': 'bg-amber-50 text-amber-700 border-amber-200',
   'E-LINE': 'bg-rose-50 text-rose-700 border-rose-200',
   'FAN MOTOR': 'bg-cyan-50 text-cyan-700 border-cyan-200',
+  'M-LINE': 'bg-indigo-50 text-indigo-700 border-indigo-200',
 };
 
 export const UNASSIGNED_LINE_BADGE_CLASS =
@@ -202,6 +203,7 @@ export function normalizeProductionLine(
   ) {
     return 'FAN MOTOR';
   }
+  if (cleaned === 'M-LINE' || cleaned === 'MLINE') return 'M-LINE';
   return undefined;
 }
 
@@ -222,6 +224,7 @@ export function computeMachineLineCounts(
     '2IN1-LINE': 0,
     'E-LINE': 0,
     'FAN MOTOR': 0,
+    'M-LINE': 0,
     unassigned: 0,
   };
   for (const m of machines) {
@@ -540,7 +543,7 @@ export const MACHINE_DATE_SORT_OPTIONS: ReadonlyArray<{
 }> = [
   { value: 'newest', label: 'Ngày bắt đầu: Mới nhất trước' },
   { value: 'oldest', label: 'Ngày bắt đầu: Cũ nhất trước' },
-  { value: 'line_asc', label: 'Nhóm / Sắp xếp theo LINE (S → U → C → 2IN1 → E → FAN MOTOR)' },
+  { value: 'line_asc', label: 'Nhóm / Sắp xếp theo LINE (S → U → C → 2IN1 → E → FAN MOTOR → M)' },
   { value: 'line_desc', label: 'Sắp xếp theo LINE (Đảo ngược)' },
   { value: 'default', label: 'Theo thứ tự nhập / Mặc định' },
 ] as const;
@@ -708,6 +711,7 @@ export function filterMachines(
         machine.name,
         machine.description,
         machine.line ?? '',
+        machine.line ? machine.line.replace(/[-\s_]+/g, '') : '',
         machine.status,
       ]
         .join(' ')

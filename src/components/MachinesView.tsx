@@ -573,9 +573,9 @@ export function MachinesView({
                       onClick={handleToggleLineSort}
                       title={
                         activeSortOrder === 'line_asc'
-                          ? 'Đang sắp xếp theo LINE (S → U → C → 2IN1 → E → FAN MOTOR) — Nhấn để đảo chiều'
+                          ? 'Đang sắp xếp theo LINE (S → U → C → 2IN1 → E → FAN MOTOR → M) — Nhấn để đảo chiều'
                           : activeSortOrder === 'line_desc'
-                            ? 'Đang sắp xếp theo LINE (đảo ngược) — Nhấn để đổi về S → U → C → 2IN1 → E → FAN MOTOR'
+                            ? 'Đang sắp xếp theo LINE (đảo ngược) — Nhấn để đổi về S → U → C → 2IN1 → E → FAN MOTOR → M'
                             : 'Nhấn để sắp xếp & nhóm theo LINE sản xuất'
                       }
                       aria-label="Sắp xếp theo LINE sản xuất"
